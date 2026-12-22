@@ -1404,12 +1404,6 @@
           });
         }, 120);
       }
-      addCallout(
-        screen.x,
-        screen.y,
-        nearFallback ? "鞭炮在脚边炸开了！" : "噼里啪啦！",
-        "bang",
-      );
       addCallout(screen.x, screen.y, `🧨 ${projectile.name}`, "name");
     }
     playCrackle(projectile.variant);
