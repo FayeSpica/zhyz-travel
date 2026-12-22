@@ -257,7 +257,7 @@ nav{scrollbar-width:thin;scrollbar-color:#9dbbb4 transparent}
  .walking #pad{bottom:154px}
 }
 @media(max-height:550px){.walking #pad{bottom:84px}}
-#downloadAssets{position:fixed;left:112px;bottom:8px;z-index:4;display:flex;align-items:center;gap:5px;padding:3px 10px;font-size:12px;font-weight:600;color:#fff;background:#00685e;border-radius:8px;box-shadow:0 2px 8px #0b32222b}
+#downloadAssets{position:fixed;left:112px;bottom:8px;z-index:4;display:flex;align-items:center;gap:5px;padding:3px 10px;font-size:12px;font-weight:600;color:#fff;background:#00685e;border-radius:8px;box-shadow:0 2px 8px #0b32222b;text-decoration:none}
 #downloadAssets:hover,#assetPopup .primary:hover{background:#005249}
 #assetPopup{width:min(380px,calc(100vw - 28px));max-height:90dvh;padding:20px;border:0;border-radius:19px;box-shadow:0 18px 64px #001e3250;color:#183c40;background:#fcfffe;font-size:14px;line-height:1.55;overscroll-behavior:contain}
 #assetPopup::backdrop{background:#061f2c73}
@@ -524,18 +524,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 <div id="pad" aria-label="飞行方向"><button data-key="KeyW" aria-label="前进">↑</button><button data-key="KeyE" aria-label="上升">升</button><button data-key="KeyA" aria-label="向左">←</button><button data-key="KeyS" aria-label="后退">↓</button><button data-key="KeyD" aria-label="向右">→</button><button data-key="KeyQ" aria-label="下降">降</button></div>
 <div id="info"></div><div id="foot">拖动旋转　·　滚轮缩放　·　右键平移　·　点选建筑</div><div id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>　<a target="_blank" rel="noopener" href="https://zhdyzx.cn/?q=node/18245">校方导览图 ↗</a>　<span>原版页面 · 善意二创</span></div>
 <button id="meter" aria-pressed="false" aria-controls="perfPanel" title="性能监视器（P）"><svg width="15" height="14" viewBox="0 0 15 14"><path fill="none" stroke="currentColor" stroke-width="2.4" d="M2 13V9M7 13V5M12 13V1"/></svg>性能 <kbd>P</kbd></button>
-<button id="downloadAssets" aria-haspopup="dialog" aria-controls="assetPopup"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载素材</button>
-<dialog id="assetPopup" aria-labelledby="assetTitle">
- <header><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2zM2 10h20"/></svg><h2 id="assetTitle">下载素材</h2><button id="dismissAssets" aria-label="关闭" autofocus>×</button></header>
- <dl>
-  <div class="assetRow"><dt>文件夹名</dt><dd>zh1z</dd></div>
-  <div class="assetRow"><dt>有效期限</dt><dd>2027-01-19 00:00</dd></div>
-  <div class="assetRow"><dt>提取码</dt><dd id="assetCode">9aGo</dd><dd style="flex:none"><button id="copyCode">复制提取码</button></dd></div>
- </dl>
- <a id="assetUrl" target="_blank" rel="noopener noreferrer" href="https://pan.ruc.edu.cn/link/AA917BF02D89D14D5F9EE18BFD45B0C28E">https://pan.ruc.edu.cn/link/AA917BF02D89D14D5F9EE18BFD45B0C28E</a>
- <div id="copyStatus" role="status"></div>
- <footer><button id="copyAssets">复制全部信息</button><a class="primary" id="openAssets" target="_blank" rel="noopener noreferrer">打开网盘 ↗</a></footer>
-</dialog>
+<a id="downloadAssets" href="https://github.com/bigbigegg/zhyz-travel" target="_blank" rel="noopener noreferrer" title="GitHub 开源仓库"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub 开源仓库 ↗</a>
 <aside id="perfPanel" hidden><div><strong id="fps">静止</strong><button id="hideMeter" aria-label="关闭性能监视器">×</button></div>
 <dl><dt>绘制调用</dt><dd id="calls"></dd><dt>三角形</dt><dd id="triangles"></dd><dt>画布像素</dt><dd id="pixels"></dd></dl>
 <div><button id="fullQuality" class="active" aria-pressed="true">原画</button><button id="fastMotion" aria-pressed="false">流畅</button></div>
@@ -550,7 +539,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   var DEPLOY = window.__DEPLOY_CONFIG__ || {};
   var OSS_URLS = DEPLOY.ossUrls || {};
 
-  var TOUR_FILE = "tour-d6aa0a3d5ee1.js";
+  var TOUR_FILE = "tour-9d56f3fc792e.js";
   function isLocalOrLanHost(raw) {
     var host = String(raw || "").toLowerCase().replace(/^\[|\]$/g, "");
     if (!host) return true;
