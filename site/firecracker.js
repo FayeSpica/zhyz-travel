@@ -287,10 +287,11 @@
   let viewH = 0;
   let dpr = 1;
 
+  const coarsePointer = window.matchMedia?.("(pointer: coarse)")?.matches === true;
   function resizeCanvas() {
     viewW = window.innerWidth;
     viewH = window.innerHeight;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.min(window.devicePixelRatio || 1, coarsePointer ? 1.25 : 1.5);
     canvas.width = Math.max(1, Math.floor(viewW * dpr));
     canvas.height = Math.max(1, Math.floor(viewH * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -308,6 +309,19 @@
   let rafId = 0;
   let lastFrame = 0;
   let smokeSerial = 0;
+  let frameAvgMs = 16;
+  let fxPerf = 1;
+  const MAX_EFFECT_PARTICLES = 320;
+  const MAX_SMOKE = 60;
+  const recentExplosionSounds = [];
+  const recentWhooshSounds = [];
+  function allowSound(list, maxCount, windowMs) {
+    const now = performance.now();
+    while (list.length && now - list[0] > windowMs) list.shift();
+    if (list.length >= maxCount) return false;
+    list.push(now);
+    return true;
+  }
 
   const palettes = [
     ["#ffe08a", "#ffb347", "#ff5b32", "#fff3c4"],
@@ -325,12 +339,17 @@
       confettiCount = 12,
       scale = 1,
     } = options;
-    const reduced = prefersReducedMotion ? 0.35 : 1;
+    const reduced = (prefersReducedMotion ? 0.35 : 1) * (coarsePointer ? 0.8 : 1) * fxPerf;
+    const room = Math.max(0, MAX_EFFECT_PARTICLES - sparks.length - confetti.length);
+    const sparkTarget = Math.min(Math.ceil(count * reduced), Math.ceil(room * 0.7));
+    const confettiTarget = Math.min(Math.ceil(confettiCount * reduced), Math.max(0, room - sparkTarget));
 
     flashes.push({ x, y, age: 0, life: 0.34, radius: 115 * scale });
     rings.push({ x, y, age: 0, life: 0.55, radius: 22 * scale, color: palette[0] });
+    while (flashes.length > 40) flashes.shift();
+    while (rings.length > 40) rings.shift();
 
-    for (let i = 0; i < Math.ceil(count * reduced); i += 1) {
+    for (let i = 0; i < sparkTarget; i += 1) {
       const angle = rand(0, TAU);
       const velocity = rand(0.28, 1) * speed * scale;
       sparks.push({
@@ -345,7 +364,7 @@
       });
     }
 
-    for (let i = 0; i < Math.ceil(confettiCount * reduced); i += 1) {
+    for (let i = 0; i < confettiTarget; i += 1) {
       const angle = rand(0, TAU);
       const velocity = rand(0.25, 0.82) * speed * scale;
       confetti.push({
@@ -364,6 +383,7 @@
     }
 
     for (let i = 0; i < 4; i += 1) {
+      while (smoke.length >= MAX_SMOKE) smoke.shift();
       smoke.push({
         x: x + rand(-25, 25),
         y: y + rand(-15, 25),
@@ -380,6 +400,7 @@
   }
 
   function addCallout(x, y, text, kind) {
+    while (callouts.length >= 12) callouts.shift();
     callouts.push({
       x,
       y,
@@ -1027,7 +1048,7 @@
     }
   }
 
-  function drawWaterSplash(x, y, now, seed = 0) {
+  function drawWaterSplash(x, y, now, seed = 0, detail = 1) {
     const scale = clamp(viewW / 1280, 0.72, 1.15);
     const t = now / 1000;
     ctx.save();
@@ -1042,7 +1063,7 @@
     ctx.beginPath();
     ctx.ellipse(x, y + 1, (10 + 2 * pulse) * scale, (3 + 0.8 * pulse) * scale, 0, 0, TAU);
     ctx.stroke();
-    const count = 18;
+    const count = detail >= 1 ? 9 : 6;
     for (let i = 0; i < count; i += 1) {
       const phase = (t * (1.8 + (i % 3) * 0.13) + i * 0.173 + seed * 0.11) % 1;
       const spread = ((i * 37) % 11) / 10 - 0.5;
@@ -1059,12 +1080,13 @@
     ctx.restore();
   }
 
-  function drawWaterSpray(trajectory, now, seed = 0) {
-    const segments = trajectoryScreenPoints(trajectory, 0, 1, 44);
+  function drawWaterSpray(trajectory, now, seed = 0, detail = 1) {
+    const segments = trajectoryScreenPoints(trajectory, 0, 1, detail >= 1 ? 20 : 14);
     if (segments.length) {
-      strokeSegments(segments, "#0b9fcf", 14, 0.16, [], 16, "#2bcdf4");
-      strokeSegments(segments, "#27c6ef", 8.5, 0.32, [], 10, "#37d4f6");
-      strokeSegments(segments, "#7ee5ff", 3.8, 0.68, [], 4, "#56d8f8");
+      // 用多层半透明粗线模拟辉光，去掉昂贵的 Canvas shadowBlur
+      strokeSegments(segments, "#0b9fcf", 15, 0.14, [], 0);
+      strokeSegments(segments, "#27c6ef", 8.5, 0.3, [], 0);
+      strokeSegments(segments, "#7ee5ff", 3.8, 0.66, [], 0);
       strokeSegments(segments, "#dffbff", 1.5, 0.85, [7, 5], 0);
     }
     const targetScreen = projectWorld([
@@ -1075,7 +1097,7 @@
     const flow = (now / 1000) * 3.4 / Math.max(0.2, trajectory.duration);
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
-    const drops = 34;
+    const drops = detail >= 1 ? 14 : 8;
     for (let i = 0; i < drops; i += 1) {
       const fraction = ((flow + i / drops) % 1 + 1) % 1;
       const screen = projectWorld(pointAt(trajectory, fraction * trajectory.duration));
@@ -1094,17 +1116,29 @@
       ctx.fill();
     }
     ctx.restore();
-    if (targetScreen) drawWaterSplash(targetScreen.x, targetScreen.y, now, seed);
+    if (targetScreen && targetScreen.x > -60 && targetScreen.x < viewW + 60 && targetScreen.y > -60 && targetScreen.y < viewH + 60) {
+      drawWaterSplash(targetScreen.x, targetScreen.y, now, seed, detail);
+    }
   }
 
   function drawSprays(now) {
     // The local player's jet is drawn directly from the current aim spec,
     // without waiting for the server to echo the spray event back.
     if (localSpray && aim && aim.kind === "water" && aim.down && aim.spec) {
-      drawWaterSpray(aim.spec, now, 0);
+      drawWaterSpray(aim.spec, now, 0, 1);
     }
+    const viewer = currentPlayer();
     for (const [key, spray] of sprays) {
-      if (spray.trajectory) drawWaterSpray(spray.trajectory, now, spray.id);
+      if (!spray.trajectory) continue;
+      if (viewer) {
+        const target = spray.trajectory.target;
+        const distance = Math.hypot(
+          target[0] - viewer.position[0],
+          target[2] - viewer.position[2],
+        );
+        if (distance > 85) continue;
+      }
+      drawWaterSpray(spray.trajectory, now, spray.id, 0.65);
     }
   }
 
@@ -1260,6 +1294,7 @@
 
   function playWhoosh() {
     if (!audioCtx || !noiseBuffer || audioCtx.state !== "running") return;
+    if (!allowSound(recentWhooshSounds, 6, 500)) return;
     const at = audioCtx.currentTime;
     const source = audioCtx.createBufferSource();
     source.buffer = noiseBuffer;
@@ -1280,6 +1315,7 @@
 
   function playCrackle(variant) {
     if (!audioCtx || audioCtx.state !== "running") return;
+    if (!allowSound(recentExplosionSounds, 4, 1200)) return;
     const start = audioCtx.currentTime + 0.015;
     if (variant === 0) {
       for (let i = 0; i < 8; i += 1) noisePop(start + i * 0.062 + rand(0, 0.025), 0.23, 1000);
@@ -1362,6 +1398,9 @@
   function explodeProjectile(projectile, now) {
     const target = projectile.target;
     const viewer = currentPlayer();
+    if (viewer && Math.hypot(target[0] - viewer.position[0], target[2] - viewer.position[2]) > 80) {
+      return;
+    }
     const nearViewer = viewer
       ? Math.hypot(
           target[0] - viewer.position[0],
@@ -1392,16 +1431,16 @@
       const base = {
         palette: palettes[variant],
         gravity: 460,
-        confettiCount: variant === 0 || variant === 3 ? 22 : 16,
+        confettiCount: variant === 0 || variant === 3 ? 15 : 10,
         speed: variant === 1 ? 380 : 350,
         scale: (variant === 2 || variant === 3 ? 1.25 : 1.12) * (nearFallback ? 1.45 : 1),
       };
-      addBurst(screen.x, screen.y, { ...base, count: nearFallback ? 64 : 46 });
+      addBurst(screen.x, screen.y, { ...base, count: nearFallback ? 46 : 36 });
       if (variant === 0 || variant === 3) {
         window.setTimeout(() => {
           addBurst(screen.x + rand(-35, 35), screen.y - rand(2, 28), {
             ...base,
-            count: 24,
+            count: 16,
             speed: 280,
             scale: 0.84,
           });
@@ -1410,7 +1449,7 @@
         window.setTimeout(() => {
           addBurst(screen.x + rand(-55, 55), screen.y - rand(22, 60), {
             ...base,
-            count: 24,
+            count: 16,
             speed: 300,
             scale: 0.86,
           });
@@ -1423,6 +1462,7 @@
 
   function acceptThrow(trajectory, name, variant, id, local) {
     const now = performance.now();
+    while (throws.length >= 24) throws.shift();
     throws.push({
       ...trajectory,
       at: now,
@@ -2023,6 +2063,10 @@
           const start = payload[4];
           const target = payload[5];
           if (!isPointArray(start) || !isPointArray(target)) return;
+          while (sprays.size >= 10) {
+            const firstKey = sprays.keys().next().value;
+            sprays.delete(firstKey);
+          }
           sprays.set(id, {
             id,
             name: String(payload[2] || "玩家").slice(0, 24),
@@ -2271,6 +2315,8 @@
     if (!lastFrame) lastFrame = now;
     const dt = Math.min(0.045, Math.max(0.001, (now - lastFrame) / 1000));
     lastFrame = now;
+    frameAvgMs = frameAvgMs * 0.9 + dt * 1000 * 0.1;
+    fxPerf = frameAvgMs > 34 ? 0.55 : frameAvgMs > 26 ? 0.78 : 1;
 
     for (const item of [...flashes, ...rings]) item.age += dt;
     for (const puff of smoke) {

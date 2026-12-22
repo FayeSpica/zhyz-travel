@@ -14,6 +14,7 @@
   const MIN_RANGE = 1.6;
   const MAX_RANGE = 28;
   const PLACE_INTERVAL_MS = 200;
+  const MAX_ROCKETS = 8;
 
   const rockets = [];
   let nextRocketId = 1;
@@ -76,7 +77,7 @@
   }
 
   function startLaunchSound(rocket) {
-    if (activeSounds.has(rocket.id)) return;
+    if (activeSounds.has(rocket.id) || activeSounds.size >= 4) return;
     const volume = launchVolumeAt(rocket.x, rocket.z);
     if (volume < 0.05) return;
     const ctx = getRocketAudio();
@@ -237,7 +238,7 @@
   function resizeCanvas() {
     viewW = window.innerWidth;
     viewH = window.innerHeight;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     canvas.width = Math.max(1, Math.floor(viewW * dpr));
     canvas.height = Math.max(1, Math.floor(viewH * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -326,6 +327,14 @@
 
   // ---------------------------------------------------------------- rockets
   function spawnRocket(x, y, z, variant, name, local) {
+    while (rockets.length >= MAX_ROCKETS) {
+      const oldest = rockets.shift();
+      stopLaunchSound(oldest);
+      if (oldest.model) {
+        try { oldest.model.dispose(); } catch { /* ignore */ }
+        oldest.model = null;
+      }
+    }
     let model = null;
     try {
       model = window.__campusRocket3D?.(variant) || null;
