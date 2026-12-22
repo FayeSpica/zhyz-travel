@@ -81,6 +81,11 @@ THROW_COOLDOWN_S = 0.45
 # 水枪广播优化：限频到 5Hz，并且喷水起点/落点相对上次广播变化不超过 0.1 米时不广播。
 SPRAY_BROADCAST_INTERVAL_S = 0.2
 SPRAY_MOVE_EPS_M = 0.1
+# 鞭炮爆炸击退：爆炸点附近小范围玩家被弹开
+BLAST_RADIUS_M = 4.0
+BLAST_MAX_PUSH_M = 3.0
+BLAST_PUSH_DURATION_S = 0.45
+BLAST_KNOCKBACK_COOLDOWN_S = 1.0
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,14}$")
 MOVE_STRUCT = struct.Struct("<HhhhhB")  # id, x*50, y*50, z*50, yaw*1000, air
 LOG = logging.getLogger("campus")
@@ -123,6 +128,7 @@ class Player:
     last_say: float = 0.0
     last_fire: float = 0.0
     last_rocket: float = 0.0
+    last_knockback: float = 0.0
     spray_start: list[float] | None = None
     spray_target: list[float] | None = None
     spray_seen: float = 0.0
@@ -156,6 +162,7 @@ class CampusHub:
         self.lock = asyncio.Lock()
         self.next_id = 1
         self.last_event: dict[str, Any] | None = None
+        self.blast_tasks: set[asyncio.Task] = set()
 
     def _new_id(self) -> int:
         used = {player.id for player in self.clients.values()}
@@ -554,6 +561,7 @@ class CampusHub:
                     "delivered": delivered,
                 }
                 log("throw %s (%s) -> %s listener(s), %.2fs", player.name, player.id, delivered, duration)
+                self.schedule_blast(player.id, target, duration)
             return
 
         if command == "rocket":
@@ -652,6 +660,50 @@ class CampusHub:
                 for recipient in self._joined_players(self):
                     await self._send_text(recipient.ws, payload)
             return
+
+    async def _explode_later(self, thrower_id: int, target: list[float], duration: float) -> None:
+        """鞭炮飞行结束后在爆炸点触发范围击退，向受影响玩家发送 knockback（不影响投掷者自己）。"""
+        await asyncio.sleep(max(0.05, duration))
+        async with self.lock:
+            affected: list[str] = []
+            now = time.monotonic()
+            for player in self._joined_players(self):
+                if player.id == thrower_id:
+                    continue
+                pos = player.position()
+                if pos is None or player.ws.closed:
+                    continue
+                # 同一玩家 1 秒内只会被爆炸击退影响一次
+                if now - player.last_knockback < BLAST_KNOCKBACK_COOLDOWN_S:
+                    continue
+                distance = math.dist(pos, target)
+                if distance >= BLAST_RADIUS_M:
+                    continue
+                dx = pos[0] - target[0]
+                dz = pos[2] - target[2]
+                horizontal = math.hypot(dx, dz)
+                if horizontal < 1e-3:
+                    angle = secrets.randbelow(360) * math.pi / 180.0
+                    dx, dz = math.cos(angle), math.sin(angle)
+                else:
+                    dx /= horizontal
+                    dz /= horizontal
+                push = BLAST_MAX_PUSH_M * (1.0 - distance / BLAST_RADIUS_M)
+                if push < 0.05:
+                    continue
+                player.last_knockback = now
+                await self._send_text(
+                    player.ws,
+                    compact_json(["knockback", round(dx, 4), round(dz, 4), round(push, 3), BLAST_PUSH_DURATION_S]),
+                )
+                affected.append(player.name)
+            if affected:
+                log("blast at (%.1f, %.1f, %.1f) knocked: %s", target[0], target[1], target[2], ", ".join(affected))
+
+    def schedule_blast(self, thrower_id: int, target: list[float], duration: float) -> None:
+        task = asyncio.create_task(self._explode_later(thrower_id, target, duration))
+        self.blast_tasks.add(task)
+        task.add_done_callback(self.blast_tasks.discard)
 
     async def announce_restart(self, grace_ms: int = 120) -> None:
         """优雅重启：通知所有在线客户端并短暂等待后以 1012 关闭 WebSocket。"""
@@ -768,6 +820,7 @@ class CampusHub:
                 "delivered": delivered,
             }
             log("throw %s (%s) -> %s listener(s), %.2fs", player.name, player.id, delivered, duration)
+            self.schedule_blast(player.id, target, duration)
             return web.json_response(
                 {"ok": True, "delivered": delivered, "variant": variant, "id": player.id, "duration": duration}
             )

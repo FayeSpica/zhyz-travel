@@ -454,6 +454,13 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
 @keyframes fanNoticeIn{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}
 @keyframes fanNoticeOut{to{opacity:0;visibility:hidden;transform:translate(-50%,-8px)}}
 @media(max-width:700px){#fan-notice{top:6px;font-size:12px;border-radius:13px;padding:5px 10px}}
+
+#danger-overlay{position:fixed;inset:0;z-index:55;pointer-events:none;opacity:0;box-shadow:inset 0 0 0 6px rgba(255,72,62,.85),inset 0 0 95px rgba(220,20,20,.55)}
+#danger-overlay.show{animation:dangerFade 1.15s ease-out forwards}
+#danger-overlay .danger-text{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:8px 22px;border-radius:14px;background:rgba(120,12,12,.82);border:1px solid rgba(255,140,130,.75);color:#fff4f2;font:800 clamp(18px,3.2vw,24px)/1.4 "Microsoft YaHei UI","PingFang SC",sans-serif;letter-spacing:2px;white-space:nowrap;box-shadow:0 6px 24px #42000080;text-shadow:0 2px 6px #3a0000}
+#danger-overlay.show .danger-text{animation:dangerPop 1.15s ease-out forwards}
+@keyframes dangerFade{0%{opacity:0}12%{opacity:1}70%{opacity:.85}100%{opacity:0}}
+@keyframes dangerPop{0%{transform:translateX(-50%) scale(.78)}15%{transform:translateX(-50%) scale(1.06)}30%{transform:translateX(-50%) scale(1)}100%{transform:translateX(-50%) scale(1)}}
 </style></head><body data-start="frog" data-live="2">
 <div id="fan-notice" role="note"><span>善意二创，如有侵权，马上下线</span><span aria-hidden="true">·</span><a href="http://47.93.228.33/" target="_blank" rel="noopener noreferrer">原版页面：http://47.93.228.33/ ↗</a><button type="button" id="fan-notice-close" aria-label="关闭提示" title="关闭提示">×</button></div>
 <div id="stage"></div><div id="labels" hidden></div>
@@ -515,7 +522,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
   var DEPLOY = window.__DEPLOY_CONFIG__ || {};
   var OSS_URLS = DEPLOY.ossUrls || {};
 
-  var TOUR_FILE = "tour-8c143d1f59fd.js";
+  var TOUR_FILE = "tour-fe82ce06d4a1.js";
   function isLocalOrLanHost(raw) {
     var host = String(raw || "").toLowerCase().replace(/^\[|\]$/g, "");
     if (!host) return true;
@@ -543,7 +550,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="car-mode.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="memory-control.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   const notice = document.getElementById("fan-notice");
   const close = document.getElementById("fan-notice-close");

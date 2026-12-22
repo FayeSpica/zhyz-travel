@@ -14,6 +14,22 @@
   let engineLevel = 0;
   let audioCtx = null;
   let engine = null;
+  const CAR_MODE_STORAGE_KEY = "zhyz.carMode.v1";
+  let savedCarOn = false;
+  let carRestoreTried = false;
+  try { savedCarOn = localStorage.getItem(CAR_MODE_STORAGE_KEY) === "1"; } catch { savedCarOn = false; }
+
+  function saveCarState(on) {
+    try { localStorage.setItem(CAR_MODE_STORAGE_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+  }
+
+  function maybeRestoreCarMode() {
+    if (carRestoreTried || !savedCarOn) return;
+    const world = window.__campusWorld;
+    if (!world?.getPlayer?.() || !world?.loadCar || !world?.setCarMode) return;
+    carRestoreTried = true;
+    void setCar(true, { silent: true });
+  }
 
   const style = document.createElement("style");
   style.id = "car-mode-style";
@@ -277,16 +293,20 @@
     if (world?.loadCar && world?.getActorRoot?.() && !world.car && !world.carLoading) {
       world.loadCar().catch(() => {});
     }
+    maybeRestoreCarMode();
     updateButtons();
   }
 
-  async function setCar(targetOn) {
+  async function setCar(targetOn, options = {}) {
     if (busy || targetOn === carOn) return;
+    const silent = Boolean(options && options.silent);
+    const say = (text) => { if (!silent) notify(text); };
     const world = window.__campusWorld;
     if (!world?.loadCar || !world?.setCarMode) {
-      notify("汽车模型尚未就绪，请先进入「奶娃漫游」");
+      if (!silent) notify("汽车模型尚未就绪，请先进入「奶娃漫游」");
       return;
     }
+    carRestoreTried = true;
     // 切换形象时自动退出正在使用的鞭炮/水枪模式。
     try {
       window.__firecracker?.cancelAim?.();
@@ -301,7 +321,7 @@
     if (targetOn && !world.car) {
       busy = true;
       updateButtons();
-      notify("🚗 正在加载汽车模型…");
+      say("🚗 正在加载汽车模型…");
     }
     try {
       if (targetOn) {
@@ -313,20 +333,22 @@
         if (!world.setCarMode(true)) throw new Error("setCarMode failed");
         try { window.__campusRequestRender?.(); } catch { /* ignore */ }
         carOn = true;
+        saveCarState(true);
         startWheelSpin(car);
         startEngineSound();
-        notify("🚗 已切换为汽车（约 1 米长）");
+        say("🚗 已切换为汽车（约 1 米长）");
       } else {
         if (!world.setCarMode(false)) throw new Error("setCarMode failed");
         try { window.__campusRequestRender?.(); } catch { /* ignore */ }
         carOn = false;
+        saveCarState(false);
         stopWheelSpin();
         stopEngineSound();
-        notify("已切换回人物模型");
+        say("已切换回人物模型");
       }
     } catch (error) {
       console.warn("car mode error", error);
-      notify("汽车模型加载失败，请刷新页面后再试");
+      if (!silent) notify("汽车模型加载失败，请刷新页面后再试");
     } finally {
       busy = false;
       updateButtons();

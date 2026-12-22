@@ -40,7 +40,19 @@
   let suppressClickUntil = 0;
   let blockContextUntil = 0;
   let aim = null;
-  let currentWeapon = "firecracker";
+  const WEAPON_STORAGE_KEY = "zhyz.weapon.v1";
+  function loadSavedWeapon() {
+    try {
+      const saved = localStorage.getItem(WEAPON_STORAGE_KEY);
+      return saved === "water" || saved === "firecracker" ? saved : "firecracker";
+    } catch {
+      return "firecracker";
+    }
+  }
+  function saveWeaponChoice() {
+    try { localStorage.setItem(WEAPON_STORAGE_KEY, currentWeapon); } catch { /* ignore */ }
+  }
+  let currentWeapon = loadSavedWeapon();
   const throws = [];
   const sprays = new Map();
   let localSpray = null;
@@ -1506,6 +1518,7 @@
   function cycleWeapon() {
     const index = WEAPON_ORDER.indexOf(currentWeapon);
     currentWeapon = WEAPON_ORDER[(index + 1) % WEAPON_ORDER.length];
+    saveWeaponChoice();
     updateButtonState();
   }
 
@@ -1566,6 +1579,7 @@
       return;
     }
     currentWeapon = kind;
+    saveWeaponChoice();
     const water = kind === "water";
     aim = {
       kind: water ? "water" : "firecracker",
