@@ -293,6 +293,11 @@
     } catch {
       // ignore
     }
+    try {
+      window.__campusCarResetInertia?.();
+    } catch {
+      // ignore
+    }
     if (targetOn && !world.car) {
       busy = true;
       updateButtons();
