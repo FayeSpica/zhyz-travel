@@ -86,6 +86,64 @@ BLAST_RADIUS_M = 4.0
 BLAST_MAX_PUSH_M = 3.0
 BLAST_PUSH_DURATION_S = 0.45
 BLAST_KNOCKBACK_COOLDOWN_S = 1.0
+BASKETBALL_COOLDOWN_S = 0.8
+# 随机掉落金币：全场同时最多 50 枚；每个 60 秒周期投放 max(1, floor(在线玩家数/3)) 枚，单枚存在 75 秒。
+COIN_MAX_ACTIVE = 50
+COIN_SPAWN_CYCLE_S = 60.0
+COIN_PLAYERS_PER_COIN = 3
+COIN_LIFETIME_S = 75.0
+COIN_PICKUP_RADIUS_M = 2.0
+# 客户端位置每 100ms 上报一次，服务器校验时留出一点移动延迟余量。
+COIN_PICKUP_LAG_M = 0.7
+COIN_POINTS = 1
+COIN_MIN_SPAWN_PLAYER_DIST_M = 6.0
+COIN_MIN_SPAWN_COIN_DIST_M = 4.0
+COIN_LEADERBOARD_SIZE = 10
+COIN_PLAYER_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+COIN_SCORES_FILE = Path(__file__).resolve().with_name("coin_scores.json")
+# 金币候选点：20 个校园地标，每个地标取中心 + 四周 4 个安全偏移点，共 100 个候选点。
+# 地图 places 的 z 轴与 Three.js 世界坐标相反；spread 为偏移半径（米），
+# 水域 / 建筑 / 台阶附近使用较小的 spread，避免刷到不可达位置。
+COIN_ANCHOR_BASES: list[tuple[str, float, float, float, float]] = [
+    ("胜券广场", -91.28, 0.07, 176.76, 6.0),
+    ("双塔棕榈道", -92.88, 0.08, 188.92, 4.0),
+    ("转盘", -93.84, 0.08, -181.96, 4.0),
+    ("三拱内院", -106.64, 2.18, -211.40, 3.5),
+    ("图书馆前", -123.28, 0.08, -237.00, 5.0),
+    ("四水归堂", -33.04, 0.08, 166.84, 4.0),
+    ("田径场", 46.96, 0.26, 204.92, 12.0),
+    ("篮球棚", 126.96, 0.08, 259.00, 5.0),
+    ("排球场", 126.00, 0.08, 217.08, 6.0),
+    ("创美园", -102.16, 0.08, -11.72, 2.5),
+    ("宿舍区球场", -86.16, 0.08, -55.88, 6.0),
+    ("东门", -34.96, 0.08, -205.64, 4.0),
+    ("疯狂水世界", -56.08, 0.08, -198.28, 2.5),
+    ("厚德楼停车区", -129.04, 0.08, -168.52, 4.5),
+    ("架空车位", -131.28, 0.08, -173.96, 2.5),
+    ("艺体楼", -2.00, 0.08, 86.52, 2.5),
+    ("体育馆台阶", -135.12, 0.08, -280.84, 2.0),
+    ("体育馆西坡道", -172.88, 0.08, -247.24, 2.0),
+    ("西门", -180.88, 0.08, 160.12, 4.0),
+    ("格致楼双塔", -91.92, 0.08, 236.92, 3.0),
+]
+COIN_ANCHOR_OFFSETS: list[tuple[float, float]] = [
+    (0.0, 0.0),
+    (1.0, 0.0),
+    (-1.0, 0.0),
+    (0.0, 1.0),
+    (0.0, -1.0),
+]
+COIN_ANCHORS: list[tuple[str, float, float, float]] = [
+    (
+        area,
+        round(x + dx * spread, 2),
+        y,
+        round(z + dz * spread, 2),
+    )
+    for area, x, y, z, spread in COIN_ANCHOR_BASES
+    for dx, dz in COIN_ANCHOR_OFFSETS
+]
+assert len(COIN_ANCHORS) == 100
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,14}$")
 MOVE_STRUCT = struct.Struct("<HhhhhB")  # id, x*50, y*50, z*50, yaw*1000, air
 LOG = logging.getLogger("campus")
@@ -128,6 +186,7 @@ class Player:
     last_say: float = 0.0
     last_fire: float = 0.0
     last_rocket: float = 0.0
+    last_basketball: float = 0.0
     last_knockback: float = 0.0
     spray_start: list[float] | None = None
     spray_target: list[float] | None = None
@@ -138,6 +197,7 @@ class Player:
     spray_last_broadcast: float = 0.0
     spray_pending: tuple[list[float], list[float]] | None = None
     spray_broadcast_task: asyncio.Task | None = None
+    coin_player_id: str = ""
 
     def position(self) -> list[float] | None:
         if self.x is None or self.y is None or self.z is None:
@@ -155,6 +215,17 @@ class Player:
         )
 
 
+@dataclass
+class Coin:
+    id: int
+    x: float
+    y: float
+    z: float
+    area: str
+    spawned_at: float
+    expires_at: float
+
+
 class CampusHub:
     def __init__(self) -> None:
         self.clients: dict[web.WebSocketResponse, Player] = {}
@@ -163,6 +234,171 @@ class CampusHub:
         self.next_id = 1
         self.last_event: dict[str, Any] | None = None
         self.blast_tasks: set[asyncio.Task] = set()
+        self.coins: dict[int, Coin] = {}
+        self.next_coin_id = 1
+        self.coin_cycle_start: float | None = None
+        self.coin_cycle_quota = 1
+        self.coin_cycle_spawned = 0
+        self.coin_next_spawn = 0.0
+        self.coin_scores: dict[str, dict[str, Any]] = self._load_coin_scores()
+
+    @staticmethod
+    def _load_coin_scores() -> dict[str, dict[str, Any]]:
+        try:
+            raw = json.loads(COIN_SCORES_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        players = raw.get("players") if isinstance(raw, dict) else None
+        if not isinstance(players, dict):
+            return {}
+        scores: dict[str, dict[str, Any]] = {}
+        for player_id, record in players.items():
+            if not isinstance(player_id, str) or not COIN_PLAYER_ID_PATTERN.fullmatch(player_id):
+                continue
+            if not isinstance(record, dict):
+                continue
+            name = record.get("name")
+            score = record.get("score")
+            if not isinstance(name, str) or not isinstance(score, int) or isinstance(score, bool):
+                continue
+            if score <= 0:
+                continue
+            name = name.strip()[:24] or "玩家"
+            scores[player_id] = {"name": name, "score": score}
+        return scores
+
+    def _save_coin_scores(self) -> None:
+        payload = {"players": self.coin_scores}
+        try:
+            temp = COIN_SCORES_FILE.with_suffix(".json.tmp")
+            temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            temp.replace(COIN_SCORES_FILE)
+        except OSError as exc:
+            log("coin score save failed: %r", exc)
+
+    def _coin_leaderboard(self) -> list[list[Any]]:
+        ranked = sorted(
+            ((record["name"], record["score"]) for record in self.coin_scores.values() if record["score"] > 0),
+            key=lambda item: (-item[1], item[0].casefold()),
+        )
+        return [[name, score] for name, score in ranked[:COIN_LEADERBOARD_SIZE]]
+
+    def _coin_state_event(self, player: Player) -> list[Any]:
+        now = time.monotonic()
+        coins = [
+            [
+                coin.id,
+                coin.x,
+                coin.y,
+                coin.z,
+                max(0, round((coin.expires_at - now) * 1000)),
+                coin.area,
+            ]
+            for coin in self.coins.values()
+        ]
+        my_score = 0
+        if player.coin_player_id:
+            record = self.coin_scores.get(player.coin_player_id)
+            if record:
+                my_score = record["score"]
+        return ["coin_state", coins, self._coin_leaderboard(), my_score]
+
+    def _coin_sync_name_locked(self, player: Player) -> bool:
+        """同步玩家最新昵称到金币积分记录；返回排行榜是否需要刷新。"""
+        player_id = player.coin_player_id
+        if not player_id or not player.joined or not player.name:
+            return False
+        record = self.coin_scores.get(player_id)
+        if record is None or record["name"] == player.name:
+            return False
+        record["name"] = player.name
+        self._save_coin_scores()
+        return True
+
+    def _pick_coin_anchor_locked(self) -> tuple[str, float, float, float] | None:
+        positions = [pos for player in self._joined_players(self) if (pos := player.position()) is not None]
+        candidates: list[tuple[str, float, float, float]] = []
+        for anchor in COIN_ANCHORS:
+            _, x, _, z = anchor
+            if any(math.hypot(pos[0] - x, pos[2] - z) < COIN_MIN_SPAWN_PLAYER_DIST_M for pos in positions):
+                continue
+            if any(math.hypot(coin.x - x, coin.z - z) < COIN_MIN_SPAWN_COIN_DIST_M for coin in self.coins.values()):
+                continue
+            candidates.append(anchor)
+        if not candidates:
+            return None
+        return secrets.choice(candidates)
+
+    def _coin_players_per_minute(self) -> int:
+        """每分钟投放金币数：在线玩家数 / 3 向下取整，至少 1 枚。"""
+        online = len(self._joined_players(self))
+        return max(1, online // COIN_PLAYERS_PER_COIN)
+
+    async def coin_tick_locked(self) -> None:
+        now = time.monotonic()
+        expired = [coin for coin in self.coins.values() if coin.expires_at <= now]
+        for coin in expired:
+            self.coins.pop(coin.id, None)
+        for coin in expired:
+            await self.broadcast_fun(["coin_remove", coin.id, "", "", 0, ""])
+            log("coin expired id=%s area=%s", coin.id, coin.area)
+
+        if self.coin_cycle_start is None or now - self.coin_cycle_start >= COIN_SPAWN_CYCLE_S:
+            self.coin_cycle_start = now
+            self.coin_cycle_quota = self._coin_players_per_minute()
+            self.coin_cycle_spawned = 0
+            # 新周期开始后很快投放第一枚，其余均匀分布在剩下的一分钟里。
+            self.coin_next_spawn = now + 0.5
+            log(
+                "coin cycle reset players=%s quota=%s/min",
+                len(self._joined_players(self)),
+                self.coin_cycle_quota,
+            )
+
+        if self.coin_cycle_spawned >= self.coin_cycle_quota:
+            return
+        if now < self.coin_next_spawn:
+            return
+        if len(self.coins) >= COIN_MAX_ACTIVE:
+            return
+        anchor = self._pick_coin_anchor_locked()
+        if anchor is None:
+            self.coin_next_spawn = now + 1.5
+            return
+        area, x, y, z = anchor
+        coin = Coin(
+            id=self.next_coin_id,
+            x=x,
+            y=y,
+            z=z,
+            area=area,
+            spawned_at=now,
+            expires_at=now + COIN_LIFETIME_S,
+        )
+        self.next_coin_id = 1 if self.next_coin_id >= 2147483647 else self.next_coin_id + 1
+        self.coins[coin.id] = coin
+        self.coin_cycle_spawned += 1
+        interval = COIN_SPAWN_CYCLE_S / max(1, self.coin_cycle_quota)
+        self.coin_next_spawn = max(now + 0.3, now + interval)
+        await self.broadcast_fun(
+            ["coin_spawn", coin.id, coin.x, coin.y, coin.z, round(COIN_LIFETIME_S * 1000), coin.area]
+        )
+        log(
+            "coin spawn id=%s area=%s (%.1f, %.1f) active=%s cycle=%s/%s",
+            coin.id,
+            coin.area,
+            coin.x,
+            coin.z,
+            len(self.coins),
+            self.coin_cycle_spawned,
+            self.coin_cycle_quota,
+        )
+
+    async def coin_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.25)
+            async with self.lock:
+                await self.coin_tick_locked()
 
     def _new_id(self) -> int:
         used = {player.id for player in self.clients.values()}
@@ -497,8 +733,23 @@ class CampusHub:
                 log("live join id=%s name=%s", player.id, player.name)
                 # 统一 WS 下同一条连接可能多次 join/leave，每次 join 都回传 self。
                 await self._send_text(player.ws, compact_json(["self", player.id]))
+                if self._coin_sync_name_locked(player):
+                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
+                if player.coin_player_id:
+                    await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
                 await self.broadcast_roster()
                 await self.send_snapshots(player)
+            return
+
+        if command == "coin_who":
+            player_id = data[1] if len(data) > 1 else ""
+            if not isinstance(player_id, str) or not COIN_PLAYER_ID_PATTERN.fullmatch(player_id):
+                return
+            async with self.lock:
+                player.coin_player_id = player_id
+                if self._coin_sync_name_locked(player):
+                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
+                await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
             return
 
         if command == "spray":
@@ -564,6 +815,60 @@ class CampusHub:
                 self.schedule_blast(player.id, target, duration)
             return
 
+        if command == "basketball":
+            if not player.joined:
+                await self._send_text(player.ws, compact_json(["basketball_error", "not_joined"]))
+                return
+            if len(data) < 4:
+                return
+            start = finite_point(data[1])
+            target = finite_point(data[2])
+            try:
+                duration = float(data[3])
+            except (TypeError, ValueError):
+                return
+            if start is None or target is None or not math.isfinite(duration):
+                await self._send_text(player.ws, compact_json(["basketball_error", "bad_trajectory"]))
+                return
+            duration = max(0.4, min(3.0, duration))
+            token = 0
+            if len(data) > 4:
+                try:
+                    token = int(data[4])
+                except (TypeError, ValueError):
+                    token = 0
+                token = max(0, min(2147483647, token))
+            async with self.lock:
+                now = time.monotonic()
+                if now - player.last_basketball < BASKETBALL_COOLDOWN_S:
+                    retry = round(BASKETBALL_COOLDOWN_S - (now - player.last_basketball), 2)
+                    await self._send_text(
+                        player.ws, compact_json(["basketball_error", "cooldown", retry])
+                    )
+                    return
+                player.last_basketball = now
+                event = ["basketball", player.id, player.name, start, target, duration, token]
+                delivered = await self.broadcast_fun(event)
+                self.last_event = {
+                    "kind": "basketball",
+                    "at": time.time(),
+                    "id": player.id,
+                    "name": player.name,
+                    "start": start,
+                    "target": target,
+                    "duration": duration,
+                    "token": token,
+                    "delivered": delivered,
+                }
+                log(
+                    "basketball %s (%s) -> %s listener(s), %.2fs",
+                    player.name,
+                    player.id,
+                    delivered,
+                    duration,
+                )
+            return
+
         if command == "rocket":
             if not player.joined:
                 await self._send_text(player.ws, compact_json(["rocket_error", "not_joined"]))
@@ -592,6 +897,14 @@ class CampusHub:
                     "delivered": delivered,
                 }
                 log("rocket %s (%s) at (%.1f, %.1f, %.1f) -> %s listener(s)", player.name, player.id, point[0], point[1], point[2], delivered)
+            return
+
+        if command == "coin_collect" and not player.joined:
+            try:
+                coin_id = int(data[1]) if len(data) > 1 else 0
+            except (TypeError, ValueError):
+                return
+            await self._send_text(player.ws, compact_json(["coin_error", "not_joined", coin_id]))
             return
 
         if not player.joined:
@@ -623,7 +936,67 @@ class CampusHub:
                     player.name = self._unique_name(data[1], player)
                 if len(data) > 2:
                     player.color = self._valid_color(data[2])
+                if self._coin_sync_name_locked(player):
+                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
                 await self.broadcast_roster()
+            return
+
+        if command == "coin_collect":
+            if len(data) < 2:
+                return
+            try:
+                coin_id = int(data[1])
+            except (TypeError, ValueError):
+                return
+            async with self.lock:
+                player_id = player.coin_player_id
+                if not player_id:
+                    await self._send_text(player.ws, compact_json(["coin_error", "no_player_id", coin_id]))
+                    return
+                coin = self.coins.get(coin_id)
+                if coin is None:
+                    await self._send_text(player.ws, compact_json(["coin_error", "gone", coin_id]))
+                    return
+                now = time.monotonic()
+                if now >= coin.expires_at:
+                    self.coins.pop(coin_id, None)
+                    await self.broadcast_fun(["coin_remove", coin_id, "", "", 0, ""])
+                    await self._send_text(player.ws, compact_json(["coin_error", "gone", coin_id]))
+                    return
+                pos = player.position()
+                if pos is None:
+                    await self._send_text(player.ws, compact_json(["coin_error", "no_position", coin_id]))
+                    return
+                distance = math.hypot(pos[0] - coin.x, pos[2] - coin.z)
+                vertical = abs(pos[1] - coin.y)
+                if distance > COIN_PICKUP_RADIUS_M + COIN_PICKUP_LAG_M or vertical > 6.0:
+                    await self._send_text(
+                        player.ws,
+                        compact_json(["coin_error", "too_far", coin_id, round(distance, 2)]),
+                    )
+                    return
+                self.coins.pop(coin_id, None)
+                record = self.coin_scores.get(player_id)
+                if record is None:
+                    record = {"name": player.name or "玩家", "score": 0}
+                    self.coin_scores[player_id] = record
+                elif player.name:
+                    record["name"] = player.name
+                record["score"] += COIN_POINTS
+                total = record["score"]
+                self._save_coin_scores()
+                await self.broadcast_fun(
+                    ["coin_remove", coin_id, player_id, record["name"], total, coin.area]
+                )
+                await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
+                log(
+                    "coin collect id=%s buyer=%s (%s) area=%s total=%s",
+                    coin_id,
+                    record["name"],
+                    player.id,
+                    coin.area,
+                    total,
+                )
             return
 
         if command == "say":
@@ -874,6 +1247,43 @@ class CampusHub:
                         await self.broadcast_fun(["spray", player.id, player.name, False])
                         log("spray timeout %s (%s)", player.name, player.id)
 
+    async def api_coin_status(self, request: web.Request) -> web.Response:
+        async with self.lock:
+            now = time.monotonic()
+            return web.json_response(
+                {
+                    "ok": True,
+                    "config": {
+                        "maxActive": COIN_MAX_ACTIVE,
+                        "spawnCycleSeconds": COIN_SPAWN_CYCLE_S,
+                        "spawnRule": "max(1, floor(onlinePlayers / 3)) per 60s cycle",
+                        "onlinePlayers": len(self._joined_players(self)),
+                        "cycleQuota": self.coin_cycle_quota,
+                        "cycleSpawned": self.coin_cycle_spawned,
+                        "lifetimeMs": round(COIN_LIFETIME_S * 1000),
+                        "pickupRadiusM": COIN_PICKUP_RADIUS_M,
+                        "points": COIN_POINTS,
+                        "anchorCount": len(COIN_ANCHORS),
+                    },
+                    "coins": [
+                        {
+                            "id": coin.id,
+                            "x": coin.x,
+                            "y": coin.y,
+                            "z": coin.z,
+                            "area": coin.area,
+                            "remainingMs": max(0, round((coin.expires_at - now) * 1000)),
+                        }
+                        for coin in self.coins.values()
+                    ],
+                    "leaderboard": self._coin_leaderboard(),
+                    "scores": [
+                        {"name": record["name"], "score": record["score"]}
+                        for record in self.coin_scores.values()
+                    ],
+                }
+            )
+
     async def api_status(self, request: web.Request) -> web.Response:
         async with self.lock:
             return web.json_response(
@@ -933,6 +1343,16 @@ async def car_model(_: web.Request) -> web.StreamResponse:
     )
 
 
+async def school_bell_audio(_: web.Request) -> web.StreamResponse:
+    return web.FileResponse(
+        SITE_DIR / "audio" / "jianyue-march-15s.m4a",
+        headers={
+            "Content-Type": "audio/mp4",
+            "Cache-Control": "public, max-age=86400",
+        },
+    )
+
+
 def make_app() -> web.Application:
     hub = CampusHub()
 
@@ -964,23 +1384,27 @@ def make_app() -> web.Application:
     app.router.add_post("/api/throw", hub.api_throw)
     app.router.add_post("/api/spray", hub.api_spray)
     app.router.add_get("/api/fun/status", hub.api_status)
+    app.router.add_get("/api/coin/status", hub.api_coin_status)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
+    app.router.add_get("/audio/jianyue-march-15s.m4a", school_bell_audio)
 
-    async def start_spray_watchdog(application: web.Application) -> None:
+    async def start_background_tasks(application: web.Application) -> None:
         application["spray_watchdog"] = asyncio.create_task(hub.spray_watchdog())
+        application["coin_loop"] = asyncio.create_task(hub.coin_loop())
 
-    async def stop_spray_watchdog(application: web.Application) -> None:
-        task = application.get("spray_watchdog")
-        if task is not None:
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+    async def stop_background_tasks(application: web.Application) -> None:
+        for key in ("spray_watchdog", "coin_loop"):
+            task = application.get(key)
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
 
-    app.on_startup.append(start_spray_watchdog)
-    app.on_cleanup.append(stop_spray_watchdog)
+    app.on_startup.append(start_background_tasks)
+    app.on_cleanup.append(stop_background_tasks)
     app.router.add_static("/", SITE_DIR)
     return app
 

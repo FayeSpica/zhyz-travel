@@ -6,14 +6,16 @@
 
 ## 目录
 
-- `server/app.py` — aiohttp 服务：静态站点、统一 WebSocket 联机、道具事件、大资源分流
+- `server/app.py` — aiohttp 服务：静态站点、统一 WebSocket 联机、道具事件、随机金币调度与积分持久化、大资源分流
 - `server/requirements.txt` — Python 依赖（`aiohttp>=3.9,<4`）
 - `server/oss_urls.json` — 本地配置文件（**不提交 Git**）：大资源的对象存储签名地址
 - `site/index.html` — 页面入口，按访问来源自动选择本地资源或对象存储资源
-- `site/tour-f8237b7dca60.js` — 主程序（3D 场景、蓝精灵/红蓝校服形象、我的奶娃菜单等）
+- `site/tour-d6aa0a3d5ee1.js` — 主程序（3D 场景、蓝精灵/红蓝校服形象、我的奶娃菜单等）
 - `site/campus-net.js` — 单条 `/campus/ws` WebSocket 连接复用与重连
 - `site/firecracker.js` — 鞭炮/水枪玩法、声音、移动端按钮与提示
 - `site/rocket.js` — 火箭玩法：在地图上选点放置 3D 火箭，3 秒后点火升空并逐渐消失
+- `site/basketball.js` — 3D 篮球道具：第三人称瞄准——准星跟随鼠标/手指，准星射线命中地面处为落点，从模型实际高度出手并按抛物线计算轨迹；投掷到公共空间全服可见，落地弹跳后 5 秒淡化消失；砸中其他玩家时对方屏幕边缘出现淡出的红框并提示「你被篮球砸了」；投篮出手与落地弹跳都有音效
+- `site/coin.js` — 随机掉落金币：走近自动拾取、音效、个人积分与总榜前 10
 - `site/car-mode.js` — 人物/汽车形象切换（在「我的奶娃」子菜单内）、汽车惯性滑行、引擎声
 - `site/name-prompt.js` — 进入游戏时弹出改昵称提示框
 - `site/large/` — 本地/局域网访问用的校园与汽车 GLB 模型（已包含在仓库中）
@@ -26,7 +28,7 @@
 {
   "/local-assets/campus-29745ccb16c05480.glb": "<signed-url>",
   "/local-assets/car-benchi.glb": "<signed-url>",
-  "/tour-f8237b7dca60.js": "<signed-url>"
+  "/tour-d6aa0a3d5ee1.js": "<signed-url>"
 }
 ```
 
@@ -60,9 +62,21 @@ start.cmd
 - 前端所有实时通信统一走单条 WebSocket：`/campus/ws`（`site/campus-net.js` 负责连接复用与重连）
   - 漫游的 `join/move/look/say/emote` 与聊天、名单、玩家位置
   - 道具的 `spray`（水枪）、`throw`（鞭炮）、`rocket`（火箭）及其广播
+  - 篮球投掷冷却：0.8 秒一个
+  - 金币的 `coin_who`（绑定本地玩家 ID）、`coin_collect`（拾取）及 `coin_spawn`/`coin_remove`/`coin_board`/`coin_state` 广播
 - 旧的 `/campus/live`、`/campus/fun`、`/api/spray`、`/api/throw` 接口仍保留以兼容旧页面
+- 道具效果统一距离过滤：鞭炮、水枪、火箭、篮球和金币距离玩家超过 50 米时不再渲染，直接忽略
 - 鞭炮限流：0.5 秒一个
 - 水枪喷水广播优化：
   - 水柱起点或落点相对上次广播变化不超过 0.1 米时，不发送、不广播
   - 广播限频到 5Hz（200ms 一次），快速变化会合并并在间隔到达后补发最新状态
   - 停止喷水始终立即广播
+
+## 随机金币
+
+- 全场同时最多 50 枚金币；每 60 秒为一个投放周期，按周期开始时在线玩家数计算，投放 `max(1, floor(在线玩家数 / 3))` 枚（至少 1 枚），在周期内均匀刷新；单枚存在 75 秒
+- 金币位置来自 `server/app.py` 中的 `COIN_ANCHORS`：20 个校园地标（胜券广场、田径场、图书馆前、东门等），每个地标附近取 5 个候选点，共 100 个
+- 玩家走到约 2 米内自动收集，服务器校验距离、是否存在及是否过期，每枚 +1 分
+- 金币全服共享，积分按浏览器本地 `zhyz.playerId.v1` 关联并持久化到本地未提交文件 `server/coin_scores.json`
+- 拾取时播放 WebAudio 合成的金币音效，并显示 `+1` 提示；点击左上角金币胶囊可查看总榜前 10
+- 调试接口：`GET /api/coin/status` 可查看当前金币、积分榜、本周期投放配额与已投放数量

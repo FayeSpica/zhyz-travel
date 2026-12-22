@@ -15,6 +15,7 @@
   const MAX_RANGE = 28;
   const PLACE_INTERVAL_MS = 200;
   const MAX_ROCKETS = 8;
+  const FX_MAX_DISTANCE_M = 50;
 
   const rockets = [];
   let nextRocketId = 1;
@@ -72,8 +73,8 @@
     const player = window.__campusWorld?.getPlayer?.();
     if (!player) return 0.85;
     const distance = Math.hypot(x - player.position[0], z - player.position[2]);
-    if (distance > 130) return 0;
-    return clamp(1 - Math.max(0, distance - 4) / 100, 0.06, 1);
+    if (distance > FX_MAX_DISTANCE_M) return 0;
+    return clamp(1 - distance / FX_MAX_DISTANCE_M, 0.06, 1);
   }
 
   function startLaunchSound(rocket) {
@@ -252,6 +253,12 @@
     return element?.textContent?.trim() || "我";
   }
 
+  function withinFxRange(x, z) {
+    const player = window.__campusWorld?.getPlayer?.();
+    if (!player) return true;
+    return Math.hypot(x - player.position[0], z - player.position[2]) <= FX_MAX_DISTANCE_M;
+  }
+
   function notify(text) {
     try {
       window.__firecracker?.notify?.(text);
@@ -327,6 +334,7 @@
 
   // ---------------------------------------------------------------- rockets
   function spawnRocket(x, y, z, variant, name, local) {
+    if (!withinFxRange(x, z)) return;
     while (rockets.length >= MAX_ROCKETS) {
       const oldest = rockets.shift();
       stopLaunchSound(oldest);
@@ -431,6 +439,11 @@
   function startPlacement() {
     try {
       window.__firecracker?.cancelAim?.();
+    } catch {
+      // ignore
+    }
+    try {
+      window.__basketball?.cancelAim?.();
     } catch {
       // ignore
     }
@@ -812,6 +825,15 @@
 
     for (let i = rockets.length - 1; i >= 0; i -= 1) {
       const rocket = rockets[i];
+      if (!withinFxRange(rocket.x, rocket.z)) {
+        stopLaunchSound(rocket);
+        if (rocket.model) {
+          try { rocket.model.dispose(); } catch { /* ignore */ }
+          rocket.model = null;
+        }
+        rockets.splice(i, 1);
+        continue;
+      }
       const age = now - rocket.placedAt;
       if (age > WAIT_MS + FLIGHT_MS) {
         stopLaunchSound(rocket);

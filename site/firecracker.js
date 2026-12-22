@@ -21,10 +21,11 @@
   const MAX_RANGE = 28;
   const MAX_WATER_RANGE = 12;
   const NEAR_BLAST_RADIUS = 14;
+  const FX_MAX_DISTANCE_M = 50;
   const SPRAY_MIN_INTERVAL_MS = 200;
   const SPRAY_MOVE_EPS_M = 0.1;
   const THROW_INTERVAL_MS = 500;
-  const WEAPON_ORDER = ["firecracker", "water"];
+  const WEAPON_ORDER = ["firecracker", "water", "basketball"];
   const rand = (min, max) => min + Math.random() * (max - min);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -44,7 +45,7 @@
   function loadSavedWeapon() {
     try {
       const saved = localStorage.getItem(WEAPON_STORAGE_KEY);
-      return saved === "water" || saved === "firecracker" ? saved : "firecracker";
+      return WEAPON_ORDER.includes(saved) ? saved : "firecracker";
     } catch {
       return "firecracker";
     }
@@ -53,6 +54,12 @@
     try { localStorage.setItem(WEAPON_STORAGE_KEY, currentWeapon); } catch { /* ignore */ }
   }
   let currentWeapon = loadSavedWeapon();
+  function setWeapon(kind) {
+    if (!WEAPON_ORDER.includes(kind)) return;
+    currentWeapon = kind;
+    saveWeaponChoice();
+    updateButtonState();
+  }
   const throws = [];
   const sprays = new Map();
   let localSpray = null;
@@ -345,7 +352,7 @@
     const confettiTarget = Math.min(Math.ceil(confettiCount * reduced), Math.max(0, room - sparkTarget));
 
     flashes.push({ x, y, age: 0, life: 0.34, radius: 115 * scale });
-    rings.push({ x, y, age: 0, life: 0.55, radius: 22 * scale, color: palette[0] });
+    rings.push({ x, y, age: 0, life: 0.55, radius: 22 * scale, spread: 150 * scale, width: 4 * scale, color: palette[0] });
     while (flashes.length > 40) flashes.shift();
     while (rings.length > 40) rings.shift();
 
@@ -356,10 +363,10 @@
         x,
         y,
         vx: Math.cos(angle) * velocity,
-        vy: Math.sin(angle) * velocity - 70,
+        vy: Math.sin(angle) * velocity - 70 * scale,
         life: rand(0.48, 1.18),
-        size: rand(1.2, 2.8),
-        gravity,
+        size: rand(1.2, 2.8) * scale,
+        gravity: gravity * scale,
         color: palette[Math.floor(Math.random() * palette.length)],
       });
     }
@@ -371,10 +378,10 @@
         x,
         y,
         vx: Math.cos(angle) * velocity,
-        vy: Math.sin(angle) * velocity - 90,
-        gravity: gravity * 0.42,
-        w: rand(4, 9),
-        h: rand(3, 6),
+        vy: Math.sin(angle) * velocity - 90 * scale,
+        gravity: gravity * 0.42 * scale,
+        w: rand(4, 9) * scale,
+        h: rand(3, 6) * scale,
         rot: rand(0, TAU),
         vr: rand(-9, 9),
         life: rand(0.9, 1.8),
@@ -385,10 +392,10 @@
     for (let i = 0; i < 4; i += 1) {
       while (smoke.length >= MAX_SMOKE) smoke.shift();
       smoke.push({
-        x: x + rand(-25, 25),
-        y: y + rand(-15, 25),
-        vx: rand(-14, 14),
-        vy: rand(-30, -8),
+        x: x + rand(-25, 25) * scale,
+        y: y + rand(-15, 25) * scale,
+        vx: rand(-14, 14) * scale,
+        vy: rand(-30, -8) * scale,
         radius: rand(15, 30) * scale,
         age: rand(-0.25, 0),
         life: rand(0.85, 1.6),
@@ -399,13 +406,14 @@
     ensureAnimation();
   }
 
-  function addCallout(x, y, text, kind) {
+  function addCallout(x, y, text, kind, scale = 1) {
     while (callouts.length >= 12) callouts.shift();
     callouts.push({
       x,
       y,
       text,
       kind,
+      scale,
       age: 0,
       life: kind === "bang" ? 1.35 : 1.6,
     });
@@ -467,9 +475,9 @@
       }
       ctx.globalAlpha = (1 - p) * 0.7;
       ctx.strokeStyle = ring.color;
-      ctx.lineWidth = Math.max(1, 4 * (1 - p));
+      ctx.lineWidth = Math.max(0.8, (ring.width || 4) * (1 - p));
       ctx.beginPath();
-      ctx.arc(ring.x, ring.y, ring.radius + p * 150, 0, TAU);
+      ctx.arc(ring.x, ring.y, ring.radius + p * (ring.spread || 150), 0, TAU);
       ctx.stroke();
     }
     ctx.restore();
@@ -538,27 +546,28 @@
         continue;
       }
       const alpha = Math.min(1, p * 10) * Math.min(1, (1 - p) * 3);
-      const rise = item.age * (item.kind === "bang" ? 20 : 8);
+      const cs = clamp(item.scale || 1, 0.6, 1.2);
+      const rise = item.age * (item.kind === "bang" ? 20 : 8) * cs;
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       if (item.kind === "bang") {
-        const size = 32 * (1 + 0.18 * Math.sin(Math.min(1, p * 7) * Math.PI));
+        const size = 32 * cs * (1 + 0.18 * Math.sin(Math.min(1, p * 7) * Math.PI));
         ctx.font = `900 ${size}px "Microsoft YaHei UI", "PingFang SC", sans-serif`;
-        ctx.lineWidth = 8;
+        ctx.lineWidth = 8 * cs;
         ctx.lineJoin = "round";
         ctx.strokeStyle = "rgba(61,17,5,.9)";
-        ctx.strokeText(item.text, item.x, item.y - 63 - rise);
+        ctx.strokeText(item.text, item.x, item.y - 63 * cs - rise);
         ctx.fillStyle = "#ffe495";
-        ctx.fillText(item.text, item.x, item.y - 63 - rise);
+        ctx.fillText(item.text, item.x, item.y - 63 * cs - rise);
       } else {
-        ctx.font = '700 18px "Microsoft YaHei UI", "PingFang SC", sans-serif';
-        ctx.lineWidth = 5;
+        ctx.font = `700 ${Math.round(18 * cs)}px "Microsoft YaHei UI", "PingFang SC", sans-serif`;
+        ctx.lineWidth = 5 * cs;
         ctx.strokeStyle = "rgba(25,19,16,.85)";
-        ctx.strokeText(item.text, item.x, item.y - 84 - rise);
+        ctx.strokeText(item.text, item.x, item.y - 84 * cs - rise);
         ctx.fillStyle = "#fff6d8";
-        ctx.fillText(item.text, item.x, item.y - 84 - rise);
+        ctx.fillText(item.text, item.x, item.y - 84 * cs - rise);
       }
       ctx.restore();
     }
@@ -592,6 +601,12 @@
     } catch {
       return null;
     }
+  }
+
+  function withinFxRange(point) {
+    const viewer = currentPlayer();
+    if (!viewer || !point) return true;
+    return Math.hypot(point[0] - viewer.position[0], point[2] - viewer.position[2]) <= FX_MAX_DISTANCE_M;
   }
 
   function computeThrowSpec(px, py) {
@@ -784,6 +799,24 @@
     } catch {
       return null;
     }
+  }
+
+  // 按落点处的“每米像素数”缩放爆炸特效，让远处爆炸小、近处爆炸大。
+  function explosionPerspectiveScale(point) {
+    const base = projectWorld(point);
+    if (!base) return 1;
+    const probes = [
+      projectWorld([point[0] + 1, point[1], point[2]]),
+      projectWorld([point[0], point[1], point[2] + 1]),
+    ];
+    let pxPerMeter = 0;
+    for (const probe of probes) {
+      if (!probe) continue;
+      pxPerMeter = Math.max(pxPerMeter, Math.hypot(probe.x - base.x, probe.y - base.y));
+    }
+    if (!Number.isFinite(pxPerMeter) || pxPerMeter <= 0.01) return 1;
+    const reference = Math.max(48, viewH * 0.082);
+    return clamp(pxPerMeter / reference, 0.3, 1.7);
   }
 
   function trajectoryScreenPoints(trajectory, fromFraction = 0, toFraction = 1, count = 38) {
@@ -1027,6 +1060,10 @@
   function drawThrows(now) {
     for (let i = throws.length - 1; i >= 0; i -= 1) {
       const projectile = throws[i];
+      if (!withinFxRange(projectile.target)) {
+        throws.splice(i, 1);
+        continue;
+      }
       const elapsed = (now - projectile.at) / 1000;
       if (elapsed < 0) continue;
       if (elapsed < projectile.duration) {
@@ -1136,7 +1173,10 @@
           target[0] - viewer.position[0],
           target[2] - viewer.position[2],
         );
-        if (distance > 85) continue;
+        if (distance > FX_MAX_DISTANCE_M) {
+          sprays.delete(key);
+          continue;
+        }
       }
       drawWaterSpray(spray.trajectory, now, spray.id, 0.65);
     }
@@ -1398,7 +1438,7 @@
   function explodeProjectile(projectile, now) {
     const target = projectile.target;
     const viewer = currentPlayer();
-    if (viewer && Math.hypot(target[0] - viewer.position[0], target[2] - viewer.position[2]) > 80) {
+    if (viewer && Math.hypot(target[0] - viewer.position[0], target[2] - viewer.position[2]) > FX_MAX_DISTANCE_M) {
       return;
     }
     const nearViewer = viewer
@@ -1428,39 +1468,42 @@
     }
     if (screen) {
       const variant = projectile.variant;
+      const landingPoint = [target[0], target[1] + 0.14, target[2]];
+      const perspective = nearFallback ? 1.45 : explosionPerspectiveScale(landingPoint);
       const base = {
         palette: palettes[variant],
         gravity: 460,
         confettiCount: variant === 0 || variant === 3 ? 15 : 10,
         speed: variant === 1 ? 380 : 350,
-        scale: (variant === 2 || variant === 3 ? 1.25 : 1.12) * (nearFallback ? 1.45 : 1),
+        scale: (variant === 2 || variant === 3 ? 1.25 : 1.12) * perspective,
       };
       addBurst(screen.x, screen.y, { ...base, count: nearFallback ? 46 : 36 });
       if (variant === 0 || variant === 3) {
         window.setTimeout(() => {
-          addBurst(screen.x + rand(-35, 35), screen.y - rand(2, 28), {
+          addBurst(screen.x + rand(-35, 35) * perspective, screen.y - rand(2, 28) * perspective, {
             ...base,
             count: 16,
             speed: 280,
-            scale: 0.84,
+            scale: 0.84 * perspective,
           });
         }, variant === 3 ? 150 : 95);
       } else if (variant === 2) {
         window.setTimeout(() => {
-          addBurst(screen.x + rand(-55, 55), screen.y - rand(22, 60), {
+          addBurst(screen.x + rand(-55, 55) * perspective, screen.y - rand(22, 60) * perspective, {
             ...base,
             count: 16,
             speed: 300,
-            scale: 0.86,
+            scale: 0.86 * perspective,
           });
         }, 120);
       }
-      addCallout(screen.x, screen.y, `🧨 ${projectile.name}`, "name");
+      addCallout(screen.x, screen.y, `🧨 ${projectile.name}`, "name", perspective);
     }
     playCrackle(projectile.variant);
   }
 
   function acceptThrow(trajectory, name, variant, id, local) {
+    if (!local && !withinFxRange(trajectory.target)) return;
     const now = performance.now();
     while (throws.length >= 24) throws.shift();
     throws.push({
@@ -1607,7 +1650,16 @@
 
   function beginAim(kind = currentWeapon) {
     if (aim) return;
-    kind = kind === "water" ? "water" : "firecracker";
+    kind = kind === "water" ? "water" : kind === "basketball" ? "basketball" : "firecracker";
+    if (kind === "basketball") {
+      if (window.__basketball?.isAiming?.()) return;
+      currentWeapon = "basketball";
+      saveWeaponChoice();
+      updateButtonState();
+      window.__basketball?.startAim?.();
+      return;
+    }
+    try { window.__basketball?.cancelAim?.(); } catch { /* ignore */ }
     if (kind !== "water" && Date.now() < cooldownUntil) return;
     const world = window.__campusWorld;
     if (!world?.isWalking?.()) {
@@ -1968,6 +2020,9 @@
       // Q 直接切换并装载下一个道具（和点击水枪/鞭炮按钮效果一致）。
       event.preventDefault();
       if (event.repeat) return;
+      if (window.__basketball?.isAiming?.()) {
+        try { window.__basketball.cancelAim?.(); } catch { /* ignore */ }
+      }
       if (aim) cancelAim();
       cycleWeapon();
       beginAim(currentWeapon);
@@ -2063,6 +2118,11 @@
           const start = payload[4];
           const target = payload[5];
           if (!isPointArray(start) || !isPointArray(target)) return;
+          if (!withinFxRange(target)) {
+            sprays.delete(id);
+            ensureAnimation();
+            return;
+          }
           while (sprays.size >= 10) {
             const firstKey = sprays.keys().next().value;
             sprays.delete(firstKey);
@@ -2087,6 +2147,7 @@
       const duration = Number(payload[5]);
       const variant = Number.isInteger(payload[6]) ? clamp(payload[6], 0, 3) : 0;
       if (!isPointArray(start) || !isPointArray(target) || !Number.isFinite(duration)) return;
+      if (!withinFxRange(target)) return;
       const trajectory = makeTrajectory(start, target, clamp(duration, 0.35, 3));
       acceptThrow(trajectory, String(payload[2] || "玩家").slice(0, 24), variant, Number(payload[1]) || 0, false);
     };
@@ -2356,9 +2417,12 @@
     notify: showBanner,
     startAim: beginAim,
     cancelAim,
+    setWeapon,
+    currentWeapon: () => currentWeapon,
     currentAim: () => (aim ? { ...aim, spec: aim.spec ? { ...aim.spec } : null } : null),
     throwNow: commitThrow,
     hasListenerSocket: () => funSocket?.readyState === WebSocket.OPEN,
+    modelMetrics: activeModelMetrics,
     // For tests: use with a real __campusWorld on the page if desired.
     project: (x, y, z) => projectWorld([x, y, z]),
   };

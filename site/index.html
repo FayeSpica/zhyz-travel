@@ -461,8 +461,36 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
 #danger-overlay.show .danger-text{animation:dangerPop 1.15s ease-out forwards}
 @keyframes dangerFade{0%{opacity:0}12%{opacity:1}70%{opacity:.85}100%{opacity:0}}
 @keyframes dangerPop{0%{transform:translateX(-50%) scale(.78)}15%{transform:translateX(-50%) scale(1.06)}30%{transform:translateX(-50%) scale(1)}100%{transform:translateX(-50%) scale(1)}}
+/* 右上角半透明小地图：只展示地图画布，不带导航面板控件 */
+#tourBox.map-only{position:fixed!important;left:auto!important;right:22px!important;top:86px!important;width:max-content!important;max-width:none!important;max-height:none!important;overflow:visible!important;padding:0!important;border:0!important;border-radius:12px;background:transparent!important;box-shadow:none!important;pointer-events:none!important;z-index:4}
+#tourBox.map-only>:not(#tourMap){display:none!important}
+#tourBox.map-only #tourMap{display:block!important;width:clamp(96px,12vw,132px)!important;height:auto!important;aspect-ratio:3/5;margin:0!important;background:transparent!important;border-radius:12px;opacity:.8;box-shadow:none!important;pointer-events:auto!important;cursor:pointer;touch-action:manipulation}
+@media(min-width:800px) and (orientation:landscape){
+  body:not(.touchMode) #tourBox.map-only #tourMap{width:clamp(180px,14vw,230px)!important}
+  body:not(.touchMode) #walkExit{scale:1.15;transform-origin:top right}
+  body:not(.touchMode) #tools{scale:1.15;transform-origin:top right}
+  body:not(.touchMode) #campusLive{scale:1.15;transform-origin:top left}
+  body:not(.touchMode) #walkHeader{scale:1.12;transform-origin:top left}
+  body:not(.touchMode) #walkPanel{scale:1.15;transform-origin:center bottom}
+  body:not(.touchMode) #coin-hud{scale:1.15;transform-origin:top left;top:154px}
+  body:not(.touchMode) #coin-board{scale:1.15;transform-origin:top left;top:204px}
+  body:not(.touchMode) #perfPanel{scale:1.1;transform-origin:bottom left}
+  body:not(.touchMode) #slice,body:not(.touchMode) #sliceHelp{scale:1.12}
+  body:not(.touchMode) #mapCloseBtn{width:40px!important;height:40px!important;font-size:24px!important}
+}
+body.touchMode #tourBox.map-only{left:auto!important;right:var(--rightEdge)!important;top:var(--panelTop)!important;max-width:calc(100vw - var(--rightEdge) * 2)}
+@media(max-height:600px){body.touchMode #tourBox.map-only{top:56px!important}}
+@media(max-width:970px){body:has(#tourBox.map-only:not([hidden])) #campusLive{display:block!important}}
+#mapBackdrop{position:fixed;inset:0;z-index:9;display:none;background:rgba(4,16,24,.28);pointer-events:auto}
+#mapBackdrop.show{display:block}
+#tourBox.map-only #mapCloseBtn{display:none!important}
+#tourBox.map-only.map-expanded{left:50%!important;right:auto!important;top:50%!important;transform:translate(-50%,-50%);z-index:11!important;max-width:none!important;max-height:none!important;pointer-events:none!important}
+#tourBox.map-only.map-expanded #tourMap{width:min(92vw,54vh)!important;max-width:none!important;opacity:.92;cursor:default;box-shadow:0 14px 48px rgba(4,18,28,.42);pointer-events:auto!important}
+body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!important;top:50%!important;max-width:none!important}
+#tourBox.map-only.map-expanded #mapCloseBtn{display:flex!important;position:absolute;top:8px;right:8px;z-index:2;width:34px;height:34px;align-items:center;justify-content:center;padding:0;border:1px solid rgba(255,255,255,.65);border-radius:50%;background:rgba(14,38,48,.82);color:#fff;font:700 20px/1 Arial,sans-serif;cursor:pointer;pointer-events:auto!important;box-shadow:0 2px 10px rgba(0,0,0,.35);touch-action:manipulation}
+#tourBox.map-only.map-expanded #mapCloseBtn:hover{background:rgba(22,62,76,.95)}
 </style></head><body data-start="frog" data-live="2">
-<div id="fan-notice" role="note"><span>善意二创，如有侵权，马上下线</span><span aria-hidden="true">·</span><a href="http://47.93.228.33/" target="_blank" rel="noopener noreferrer">原版页面：http://47.93.228.33/ ↗</a><button type="button" id="fan-notice-close" aria-label="关闭提示" title="关闭提示">×</button></div>
+<div id="fan-notice" role="note"><span>善意二创，如有侵权，马上下线</span><span aria-hidden="true">·</span><span>前往原版页面</span><button type="button" id="fan-notice-close" aria-label="关闭提示" title="关闭提示">×</button></div>
 <div id="stage"></div><div id="labels" hidden></div>
 <header id="head"><h1>珠海一中 · 校园漫游<span class="fan-badge">私服二创</span></h1><small>梅华西路校本部　/　V2.3 联机版　·　照片参考 · 尺度估算</small></header>
 <div id="tools">
@@ -494,7 +522,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
 <div id="sliceHelp">点选房间到达门口　·　拖动旋转　·　滚轮缩放　·　房间划分为估算</div>
 <div id="flightBar"><span>WASD 移动　 Q 降 / E 升　 Shift 加速　 拖动转向　 滚轮进退　 Esc 退出</span><b id="altitude"></b></div>
 <div id="pad" aria-label="飞行方向"><button data-key="KeyW" aria-label="前进">↑</button><button data-key="KeyE" aria-label="上升">升</button><button data-key="KeyA" aria-label="向左">←</button><button data-key="KeyS" aria-label="后退">↓</button><button data-key="KeyD" aria-label="向右">→</button><button data-key="KeyQ" aria-label="下降">降</button></div>
-<div id="info"></div><div id="foot">拖动旋转　·　滚轮缩放　·　右键平移　·　点选建筑</div><div id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>　<a target="_blank" rel="noopener" href="https://zhdyzx.cn/?q=node/18245">校方导览图 ↗</a>　<a target="_blank" rel="noopener noreferrer" href="http://47.93.228.33/">原版页面 · 善意二创</a></div>
+<div id="info"></div><div id="foot">拖动旋转　·　滚轮缩放　·　右键平移　·　点选建筑</div><div id="credit"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>　<a target="_blank" rel="noopener" href="https://zhdyzx.cn/?q=node/18245">校方导览图 ↗</a>　<span>原版页面 · 善意二创</span></div>
 <button id="meter" aria-pressed="false" aria-controls="perfPanel" title="性能监视器（P）"><svg width="15" height="14" viewBox="0 0 15 14"><path fill="none" stroke="currentColor" stroke-width="2.4" d="M2 13V9M7 13V5M12 13V1"/></svg>性能 <kbd>P</kbd></button>
 <button id="downloadAssets" aria-haspopup="dialog" aria-controls="assetPopup"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载素材</button>
 <dialog id="assetPopup" aria-labelledby="assetTitle">
@@ -522,7 +550,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
   var DEPLOY = window.__DEPLOY_CONFIG__ || {};
   var OSS_URLS = DEPLOY.ossUrls || {};
 
-  var TOUR_FILE = "tour-f8237b7dca60.js";
+  var TOUR_FILE = "tour-d6aa0a3d5ee1.js";
   function isLocalOrLanHost(raw) {
     var host = String(raw || "").toLowerCase().replace(/^\[|\]$/g, "");
     if (!host) return true;
@@ -550,7 +578,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="memory-control.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   const notice = document.getElementById("fan-notice");
   const close = document.getElementById("fan-notice-close");
@@ -560,5 +588,111 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
     event.stopPropagation();
     notice.classList.add("dismissed");
   });
+})();
+</script>
+<script>
+(() => {
+  // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
+  const box = document.getElementById("tourBox");
+  const openBtn = document.getElementById("openNav");
+  const map = document.getElementById("tourMap");
+  if (!box || !openBtn || !map) return;
+  box.classList.add("map-only");
+  map.title = "点击放大地图";
+  map.setAttribute("role", "button");
+  map.setAttribute("aria-label", "校园地图，点击放大");
+
+  const backdrop = document.createElement("div");
+  backdrop.id = "mapBackdrop";
+  backdrop.setAttribute("aria-hidden", "true");
+  document.body.appendChild(backdrop);
+
+  const closeBtn = document.createElement("button");
+  closeBtn.id = "mapCloseBtn";
+  closeBtn.type = "button";
+  closeBtn.setAttribute("aria-label", "关闭放大的地图");
+  closeBtn.textContent = "×";
+  box.appendChild(closeBtn);
+
+  let expanded = false;
+  function setExpanded(next) {
+    expanded = Boolean(next);
+    box.classList.toggle("map-expanded", expanded);
+    backdrop.classList.toggle("show", expanded);
+    map.title = expanded ? "点击空白处或 × 收起地图" : "点击放大地图";
+  }
+  // 拦截地图点击，避免触发主程序的选点导航；只负责展开地图。
+  map.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!expanded) setExpanded(true);
+  }, true);
+  closeBtn.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setExpanded(false);
+  });
+  backdrop.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setExpanded(false);
+  });
+  window.addEventListener("keydown", (event) => {
+    if (expanded && (event.key === "Escape" || event.code === "Escape")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setExpanded(false);
+    }
+  }, true);
+
+  // 手机顶部「导航」和桌面「校园导航」改为展开地图，避免与常显小地图冲突。
+  let internalOpen = false;
+  openBtn.addEventListener("click", (event) => {
+    if (internalOpen) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setExpanded(true);
+  }, true);
+  document.addEventListener("click", (event) => {
+    const navBtn = event.target?.closest?.("#touchNav");
+    if (!navBtn) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    setExpanded(true);
+  }, true);
+  function clickOpenInternal() {
+    internalOpen = true;
+    try { openBtn.click(); } finally { internalOpen = false; }
+  }
+
+  let opened = false;
+  let tries = 0;
+  function reveal() {
+    if (opened) return;
+    const world = window.__campusWorld;
+    const cover = document.getElementById("cover");
+    if (!world?.getPlayer?.() || (cover && cover.isConnected)) return;
+    if (tries < 3) {
+      tries += 1;
+      window.setTimeout(reveal, 150);
+      if (world.isWalking && world.isWalking()) {
+        opened = true;
+        clearInterval(timer);
+        if (box.hidden) clickOpenInternal();
+      }
+      return;
+    }
+    opened = true;
+    clearInterval(timer);
+    if (box.hidden) clickOpenInternal();
+  }
+  // 快速传送等操作会让主程序临时收起导航面板，这里保持小地图常显。
+  const observer = new MutationObserver(() => {
+    if (opened && box.hidden) clickOpenInternal();
+  });
+  observer.observe(box, { attributes: true, attributeFilter: ["hidden"] });
+  const timer = window.setInterval(reveal, 250);
+  window.addEventListener("DOMContentLoaded", reveal);
+  window.setTimeout(reveal, 0);
 })();
 </script></body></html>
