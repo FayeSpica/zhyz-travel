@@ -67,6 +67,16 @@
           }
         };
         socket.onmessage = (event) => {
+          if (typeof event.data === "string" && event.data.indexOf('["restart"') === 0) {
+            try {
+              const payload = JSON.parse(event.data);
+              if (Array.isArray(payload) && payload[0] === "restart") {
+                window.__campusRestartHintUntil = Date.now() + 6000;
+              }
+            } catch {
+              // ignore malformed restart notice
+            }
+          }
           for (const h of [...handles]) {
             if (h.__closed) continue;
             try {
@@ -87,6 +97,9 @@
           }
         };
         socket.onclose = (event) => {
+          if (event.code === 1012) {
+            window.__campusRestartHintUntil = Date.now() + 6000;
+          }
           socket = null;
           const closedHandles = [...handles];
           handles.clear();

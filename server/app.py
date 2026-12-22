@@ -25,6 +25,7 @@ import logging
 import math
 import re
 import secrets
+import signal
 import struct
 import time
 from dataclasses import dataclass
@@ -121,6 +122,7 @@ class Player:
     air: bool = False
     last_say: float = 0.0
     last_fire: float = 0.0
+    last_rocket: float = 0.0
     spray_start: list[float] | None = None
     spray_target: list[float] | None = None
     spray_seen: float = 0.0
@@ -554,6 +556,36 @@ class CampusHub:
                 log("throw %s (%s) -> %s listener(s), %.2fs", player.name, player.id, delivered, duration)
             return
 
+        if command == "rocket":
+            if not player.joined:
+                await self._send_text(player.ws, compact_json(["rocket_error", "not_joined"]))
+                return
+            if len(data) < 4:
+                return
+            point = finite_point(data[1:4])
+            if point is None:
+                return
+            async with self.lock:
+                now = time.monotonic()
+                if now - player.last_rocket < 0.15:
+                    await self._send_text(player.ws, compact_json(["rocket_error", "cooldown"]))
+                    return
+                player.last_rocket = now
+                variant = secrets.randbelow(4)
+                event = ["rocket", player.id, player.name, point[0], point[1], point[2], variant]
+                delivered = await self.broadcast_fun(event)
+                self.last_event = {
+                    "kind": "rocket",
+                    "at": time.time(),
+                    "id": player.id,
+                    "name": player.name,
+                    "position": point,
+                    "variant": variant,
+                    "delivered": delivered,
+                }
+                log("rocket %s (%s) at (%.1f, %.1f, %.1f) -> %s listener(s)", player.name, player.id, point[0], point[1], point[2], delivered)
+            return
+
         if not player.joined:
             return
 
@@ -589,7 +621,7 @@ class CampusHub:
         if command == "say":
             if len(data) < 3:
                 return
-            scope = data[1] if data[1] in ("near", "all") else None
+            scope = "all" if data[1] in ("near", "all") else None
             text = data[2] if isinstance(data[2], str) else ""
             text = text.strip()[:80]
             if scope is None or not text:
@@ -620,6 +652,22 @@ class CampusHub:
                 for recipient in self._joined_players(self):
                     await self._send_text(recipient.ws, payload)
             return
+
+    async def announce_restart(self, grace_ms: int = 120) -> None:
+        """优雅重启：通知所有在线客户端并短暂等待后以 1012 关闭 WebSocket。"""
+        payload = compact_json(["restart", grace_ms])
+        targets = set(self.clients.keys()) | set(self.fun_listeners)
+        for ws in list(targets):
+            if not ws.closed:
+                await self._send_text(ws, payload)
+        if grace_ms > 0:
+            await asyncio.sleep(grace_ms / 1000.0)
+        for ws in list(targets):
+            if not ws.closed:
+                try:
+                    await ws.close(code=1012, message=b"restart")
+                except (ConnectionError, RuntimeError):
+                    pass
 
     async def handle_fun(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20)
@@ -884,6 +932,58 @@ def make_app() -> web.Application:
     return app
 
 
+async def serve(host: str, port: int) -> None:
+    app = make_app()
+    hub: CampusHub = app["hub"]
+    runner = web.AppRunner(app, access_log=None, shutdown_timeout=2.0)
+    await runner.setup()
+    site = web.TCPSite(runner, host, port)
+    await site.start()
+    log("Serving %s at http://%s:%s/", SITE_DIR, host, port)
+
+    loop = asyncio.get_running_loop()
+    stop_event = asyncio.Event()
+    restarting = False
+
+    async def graceful_restart() -> None:
+        nonlocal restarting
+        if restarting:
+            return
+        restarting = True
+        log("graceful restart requested; notifying clients")
+        try:
+            await site.stop()
+        except Exception:
+            pass
+        try:
+            await hub.announce_restart(120)
+        except Exception as exc:
+            log("announce_restart error: %r", exc)
+        stop_event.set()
+
+    def request_restart(*_args: Any) -> None:
+        if not stop_event.is_set():
+            loop.create_task(graceful_restart())
+
+    for sig in (getattr(signal, "SIGTERM", None), getattr(signal, "SIGINT", None)):
+        if sig is None:
+            continue
+        try:
+            loop.add_signal_handler(sig, request_restart)
+        except (NotImplementedError, RuntimeError, ValueError):
+            try:
+                signal.signal(sig, lambda *_args: loop.call_soon_threadsafe(request_restart))
+            except (ValueError, OSError):
+                pass
+
+    await stop_event.wait()
+    try:
+        await asyncio.wait_for(runner.cleanup(), timeout=3.0)
+    except Exception:
+        pass
+    log("myschool stopped gracefully")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="0.0.0.0", help="Listen address (default: 0.0.0.0)")
@@ -891,9 +991,7 @@ def main() -> None:
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    log("Serving %s at http://%s:%s/", SITE_DIR, args.host, args.port)
-    app = make_app()
-    web.run_app(app, host=args.host, port=args.port, access_log=None, print=None)
+    asyncio.run(serve(args.host, args.port))
 
 
 if __name__ == "__main__":

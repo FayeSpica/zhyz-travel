@@ -1945,8 +1945,10 @@
   // ------------------------------------------- unified /campus/ws fun listener
   function scheduleFunReconnect() {
     clearTimeout(funRetryTimer);
-    const delay = Math.min(8000, 600 * 2 ** Math.min(funRetry, 4));
-    funRetry += 1;
+    const restarting = Date.now() < (window.__campusRestartHintUntil || 0);
+    const delay = restarting ? 220 : Math.min(8000, 600 * 2 ** Math.min(funRetry, 4));
+    if (restarting) funRetry = 0;
+    else funRetry += 1;
     funRetryTimer = window.setTimeout(connectFun, delay);
   }
 
@@ -2170,20 +2172,22 @@
     if (!jump || !dock) return;
     const rect = jump.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    // 按钮尺寸跟随跳跃键，同时给左侧摇杆留出空间；窄屏下自动缩小。
+    // 按钮尺寸跟随跳跃键，同时给左侧摇杆留出空间；窄屏下自动缩小/竖排。
     let size = Math.min(64, Math.round(rect.width * 0.72));
     let stack = false;
+    const buttonCount = Math.max(2, dock.querySelectorAll(".fc-launch").length);
+    const gap = 6;
     const stick = document.getElementById("touchStick");
     if (stick) {
       const stickRect = stick.getBoundingClientRect();
       if (stickRect.width > 0) {
         const available = rect.left - 8 - (stickRect.right + 6);
-        if (available < 42 * 2 + 6) {
-          // 横排放不下时，两个按钮竖排在跳跃键正上方。
+        if (available < 42 * buttonCount + gap * (buttonCount - 1)) {
+          // 横排放不下时，按钮竖排在跳跃键正上方。
           stack = true;
           size = 42;
         } else {
-          size = Math.min(size, Math.floor((available - 6) / 2));
+          size = Math.min(size, Math.floor((available - gap * (buttonCount - 1)) / buttonCount));
         }
       }
     }

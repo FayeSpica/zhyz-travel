@@ -10,10 +10,11 @@
 - `server/requirements.txt` — Python 依赖（`aiohttp>=3.9,<4`）
 - `server/oss_urls.json` — 本地配置文件（**不提交 Git**）：大资源的对象存储签名地址
 - `site/index.html` — 页面入口，按访问来源自动选择本地资源或对象存储资源
-- `site/tour-1e564a9ebf40.js` — 主程序（3D 场景、蓝精灵/红蓝校服形象、我的奶娃菜单等）
+- `site/tour-8c143d1f59fd.js` — 主程序（3D 场景、蓝精灵/红蓝校服形象、我的奶娃菜单等）
 - `site/campus-net.js` — 单条 `/campus/ws` WebSocket 连接复用与重连
 - `site/firecracker.js` — 鞭炮/水枪玩法、声音、移动端按钮与提示
-- `site/car-mode.js` — 人物/汽车形象切换（在「我的奶娃」子菜单内）、汽车引擎声
+- `site/rocket.js` — 火箭玩法：在地图上选点放置 3D 火箭，3 秒后点火升空并逐渐消失
+- `site/car-mode.js` — 人物/汽车形象切换（在「我的奶娃」子菜单内）、汽车惯性滑行、引擎声
 - `site/name-prompt.js` — 进入游戏时弹出改昵称提示框
 - `site/large/` — 本地/局域网访问用的校园与汽车 GLB 模型（已包含在仓库中）
 
@@ -25,7 +26,7 @@
 {
   "/local-assets/campus-29745ccb16c05480.glb": "<signed-url>",
   "/local-assets/car-benchi.glb": "<signed-url>",
-  "/tour-1e564a9ebf40.js": "<signed-url>"
+  "/tour-8c143d1f59fd.js": "<signed-url>"
 }
 ```
 
@@ -58,7 +59,7 @@ start.cmd
 
 - 前端所有实时通信统一走单条 WebSocket：`/campus/ws`（`site/campus-net.js` 负责连接复用与重连）
   - 漫游的 `join/move/look/say/emote` 与聊天、名单、玩家位置
-  - 道具的 `spray`（水枪）、`throw`（鞭炮）及其广播
+  - 道具的 `spray`（水枪）、`throw`（鞭炮）、`rocket`（火箭）及其广播
 - 旧的 `/campus/live`、`/campus/fun`、`/api/spray`、`/api/throw` 接口仍保留以兼容旧页面
 - 鞭炮限流：0.5 秒一个
 - 水枪喷水广播优化：
