@@ -12,7 +12,7 @@
   const GRAVITY = 9.8;
   const MIN_RANGE = 1.6;
   const MAX_RANGE = 28;
-  const THROW_INTERVAL_MS = 800;
+  const THROW_INTERVAL_MS = 1000;
   const BALL_RADIUS = 0.15;
   const STAY_S = 5.0;
   const FADE_S = 0.65;
@@ -899,6 +899,7 @@
     if (relY < info.bottom - 0.25 || relY > info.bottom + info.height + 0.3) return;
     ball.hitMe = true;
     showHitOverlay();
+    window.__campusHealth?.damage?.(10, "basketball", ball.name);
   }
 
   function ballState(ball, age) {

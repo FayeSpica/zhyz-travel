@@ -24,6 +24,8 @@
 
   let handles = [];
   const buttons = [];
+  let shieldCooldownUntil = 0;
+  const SHIELD_COOLDOWN_MS = 5000;
 
   // ── 音效：布隆举盾——沉重夯实（瞬态撞击 + 重型低频 + 金属余震） ──
   function playShieldSound() {
@@ -216,7 +218,7 @@
   window.setInterval(ensureButtons, 500);
   ensureButtons();
 
-  window.__iceShield = { summon, clearAll, count: () => handles.filter((h) => h && h.scene).length };
+  window.__iceShield = { summon, clearAll, count: () => handles.filter((h) => h && h.scene).length, isActive: () => handles.some((h) => h && h.scene) };
 
   // ── 全服同步 ──
   let net = null;
@@ -241,6 +243,7 @@
   }
   const _origSummon = summon;
   summon = function () {
+    if (Date.now() < shieldCooldownUntil) return;
     // 注意：GLB 是异步加载，刚 spawn 时 h.scene 还是 null，不能靠 scene 判断是否成功开启
     const wasActive = handles.some(h => h && h.scene);
     _origSummon();
@@ -248,11 +251,28 @@
       clearTimeout(offSyncTimer); offSyncTimer = 0;
       sendShieldState(false);
     } else {
+      shieldCooldownUntil = Date.now() + SHIELD_COOLDOWN_MS;
       sendShieldState(true);
       clearTimeout(offSyncTimer);
       offSyncTimer = setTimeout(() => { offSyncTimer = 0; sendShieldState(false); }, LIFETIME);
     }
+    updateShieldButtons();
   };
+
+  function updateShieldButtons() {
+    const remain = Math.max(0, shieldCooldownUntil - Date.now());
+    for (const b of buttons) {
+      if (!b.isConnected) continue;
+      const dis = remain > 0;
+      if (b.disabled !== dis) b.disabled = dis;
+      const label = b.querySelector(".fc-label");
+      if (label) {
+        const txt = dis ? ` 冰盾 ${Math.ceil(remain / 1000)}s` : " 冰盾";
+        if (label.textContent !== txt) label.textContent = txt;
+      }
+    }
+  }
+  window.setInterval(updateShieldButtons, 200);
   const _origClear = clearAll;
   clearAll = function () {
     _origClear();

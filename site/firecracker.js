@@ -24,7 +24,7 @@
   const FX_MAX_DISTANCE_M = 50;
   const SPRAY_MIN_INTERVAL_MS = 200;
   const SPRAY_MOVE_EPS_M = 0.1;
-  const THROW_INTERVAL_MS = 500;
+  const THROW_INTERVAL_MS = 2000;
   const WEAPON_ORDER = ["firecracker", "water", "basketball", "gas"];
   const rand = (min, max) => min + Math.random() * (max - min);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));

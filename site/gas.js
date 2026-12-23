@@ -38,6 +38,7 @@
   let poisonOverlay = null;
   let poisonTimer = 0;
   let poisonCooldownUntil = 0;
+  let lastGasDamageAt = 0;
   const debug = { received: 0, maxPuffs: 0 };
 
   function seeded(seed) {
@@ -278,7 +279,7 @@
   }
 
   function checkPoison(player, now) {
-    if (!player || !segments.length || now < poisonCooldownUntil) return;
+    if (!player || !segments.length) return;
     const ownName = currentPlayerName();
     const px = player.position[0];
     const py = player.position[1];
@@ -290,8 +291,15 @@
       const dx = seg.x - px;
       const dz = seg.z - pz;
       if (dx * dx + dz * dz <= radiusSq) {
-        poisonCooldownUntil = now + POISON_COOLDOWN_MS;
-        showPoisonOverlay();
+        // 未名气体持续微弱扣血：每 0.5s 扣 1（2HP/s）
+        if (now - lastGasDamageAt >= 500) {
+          lastGasDamageAt = now;
+          window.__campusHealth?.damage?.(1, "gas");
+        }
+        if (now >= poisonCooldownUntil) {
+          poisonCooldownUntil = now + POISON_COOLDOWN_MS;
+          showPoisonOverlay();
+        }
         return;
       }
     }

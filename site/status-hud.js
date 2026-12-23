@@ -28,29 +28,30 @@
       #status-hud {
         position: fixed;
         z-index: 7;
-        right: 22px;
-        top: 480px;
+        left: 26px;
+        top: 88px;
         display: flex;
         align-items: center;
-        gap: 7px;
-        padding: 4px 10px;
-        border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, .16);
-        background: rgba(10, 34, 44, .72);
+        gap: 5px;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
         color: #e8f7f2;
-        font: 600 12px/1.3 "Microsoft YaHei UI", "PingFang SC", sans-serif;
+        font: 600 11px/1.2 "Microsoft YaHei UI", "PingFang SC", sans-serif;
         white-space: nowrap;
         pointer-events: none;
-        box-shadow: 0 2px 9px rgba(0, 20, 30, .26);
-        text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+        text-shadow: 0 1px 2px rgba(0, 0, 0, .6);
         font-variant-numeric: tabular-nums;
+        opacity: .55;
       }
       #status-hud .status-sep { opacity: .45; }
       #status-hud .status-ok { color: #9ff5c0; }
       #status-hud .status-warn { color: #ffd166; }
       #status-hud .status-bad { color: #ff8a7a; }
       @media (max-width: 520px) {
-        #status-hud { padding: 3px 8px; font-size: 11px; gap: 5px; }
+        #status-hud { font-size: 10px; gap: 4px; }
       }
     `;
     document.head.appendChild(style);
@@ -81,17 +82,31 @@
       hud.style.visibility = "hidden";
       return;
     }
-    const map = document.getElementById("tourMap");
-    const rect = map?.getBoundingClientRect();
-    if (rect && rect.width > 0 && rect.height > 0) {
-      hud.style.visibility = box && box.hidden ? "hidden" : "visible";
-      hud.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
-      const top = Math.max(8, Math.min(window.innerHeight - 58, Math.round(rect.bottom + 8)));
-      hud.style.top = `${top}px`;
+    const isVisible = (el) => {
+      if (!el) return false;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const lookBtn = document.getElementById("lookBtn");
+    const touchBar = document.getElementById("touchBar");
+    const walkHeader = document.getElementById("walkHeader");
+    const head = document.getElementById("head");
+    let anchor = null;
+    if (isVisible(lookBtn)) anchor = lookBtn;
+    else if (isVisible(touchBar)) anchor = touchBar;
+    else if (isVisible(walkHeader)) anchor = walkHeader;
+    else if (isVisible(head)) anchor = head;
+    hud.style.visibility = "visible";
+    hud.style.right = "auto";
+    if (anchor) {
+      const rect = anchor.getBoundingClientRect();
+      hud.style.left = `${Math.max(8, Math.round(rect.left))}px`;
+      hud.style.top = `${Math.round(rect.bottom + 6)}px`;
     } else {
-      hud.style.visibility = "visible";
-      hud.style.right = "20px";
-      hud.style.top = "82px";
+      hud.style.left = "22px";
+      hud.style.top = "86px";
     }
   }
 

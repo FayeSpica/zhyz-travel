@@ -102,7 +102,7 @@ MAX_PLAYERS = 40
 COLOR_COUNT = 10
 NEAR_DISTANCE_M = 30.0
 # 鞭炮限流：客户端按 0.5 秒一个节流，服务端留一点网络抖动余量。
-THROW_COOLDOWN_S = 0.45
+THROW_COOLDOWN_S = 2.0
 # 水枪广播优化：限频到 5Hz，并且喷水起点/落点相对上次广播变化不超过 0.1 米时不广播。
 SPRAY_BROADCAST_INTERVAL_S = 0.2
 SPRAY_MOVE_EPS_M = 0.1
@@ -111,7 +111,7 @@ BLAST_RADIUS_M = 4.0
 BLAST_MAX_PUSH_M = 3.0
 BLAST_PUSH_DURATION_S = 0.45
 BLAST_KNOCKBACK_COOLDOWN_S = 1.0
-BASKETBALL_COOLDOWN_S = 0.8
+BASKETBALL_COOLDOWN_S = 1.0
 # 毒气尾迹：开启后按移动距离/时间采样毒气点，单点存在 4.2 秒。
 GAS_TTL_S = 4.2
 GAS_MIN_DIST_M = 0.5
@@ -1177,6 +1177,20 @@ class CampusHub:
                 pos = player.position()
                 yaw = player.yaw
                 await self.broadcast_fun([command, player.id, player.name, on, pos, yaw], exclude=player.ws)
+            return
+
+        if command == "hp":
+            if not player.joined:
+                return
+            if len(data) < 2:
+                return
+            try:
+                hpval = int(round(float(data[1])))
+            except (TypeError, ValueError):
+                return
+            hpval = max(0, min(100, hpval))
+            async with self.lock:
+                await self.broadcast_fun(["hp", player.id, player.name, hpval], exclude=player.ws)
             return
 
         if command == "move":
