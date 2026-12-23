@@ -10,11 +10,12 @@
 - `server/requirements.txt` — Python 依赖（`aiohttp>=3.9,<4`）
 - `server/oss_urls.json` — 本地配置文件（**不提交 Git**）：大资源的对象存储签名地址
 - `site/index.html` — 页面入口，按访问来源自动选择本地资源或对象存储资源
-- `site/tour-9d56f3fc792e.js` — 主程序（3D 场景、蓝精灵/红蓝校服形象、我的奶娃菜单等）
+- `site/tour-3c5557f5aaed.js` — 主程序（3D 场景、蓝精灵/红蓝校服形象、我的奶娃菜单等）
 - `site/campus-net.js` — 单条 `/campus/ws` WebSocket 连接复用与重连
 - `site/firecracker.js` — 鞭炮/水枪玩法、声音、移动端按钮与提示
 - `site/rocket.js` — 火箭玩法：在地图上选点放置 3D 火箭，3 秒后点火升空并逐渐消失
 - `site/basketball.js` — 3D 篮球道具：第三人称瞄准——准星跟随鼠标/手指，准星射线命中地面处为落点，从模型实际高度出手并按抛物线计算轨迹；投掷到公共空间全服可见，落地弹跳后 5 秒淡化消失；砸中其他玩家时对方屏幕边缘出现淡出的红框并提示「你被篮球砸了」；投篮出手与落地弹跳都有音效
+- `site/gas.js` — 未名气体尾迹道具：开关式释放，移动时按轨迹采样气体点，原地不动时也会持续释放，客户端用预渲染云团精灵池渲染，超过 50 米忽略；进入他人气体范围会提示「你吸入了未名气体」
 - `site/coin.js` — 随机掉落金币：走近自动拾取、音效、个人积分与总榜前 10
 - `site/car-mode.js` — 人物/汽车形象切换（在「我的奶娃」子菜单内）、汽车惯性滑行、引擎声
 - `site/name-prompt.js` — 进入游戏时弹出改昵称提示框
@@ -28,7 +29,7 @@
 {
   "/local-assets/campus-29745ccb16c05480.glb": "<signed-url>",
   "/local-assets/car-benchi.glb": "<signed-url>",
-  "/tour-9d56f3fc792e.js": "<signed-url>"
+  "/tour-3c5557f5aaed.js": "<signed-url>"
 }
 ```
 

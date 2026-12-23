@@ -835,6 +835,7 @@
     if (aiming) return;
     try { window.__firecracker?.cancelAim?.(); } catch { /* ignore */ }
     try { window.__rocket?.cancel?.(); } catch { /* ignore */ }
+    try { window.__gas?.stop?.(); } catch { /* ignore */ }
     try { window.__firecracker?.setWeapon?.("basketball"); } catch { /* ignore */ }
     const world = window.__campusWorld;
     if (!world?.isWalking?.()) {

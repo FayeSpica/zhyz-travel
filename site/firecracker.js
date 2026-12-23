@@ -25,7 +25,7 @@
   const SPRAY_MIN_INTERVAL_MS = 200;
   const SPRAY_MOVE_EPS_M = 0.1;
   const THROW_INTERVAL_MS = 500;
-  const WEAPON_ORDER = ["firecracker", "water", "basketball"];
+  const WEAPON_ORDER = ["firecracker", "water", "basketball", "gas"];
   const rand = (min, max) => min + Math.random() * (max - min);
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -1650,16 +1650,26 @@
 
   function beginAim(kind = currentWeapon) {
     if (aim) return;
-    kind = kind === "water" ? "water" : kind === "basketball" ? "basketball" : "firecracker";
+    kind = kind === "water" ? "water" : kind === "basketball" ? "basketball" : kind === "gas" ? "gas" : "firecracker";
     if (kind === "basketball") {
       if (window.__basketball?.isAiming?.()) return;
+      try { window.__gas?.stop?.(); } catch { /* ignore */ }
       currentWeapon = "basketball";
       saveWeaponChoice();
       updateButtonState();
       window.__basketball?.startAim?.();
       return;
     }
+    if (kind === "gas") {
+      if (window.__gas?.isActive?.()) return;
+      currentWeapon = "gas";
+      saveWeaponChoice();
+      updateButtonState();
+      window.__gas?.start?.();
+      return;
+    }
     try { window.__basketball?.cancelAim?.(); } catch { /* ignore */ }
+    try { window.__gas?.stop?.(); } catch { /* ignore */ }
     if (kind !== "water" && Date.now() < cooldownUntil) return;
     const world = window.__campusWorld;
     if (!world?.isWalking?.()) {
@@ -2022,6 +2032,9 @@
       if (event.repeat) return;
       if (window.__basketball?.isAiming?.()) {
         try { window.__basketball.cancelAim?.(); } catch { /* ignore */ }
+      }
+      if (window.__gas?.isActive?.()) {
+        try { window.__gas.stop?.(); } catch { /* ignore */ }
       }
       if (aim) cancelAim();
       cycleWeapon();

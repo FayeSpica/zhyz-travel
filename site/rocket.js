@@ -447,6 +447,11 @@
     } catch {
       // ignore
     }
+    try {
+      window.__gas?.stop?.();
+    } catch {
+      // ignore
+    }
     const world = window.__campusWorld;
     if (!world?.isWalking?.()) {
       notify("先点「奶娃漫游」切回步行，再放置火箭");

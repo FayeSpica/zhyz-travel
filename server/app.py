@@ -87,6 +87,13 @@ BLAST_MAX_PUSH_M = 3.0
 BLAST_PUSH_DURATION_S = 0.45
 BLAST_KNOCKBACK_COOLDOWN_S = 1.0
 BASKETBALL_COOLDOWN_S = 0.8
+# 毒气尾迹：开启后按移动距离/时间采样毒气点，单点存在 4.2 秒。
+GAS_TTL_S = 4.2
+GAS_MIN_DIST_M = 0.5
+GAS_MIN_INTERVAL_S = 0.11
+GAS_IDLE_INTERVAL_S = 0.5
+GAS_MAX_PER_PLAYER = 40
+GAS_MAX_GLOBAL = 180
 # 随机掉落金币：全场同时最多 50 枚；每个 60 秒周期投放 max(1, floor(在线玩家数/3)) 枚，单枚存在 75 秒。
 COIN_MAX_ACTIVE = 50
 COIN_SPAWN_CYCLE_S = 60.0
@@ -198,6 +205,12 @@ class Player:
     spray_pending: tuple[list[float], list[float]] | None = None
     spray_broadcast_task: asyncio.Task | None = None
     coin_player_id: str = ""
+    car_mode: bool = False
+    gas_active: bool = False
+    gas_last_x: float = 0.0
+    gas_last_z: float = 0.0
+    gas_last_emit_at: float = 0.0
+    gas_seq: int = 0
 
     def position(self) -> list[float] | None:
         if self.x is None or self.y is None or self.z is None:
@@ -213,6 +226,19 @@ class Player:
             self.yaw,
             1 if self.air else 0,
         )
+
+
+@dataclass
+class GasSegment:
+    id: int
+    owner_id: int
+    owner_name: str
+    x: float
+    y: float
+    z: float
+    created_at: float
+    expires_at: float
+    seq: int
 
 
 @dataclass
@@ -241,6 +267,8 @@ class CampusHub:
         self.coin_cycle_spawned = 0
         self.coin_next_spawn = 0.0
         self.coin_scores: dict[str, dict[str, Any]] = self._load_coin_scores()
+        self.gas_segments: dict[int, GasSegment] = {}
+        self.next_gas_id = 1
 
     @staticmethod
     def _load_coin_scores() -> dict[str, dict[str, Any]]:
@@ -400,6 +428,89 @@ class CampusHub:
             async with self.lock:
                 await self.coin_tick_locked()
 
+    def _prune_gas_locked(self, now: float) -> None:
+        if not self.gas_segments:
+            return
+        expired = [seg_id for seg_id, seg in self.gas_segments.items() if seg.expires_at <= now]
+        for seg_id in expired:
+            self.gas_segments.pop(seg_id, None)
+
+    def _gas_state_event_locked(self, now: float) -> list[Any]:
+        self._prune_gas_locked(now)
+        segments = [
+            [
+                seg.id,
+                seg.owner_id,
+                seg.owner_name,
+                seg.x,
+                seg.y,
+                seg.z,
+                max(0, round((seg.expires_at - now) * 1000)),
+                seg.seq,
+            ]
+            for seg in self.gas_segments.values()
+        ]
+        return ["gas_state", segments]
+
+    def _create_gas_segment_locked(
+        self, player: Player, pos: list[float], now: float
+    ) -> GasSegment:
+        own = [seg for seg in self.gas_segments.values() if seg.owner_id == player.id]
+        if len(own) >= GAS_MAX_PER_PLAYER:
+            oldest = min(own, key=lambda seg: seg.id)
+            self.gas_segments.pop(oldest.id, None)
+        if len(self.gas_segments) >= GAS_MAX_GLOBAL:
+            oldest = min(self.gas_segments.values(), key=lambda seg: seg.id)
+            self.gas_segments.pop(oldest.id, None)
+        seg = GasSegment(
+            id=self.next_gas_id,
+            owner_id=player.id,
+            owner_name=player.name or "玩家",
+            x=round(pos[0], 2),
+            y=round(pos[1], 2),
+            z=round(pos[2], 2),
+            created_at=now,
+            expires_at=now + GAS_TTL_S,
+            seq=player.gas_seq,
+        )
+        player.gas_seq = 1 if player.gas_seq >= 2147483647 else player.gas_seq + 1
+        self.next_gas_id = 1 if self.next_gas_id >= 2147483647 else self.next_gas_id + 1
+        self.gas_segments[seg.id] = seg
+        player.gas_last_x = pos[0]
+        player.gas_last_z = pos[2]
+        player.gas_last_emit_at = now
+        return seg
+
+    async def gas_loop(self) -> None:
+        while True:
+            await asyncio.sleep(0.2)
+            async with self.lock:
+                now = time.monotonic()
+                self._prune_gas_locked(now)
+                # 开启未名气体后即使原地不动也持续释放，同时作为移动采样之间的最大间隔兜底。
+                for player in self._joined_players(self):
+                    if not player.gas_active:
+                        continue
+                    if now - player.gas_last_emit_at < GAS_IDLE_INTERVAL_S:
+                        continue
+                    pos = player.position()
+                    if pos is None:
+                        continue
+                    seg = self._create_gas_segment_locked(player, pos, now)
+                    await self.broadcast_fun(
+                        [
+                            "gas_seg",
+                            seg.id,
+                            seg.owner_id,
+                            seg.owner_name,
+                            seg.x,
+                            seg.y,
+                            seg.z,
+                            round(GAS_TTL_S * 1000),
+                            seg.seq,
+                        ]
+                    )
+
     def _new_id(self) -> int:
         used = {player.id for player in self.clients.values()}
         for _ in range(65535):
@@ -465,7 +576,10 @@ class CampusHub:
         payload = compact_json(
             [
                 "list",
-                [[player.id, player.name, player.color] for player in self._joined_players(self)],
+                [
+                    [player.id, player.name, player.color, 1 if player.car_mode else 0]
+                    for player in self._joined_players(self)
+                ],
                 MAX_PLAYERS,
             ]
         )
@@ -657,6 +771,9 @@ class CampusHub:
             player.z = None
             player.yaw = 0
             player.air = False
+            player.gas_active = False
+            player.gas_last_emit_at = 0.0
+            player.car_mode = False
             if had_spray:
                 await self.broadcast_fun(["spray", player.id, player.name, False])
             await self.broadcast_roster()
@@ -695,6 +812,9 @@ class CampusHub:
                     log("live disconnected id=%s name=%s", removed.id, removed.name)
                     had_spray = self._reset_spray(removed)
                     removed.joined = False
+                    removed.gas_active = False
+                    removed.gas_last_emit_at = 0.0
+                    removed.car_mode = False
                     if had_spray:
                         await self.broadcast_fun(["spray", removed.id, removed.name, False])
                     await self.broadcast_roster()
@@ -710,6 +830,15 @@ class CampusHub:
         if not isinstance(data, list) or not data or not isinstance(data[0], str):
             return
         command = data[0]
+
+        if command == "ping":
+            if len(data) < 2:
+                return
+            token = data[1]
+            if isinstance(token, bool) or not isinstance(token, (int, float)):
+                return
+            await self._send_text(player.ws, compact_json(["pong", token]))
+            return
 
         if command == "leave":
             async with self.lock:
@@ -730,6 +859,9 @@ class CampusHub:
                 player.name = self._unique_name(requested, player)
                 player.color = color
                 player.joined = True
+                player.gas_active = False
+                player.gas_last_emit_at = 0.0
+                player.car_mode = False
                 log("live join id=%s name=%s", player.id, player.name)
                 # 统一 WS 下同一条连接可能多次 join/leave，每次 join 都回传 self。
                 await self._send_text(player.ws, compact_json(["self", player.id]))
@@ -739,6 +871,9 @@ class CampusHub:
                     await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
                 await self.broadcast_roster()
                 await self.send_snapshots(player)
+                await self._send_text(
+                    player.ws, compact_json(self._gas_state_event_locked(time.monotonic()))
+                )
             return
 
         if command == "coin_who":
@@ -910,6 +1045,49 @@ class CampusHub:
         if not player.joined:
             return
 
+        if command == "gas":
+            if len(data) < 2 or not isinstance(data[1], bool):
+                return
+            active = data[1]
+            async with self.lock:
+                now = time.monotonic()
+                if not active:
+                    player.gas_active = False
+                    player.gas_last_emit_at = 0.0
+                    return
+                if player.gas_active:
+                    return
+                player.gas_active = True
+                player.gas_last_emit_at = 0.0
+                pos = player.position()
+                if pos is not None:
+                    seg = self._create_gas_segment_locked(player, pos, now)
+                    await self.broadcast_fun(
+                        [
+                            "gas_seg",
+                            seg.id,
+                            seg.owner_id,
+                            seg.owner_name,
+                            seg.x,
+                            seg.y,
+                            seg.z,
+                            round(GAS_TTL_S * 1000),
+                            seg.seq,
+                        ]
+                    )
+            return
+
+        if command == "car":
+            if len(data) < 2 or not isinstance(data[1], bool):
+                return
+            car_on = data[1]
+            async with self.lock:
+                if player.car_mode == car_on:
+                    return
+                player.car_mode = car_on
+                await self.broadcast_fun(["car", player.id, 1 if car_on else 0])
+            return
+
         if command == "move":
             if len(data) < 6:
                 return
@@ -928,6 +1106,29 @@ class CampusHub:
                 player.air = bool(air)
                 if changed:
                     await self.broadcast_movement(player)
+                if player.gas_active:
+                    pos = player.position()
+                    now = time.monotonic()
+                    if (
+                        pos is not None
+                        and now - player.gas_last_emit_at >= GAS_MIN_INTERVAL_S
+                        and math.hypot(pos[0] - player.gas_last_x, pos[2] - player.gas_last_z)
+                        >= GAS_MIN_DIST_M
+                    ):
+                        seg = self._create_gas_segment_locked(player, pos, now)
+                        await self.broadcast_fun(
+                            [
+                                "gas_seg",
+                                seg.id,
+                                seg.owner_id,
+                                seg.owner_name,
+                                seg.x,
+                                seg.y,
+                                seg.z,
+                                round(GAS_TTL_S * 1000),
+                                seg.seq,
+                            ]
+                        )
             return
 
         if command == "look":
@@ -1078,8 +1279,14 @@ class CampusHub:
         self.blast_tasks.add(task)
         task.add_done_callback(self.blast_tasks.discard)
 
-    async def announce_restart(self, grace_ms: int = 120) -> None:
-        """优雅重启：通知所有在线客户端并短暂等待后以 1012 关闭 WebSocket。"""
+    async def announce_restart(self, grace_ms: int = 120, announce_lead_ms: int = 1200) -> None:
+        """优雅重启：先在全员聊天频道发布更新公告，再通知客户端重连并以 1012 关闭 WebSocket。"""
+        notice = compact_json(["system_say", "即将更新，短时断连，请刷新或重启页面。"])
+        for player in list(self._joined_players(self)):
+            if not player.ws.closed:
+                await self._send_text(player.ws, notice)
+        if announce_lead_ms > 0:
+            await asyncio.sleep(announce_lead_ms / 1000.0)
         payload = compact_json(["restart", grace_ms])
         targets = set(self.clients.keys()) | set(self.fun_listeners)
         for ws in list(targets):
@@ -1302,6 +1509,7 @@ class CampusHub:
                         player.name for player in self._joined_players(self) if player.spray_start is not None
                     ],
                     "fun_listeners": len(self.fun_listeners),
+                    "gas_segments": len(self.gas_segments),
                     "last_event": self.last_event,
                 }
             )
@@ -1392,9 +1600,10 @@ def make_app() -> web.Application:
     async def start_background_tasks(application: web.Application) -> None:
         application["spray_watchdog"] = asyncio.create_task(hub.spray_watchdog())
         application["coin_loop"] = asyncio.create_task(hub.coin_loop())
+        application["gas_loop"] = asyncio.create_task(hub.gas_loop())
 
     async def stop_background_tasks(application: web.Application) -> None:
-        for key in ("spray_watchdog", "coin_loop"):
+        for key in ("spray_watchdog", "coin_loop", "gas_loop"):
             task = application.get(key)
             if task is not None:
                 task.cancel()

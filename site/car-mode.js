@@ -17,10 +17,69 @@
   const CAR_MODE_STORAGE_KEY = "zhyz.carMode.v1";
   let savedCarOn = false;
   let carRestoreTried = false;
+  let netSocket = null;
+  let netRetry = 0;
+  let netRetryTimer = 0;
   try { savedCarOn = localStorage.getItem(CAR_MODE_STORAGE_KEY) === "1"; } catch { savedCarOn = false; }
 
   function saveCarState(on) {
     try { localStorage.setItem(CAR_MODE_STORAGE_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+  }
+
+  // 把当前人物/汽车状态同步给其他玩家。
+  function sendCarState() {
+    if (!netSocket || netSocket.readyState !== WebSocket.OPEN) return false;
+    try {
+      return netSocket.send(JSON.stringify(["car", Boolean(carOn)])) !== false;
+    } catch {
+      return false;
+    }
+  }
+
+  function scheduleCarNetReconnect() {
+    window.clearTimeout(netRetryTimer);
+    const restarting = Date.now() < (window.__campusRestartHintUntil || 0);
+    const delay = restarting ? 220 : Math.min(8000, 600 * 2 ** Math.min(netRetry, 4));
+    if (restarting) netRetry = 0;
+    else netRetry += 1;
+    netRetryTimer = window.setTimeout(connectCarNet, delay);
+  }
+
+  function connectCarNet() {
+    if (!/^https?:$/.test(location.protocol)) return;
+    if (netSocket && (netSocket.readyState === WebSocket.OPEN || netSocket.readyState === WebSocket.CONNECTING)) return;
+    try {
+      netSocket = window.__campusNet
+        ? window.__campusNet.connect("fun")
+        : new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/campus/ws`);
+    } catch {
+      scheduleCarNetReconnect();
+      return;
+    }
+    netSocket.onopen = () => {
+      netRetry = 0;
+      if (carOn) sendCarState();
+    };
+    netSocket.onmessage = (message) => {
+      if (typeof message.data !== "string") return;
+      let payload;
+      try {
+        payload = JSON.parse(message.data);
+      } catch {
+        return;
+      }
+      if (Array.isArray(payload) && payload[0] === "self" && carOn) {
+        // 重连/重新加入后同步汽车状态。
+        sendCarState();
+      }
+    };
+    netSocket.onerror = () => {
+      try { netSocket?.close(); } catch { /* ignore */ }
+    };
+    netSocket.onclose = () => {
+      netSocket = null;
+      scheduleCarNetReconnect();
+    };
   }
 
   function maybeRestoreCarMode() {
@@ -334,6 +393,7 @@
         try { window.__campusRequestRender?.(); } catch { /* ignore */ }
         carOn = true;
         saveCarState(true);
+        sendCarState();
         startWheelSpin(car);
         startEngineSound();
         say("🚗 已切换为汽车（约 1 米长）");
@@ -342,6 +402,7 @@
         try { window.__campusRequestRender?.(); } catch { /* ignore */ }
         carOn = false;
         saveCarState(false);
+        sendCarState();
         stopWheelSpin();
         stopEngineSound();
         say("已切换回人物模型");
@@ -422,4 +483,5 @@
   window.addEventListener("DOMContentLoaded", ensureButtons);
   window.setInterval(ensureButtons, 500);
   ensureButtons();
+  connectCarNet();
 })();
