@@ -498,6 +498,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 <details id="extras"><summary>更多</summary><div id="actions">
 <select id="sights" aria-label="选择校园视角"><option value="">切换视角</option></select>
 <button id="walk">步行上楼</button><button id="visit" title="直接到厚德楼三层教室">进教学楼</button><button id="section">分层看</button><button id="paint" class="active" aria-pressed="true" title="彩色与白模切换">彩色</button><button id="trees" class="active" aria-pressed="true">树木</button><select id="pano" aria-label="打开对应的720云全景"><option value="">全景对照 ↗</option></select>
+<div id="gameVersion" style="margin-top:6px;font-size:11px;opacity:.7;text-align:center;letter-spacing:.5px">版本 <span id="gameVersionValue">—</span></div>
 </div></details></div>
 <section id="walkHeader">
 <div class="wMark" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M2 20h5v-5h5v-5h5V5h5M3 10l6-6M4 4h5v5"/></svg></div>
@@ -538,6 +539,8 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 (function () {
   var DEPLOY = window.__DEPLOY_CONFIG__ || {};
   var OSS_URLS = DEPLOY.ossUrls || {};
+  var gvEl = document.getElementById("gameVersionValue");
+  if (gvEl) gvEl.textContent = DEPLOY.version || "—";
 
   var TOUR_FILE = "tour-3c5557f5aaed.js";
   function isLocalOrLanHost(raw) {

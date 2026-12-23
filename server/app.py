@@ -27,6 +27,7 @@ import re
 import secrets
 import signal
 import struct
+import subprocess
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -40,6 +41,27 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE_DIR = ROOT / "site"
 OSS_URLS_FILE = Path(__file__).resolve().with_name("oss_urls.json")
 SCHEDULE_FILE = Path(__file__).resolve().with_name("schedule.json")
+VERSION_FILE = Path(__file__).resolve().with_name("version.txt")
+
+
+def _game_version() -> str:
+    """游戏版本：优先 version.txt，否则取 git commit 时间 (yyyymmddhhmi)。"""
+    try:
+        v = VERSION_FILE.read_text(encoding="utf-8").strip()
+        if v:
+            return v
+    except Exception:
+        pass
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(ROOT), "log", "-1", "--format=%cd", "--date=format-local:%Y%m%d%H%M"],
+            stderr=subprocess.DEVNULL, timeout=2)
+        v = out.decode("utf-8", "ignore").strip()
+        if v:
+            return v
+    except Exception:
+        pass
+    return ""
 TOUR_ASSET_PATTERN = re.compile(r"^/tour-[0-9A-Za-z]+\.js$")
 
 
@@ -1590,7 +1612,7 @@ async def index(_: web.Request) -> web.StreamResponse:
 
 async def deploy_config(_: web.Request) -> web.Response:
     """运行期本地配置（OSS 签名地址等），不进 Git 仓库。"""
-    payload = {"ossUrls": PUBLIC_ASSET_URLS}
+    payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version()}
     return web.Response(
         text="window.__DEPLOY_CONFIG__=" + json.dumps(payload, ensure_ascii=False) + ";",
         content_type="application/javascript",
