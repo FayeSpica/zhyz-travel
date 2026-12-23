@@ -44,6 +44,10 @@ OSS_URLS_FILE = Path(__file__).resolve().with_name("oss_urls.json")
 SCHEDULE_FILE = Path(__file__).resolve().with_name("schedule.json")
 VERSION_FILE = Path(__file__).resolve().with_name("version.txt")
 ADMIN_FILE = Path(__file__).resolve().with_name("admin.json")
+NPC_POINTS_FILE = Path(__file__).resolve().with_name("npc_points.json")
+CHAT_HISTORY_FILE = Path(__file__).resolve().with_name("chat_history.jsonl")
+CHAT_HISTORY_MAX = 5000
+CHAT_HISTORY_TEXT_MAX = 240
 ADMIN_USERNAME = "zhongpao"
 ADMIN_INITIAL_PASSWORD = "123456"
 ADMIN_SESSION_TTL_S = 86400
@@ -63,6 +67,7 @@ def _new_admin_config() -> dict[str, Any]:
         "passwordHash": _hash_admin_password(ADMIN_INITIAL_PASSWORD, salt),
         "mustChangePassword": True,
         "npcCount": 0,
+        "npcWeights": dict(NPC_DEFAULT_WEIGHTS),
     }
 
 
@@ -208,146 +213,128 @@ NPC_PERSONALITIES: list[tuple[str, int]] = [
     ("jumper", 15),
     ("loafer", 10),
 ]
+NPC_DEFAULT_WEIGHTS: dict[str, int] = {name: weight for name, weight in NPC_PERSONALITIES}
+
+
+def _normalize_npc_weights(raw: Any) -> dict[str, int] | None:
+    """校验后台配置的性格权重：5 个性格均为 0~1000 的整数且总和 > 0。"""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, int] = {}
+    for name, default in NPC_PERSONALITIES:
+        val = raw.get(name, default)
+        if isinstance(val, bool):
+            return None
+        try:
+            iv = int(val)
+        except (TypeError, ValueError):
+            return None
+        if iv < 0 or iv > 1000:
+            return None
+        out[name] = iv
+    if sum(out.values()) <= 0:
+        return None
+    return out
 NPC_PROFILES: dict[str, dict[str, Any]] = {
     "sprinter": {
         "sprint_p": 0.62, "sprint_dist": (50.0, 100.0), "sprint_speed": (6.0, 8.0),
         "walk_p": 1.0, "walk_speed": (1.8, 2.6), "idle": (0.5, 2.2), "tired": (2.0, 5.0),
-        "wander_r": (5.0, 12.0), "walk_jump_gap": (3.0, 8.0), "sprint_jump_gap": (1.2, 3.5),
+        "wander_r": (5.0, 12.0), "walk_dist": (10.0, 32.0),
+        "walk_jump_gap": (3.0, 8.0), "sprint_jump_gap": (1.2, 3.5),
     },
     "explorer": {
         "sprint_p": 0.45, "sprint_dist": (35.0, 80.0), "sprint_speed": (4.5, 6.0),
         "walk_p": 1.0, "walk_speed": (2.0, 3.0), "idle": (0.8, 2.8), "tired": (1.5, 4.0),
-        "wander_r": (5.0, 12.0), "walk_jump_gap": (3.5, 9.0), "sprint_jump_gap": (1.8, 4.5),
+        "wander_r": (5.0, 12.0), "walk_dist": (12.0, 36.0),
+        "walk_jump_gap": (3.5, 9.0), "sprint_jump_gap": (1.8, 4.5),
     },
     "stroller": {
         "sprint_p": 0.0, "sprint_dist": (50.0, 80.0), "sprint_speed": (4.0, 5.0),
         "walk_p": 1.0, "walk_speed": (1.0, 1.8), "idle": (1.5, 5.0), "tired": (1.5, 3.0),
-        "wander_r": (4.0, 10.0), "walk_jump_gap": (6.0, 14.0), "sprint_jump_gap": (2.0, 5.0),
+        "wander_r": (4.0, 10.0), "walk_dist": (8.0, 24.0),
+        "walk_jump_gap": (6.0, 14.0), "sprint_jump_gap": (2.0, 5.0),
     },
     "jumper": {
         "sprint_p": 0.18, "sprint_dist": (30.0, 60.0), "sprint_speed": (4.0, 5.5),
         "walk_p": 1.0, "walk_speed": (1.2, 2.0), "idle": (0.8, 3.0), "tired": (1.5, 3.0),
-        "wander_r": (4.0, 10.0), "walk_jump_gap": (1.0, 3.0), "sprint_jump_gap": (1.2, 3.0),
+        "wander_r": (4.0, 10.0), "walk_dist": (6.0, 20.0),
+        "walk_jump_gap": (1.0, 3.0), "sprint_jump_gap": (1.2, 3.0),
     },
     "loafer": {
         "sprint_p": 0.0, "sprint_dist": (50.0, 80.0), "sprint_speed": (3.5, 4.5),
         "walk_p": 0.45, "walk_speed": (0.9, 1.4), "idle": (3.0, 9.0), "tired": (2.0, 4.0),
-        "wander_r": (3.0, 7.0), "walk_jump_gap": (10.0, 22.0), "sprint_jump_gap": (2.0, 5.0),
+        "wander_r": (3.0, 7.0), "walk_dist": (4.0, 14.0),
+        "walk_jump_gap": (10.0, 22.0), "sprint_jump_gap": (2.0, 5.0),
     },
 }
-
-
-def _build_npc_anchor_network() -> tuple[list[list[float]], list[list[int]]]:
-    """锚点路网：每个锚点连最近 3 个锚点，Floyd-Warshall 求最短路与下一跳。"""
-    n = len(NPC_ANCHORS)
-    inf = float("inf")
-    dist = [[inf] * n for _ in range(n)]
-    nxt = [[-1] * n for _ in range(n)]
-    for i in range(n):
-        dist[i][i] = 0.0
-        nxt[i][i] = i
-    for i, (x, _y, z, _r) in enumerate(NPC_ANCHORS):
-        nearest = sorted(
-            (math.hypot(x - x2, z - z2), j)
-            for j, (x2, _y2, z2, _r2) in enumerate(NPC_ANCHORS)
-            if j != i
-        )[:3]
-        for d, j in nearest:
-            if d < dist[i][j]:
-                dist[i][j] = d
-                nxt[i][j] = j
-            if d < dist[j][i]:
-                dist[j][i] = d
-                nxt[j][i] = i
-    for k in range(n):
-        for i in range(n):
-            if dist[i][k] == inf:
+# NPC 互斥：空间哈希 + 软排斥，避免聚集
+NPC_REPEL_RADIUS = 2.2
+NPC_REPEL_MAX_STEP = 0.15
+NPC_CELL = 2.4
+NPC_MIN_SPAWN_GAP = 1.8
+# NPC 存活满 3 分钟后自然死亡，3 秒后走正常复活流程
+NPC_AUTO_DIE_S = 180.0
+def _load_npc_points() -> list[tuple[float, float, float]]:
+    """NPC 随机目的点池：由校园 GLB 地面网格（道路/步道/广场/运动场）均匀采样得到。"""
+    try:
+        raw = json.loads(NPC_POINTS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    pts: list[tuple[float, float, float]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, (list, tuple)) or len(item) != 3:
                 continue
-            dik = dist[i][k]
-            for j in range(n):
-                if dist[k][j] == inf:
-                    continue
-                cand = dik + dist[k][j]
-                if cand < dist[i][j]:
-                    dist[i][j] = cand
-                    nxt[i][j] = nxt[i][k]
-    return dist, nxt
+            try:
+                x, y, z = float(item[0]), float(item[1]), float(item[2])
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(x) and math.isfinite(y) and math.isfinite(z):
+                pts.append((x, y, z))
+    return pts
 
 
-NPC_ANCHOR_DIST, NPC_ANCHOR_NEXT = _build_npc_anchor_network()
+NPC_POINTS = _load_npc_points() or [(x, y, z) for x, y, z, _hr in NPC_ANCHORS]
 
 
 def _rand_between(lo: float, hi: float) -> float:
     return lo + (hi - lo) * (secrets.randbelow(1000) / 1000.0)
 
 
-def _pick_npc_personality() -> str:
-    roll = secrets.randbelow(100)
+def _pick_npc_personality(weights: dict[str, Any] | None = None) -> str:
+    entries: list[tuple[str, int]] = []
+    for name, default in NPC_PERSONALITIES:
+        raw = (weights or {}).get(name, default)
+        try:
+            w = max(0, int(raw))
+        except (TypeError, ValueError):
+            w = default
+        entries.append((name, w))
+    total = sum(w for _name, w in entries)
+    if total <= 0:
+        entries = list(NPC_PERSONALITIES)
+        total = sum(w for _name, w in entries)
+    roll = secrets.randbelow(total)
     acc = 0
-    for name, weight in NPC_PERSONALITIES:
-        acc += weight
+    for name, w in entries:
+        acc += w
         if roll < acc:
             return name
-    return NPC_PERSONALITIES[0][0]
+    return entries[-1][0]
 
 
-def _npc_nearest_anchor(x: float, z: float) -> int:
-    return min(
-        range(len(NPC_ANCHORS)),
-        key=lambda i: (NPC_ANCHORS[i][0] - x) ** 2 + (NPC_ANCHORS[i][2] - z) ** 2,
-    )
+def _npc_min_dist(x: float, z: float, npcs: list[dict[str, Any]], skip_id: int = -1) -> float:
+    """\u5230\u6700\u8fd1\u4e00\u4e2a\u5b58\u6d3b NPC \u7684\u8ddd\u79bb\uff1b\u6ca1\u6709\u5176\u4ed6 NPC \u65f6\u8fd4\u56de\u4e00\u4e2a\u5f88\u5927\u7684\u503c\u3002"""
+    best2 = float("inf")
+    for o in npcs:
+        if o["id"] == skip_id or o.get("dead"):
+            continue
+        d2 = (o["x"] - x) ** 2 + (o["z"] - z) ** 2
+        if d2 < best2:
+            best2 = d2
+    return 999.0 if best2 == float("inf") else math.sqrt(best2)
 
 
-def _npc_anchor_path(src: int, dst: int) -> list[int]:
-    if src == dst:
-        return []
-    path: list[int] = []
-    cur = src
-    for _ in range(len(NPC_ANCHORS) + 1):
-        hop = NPC_ANCHOR_NEXT[cur][dst]
-        if hop < 0 or hop == cur:
-            break
-        path.append(hop)
-        cur = hop
-        if cur == dst:
-            break
-    return path
-
-
-def _npc_pick_sprint_path(n: dict[str, Any]) -> list[int] | None:
-    prof = NPC_PROFILES[n["personality"]]
-    src = _npc_nearest_anchor(n["x"], n["z"])
-    lo, hi = prof["sprint_dist"]
-    node_count = len(NPC_ANCHORS)
-    cands = [j for j in range(node_count) if j != src and lo <= NPC_ANCHOR_DIST[src][j] <= hi]
-    if not cands:
-        cands = [j for j in range(node_count) if j != src and 35.0 <= NPC_ANCHOR_DIST[src][j] <= 140.0]
-    if not cands:
-        far = [
-            (NPC_ANCHOR_DIST[src][j], j)
-            for j in range(node_count)
-            if j != src and NPC_ANCHOR_DIST[src][j] > 20.0
-        ]
-        if not far:
-            return None
-        far.sort()
-        cands = [j for d, j in far if d <= 160.0] or [far[-1][1]]
-    dst = cands[secrets.randbelow(len(cands))]
-    return _npc_anchor_path(src, dst) or None
-
-
-def _npc_sprint_waypoints(path: list[int]) -> list[tuple[float, float, float]]:
-    pts: list[tuple[float, float, float]] = []
-    last = len(path) - 1
-    for k, idx in enumerate(path):
-        ax, ay, az, hr = NPC_ANCHORS[idx]
-        if k == last:
-            ang = _rand_between(0.0, 2.0 * math.pi)
-            r = min(3.0, hr * 0.5) * _rand_between(0.2, 1.0)
-            pts.append((ax + math.cos(ang) * r, ay, az + math.sin(ang) * r))
-        else:
-            pts.append((ax, ay, az))
-    return pts
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,14}$")
 MOVE_STRUCT = struct.Struct("<HhhhhB")  # id, x*50, y*50, z*50, yaw*1000, air
 LOG = logging.getLogger("campus")
@@ -470,6 +457,7 @@ class CampusHub:
         self.admin_config: dict[str, Any] = self._load_admin_config()
         self.admin_sessions: dict[str, dict[str, Any]] = {}
         self.admin_fail: dict[str, list[float]] = {}
+        self.chat_history: list[dict[str, Any]] = self._load_chat_history()
         self.npcs: list[dict[str, Any]] = []
         self._apply_npc_count_locked(int(self.admin_config.get("npcCount") or 0))
 
@@ -810,6 +798,40 @@ class CampusHub:
         return web.json_response(sched)
 
     @staticmethod
+    def _load_chat_history() -> list[dict[str, Any]]:
+        try:
+            lines = CHAT_HISTORY_FILE.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out: list[dict[str, Any]] = []
+        for line in lines[-CHAT_HISTORY_MAX:]:
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and isinstance(rec.get("text"), str):
+                out.append(rec)
+        return out
+
+    def _record_chat(self, kind: str, name: str, text: str, scope: str = "") -> None:
+        """记录聊天/系统消息：内存保留最近 CHAT_HISTORY_MAX 条，并追加写入 jsonl 文件。"""
+        rec = {
+            "ts": int(time.time()),
+            "kind": kind,  # say / announce / system
+            "name": name,
+            "scope": scope,
+            "text": str(text)[:CHAT_HISTORY_TEXT_MAX],
+        }
+        self.chat_history.append(rec)
+        if len(self.chat_history) > CHAT_HISTORY_MAX:
+            del self.chat_history[: len(self.chat_history) - CHAT_HISTORY_MAX]
+        try:
+            with CHAT_HISTORY_FILE.open("a", encoding="utf-8") as fp:
+                fp.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except OSError as exc:
+            log("chat history write failed: %r", exc)
+
+    @staticmethod
     def _load_admin_config() -> dict[str, Any]:
         try:
             cfg = json.loads(ADMIN_FILE.read_text(encoding="utf-8"))
@@ -821,6 +843,7 @@ class CampusHub:
                 cfg.setdefault("username", ADMIN_USERNAME)
                 cfg.setdefault("mustChangePassword", False)
                 cfg.setdefault("npcCount", 0)
+                cfg["npcWeights"] = _normalize_npc_weights(cfg.get("npcWeights")) or dict(NPC_DEFAULT_WEIGHTS)
                 return cfg
         except Exception:
             pass
@@ -863,6 +886,7 @@ class CampusHub:
             "username": self.admin_config.get("username", ADMIN_USERNAME),
             "npcCount": len(self.npcs),
             "npcMax": NPC_MAX,
+            "npcWeights": self.admin_config.get("npcWeights") or dict(NPC_DEFAULT_WEIGHTS),
         })
 
     async def api_admin_login(self, request: web.Request) -> web.Response:
@@ -950,6 +974,18 @@ class CampusHub:
         log("admin kick id=%s name=%s", target_id, name)
         return web.json_response({"ok": True})
 
+    async def api_admin_chat(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            limit = int(request.query.get("limit", str(CHAT_HISTORY_MAX)))
+        except ValueError:
+            limit = CHAT_HISTORY_MAX
+        limit = max(1, min(CHAT_HISTORY_MAX, limit))
+        messages = self.chat_history[-limit:]
+        return web.json_response({"ok": True, "total": len(self.chat_history), "messages": messages})
+
     async def api_admin_announce(self, request: web.Request) -> web.Response:
         sess, err = self._admin_guard(request)
         if err:
@@ -962,6 +998,7 @@ class CampusHub:
         if not text:
             return web.json_response({"ok": False, "error": "empty"}, status=400)
         payload = compact_json(["system_say", text])
+        self._record_chat("announce", "管理员", text)
         for player in self._joined_players(self):
             await self._send_text(player.ws, payload)
         log("admin announce: %s", text)
@@ -986,8 +1023,70 @@ class CampusHub:
                 await self.broadcast_fun(["hp", n["id"], n["name"], int(n.get("hp", 100))])
         return web.json_response({"ok": True, "npcCount": count})
 
+    async def api_admin_npc_weights(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        weights = _normalize_npc_weights(body.get("weights"))
+        if weights is None:
+            return web.json_response({"ok": False, "error": "invalid_weights"}, status=400)
+        self.admin_config["npcWeights"] = weights
+        self._save_admin_config()
+        log("admin npc weights: %s", weights)
+        return web.json_response({"ok": True, "npcWeights": weights})
+
+    def _pick_spawn_point(self) -> tuple[float, float, float]:
+        """在全校园可行走地面上随机出生：目的点池里采样，选离其他 NPC 最远的一个，
+        再叠加小范围随机抖动，使出生点连续分布而不是固定在采样点上。"""
+        pts = NPC_POINTS
+        best = pts[secrets.randbelow(len(pts))]
+        best_gap = -1.0
+        for _ in range(12):
+            cand = pts[secrets.randbelow(len(pts))]
+            gap = _npc_min_dist(cand[0], cand[2], self.npcs)
+            if gap > best_gap:
+                best_gap = gap
+                best = cand
+            if gap >= 6.0:
+                break
+        bx, by, bz = best
+        ang = _rand_between(0.0, 2.0 * math.pi)
+        r = 1.5 * math.sqrt(_rand_between(0.0, 1.0))
+        return (bx + math.cos(ang) * r, by, bz + math.sin(ang) * r)
+
+    def _pick_npc_destination(self, n: dict[str, Any], min_d: float, max_d: float) -> tuple[float, float, float] | None:
+        """随机生成目的点：在距离区间内采样，优先选离其他 NPC 较远的位置。"""
+        pts = NPC_POINTS
+        if not pts:
+            return None
+        best = None
+        best_score = -1.0
+        fallback = None
+        fallback_miss = float("inf")
+        for _ in range(32):
+            x, y, z = pts[secrets.randbelow(len(pts))]
+            d = math.hypot(x - n["x"], z - n["z"])
+            if min_d <= d <= max_d:
+                score = min(_npc_min_dist(x, z, self.npcs, skip_id=n["id"]), 16.0)
+                if score > best_score:
+                    best_score = score
+                    best = (x, y, z)
+                    if score >= 8.0:
+                        break
+            else:
+                miss = (min_d - d) if d < min_d else (d - max_d)
+                if miss < fallback_miss:
+                    fallback_miss = miss
+                    fallback = (x, y, z)
+        return best or fallback
+
     def _spawn_npc_locked(self, idx: int) -> dict[str, Any]:
-        hx, hy, hz, hr = NPC_ANCHORS[secrets.randbelow(len(NPC_ANCHORS))]
+        hx, hy, hz = self._pick_spawn_point()
+        hr = 8.0
         now = time.monotonic()
         used_names = {p.name for p in self._joined_players(self)} | {n["name"] for n in self.npcs}
         npc_name = ""
@@ -998,8 +1097,9 @@ class CampusHub:
                 break
         if not npc_name:
             npc_name = "zh1z_" + str(secrets.randbelow(1000000)).zfill(6)[-4:]
-        personality = _pick_npc_personality()
+        personality = _pick_npc_personality(self.admin_config.get("npcWeights"))
         prof = NPC_PROFILES[personality]
+        wander_r = _rand_between(*prof["wander_r"])
         return {
             "id": NPC_ID_BASE + idx,
             "name": npc_name,
@@ -1010,7 +1110,7 @@ class CampusHub:
             "state": "idle",
             "state_until": now + _rand_between(*prof["idle"]),
             "lx": hx, "lz": hz,
-            "lr": _rand_between(*prof["wander_r"]),
+            "lr": wander_r,
             "wx": hx, "wy": hy, "wz": hz,
             "waypoints": [],
             "seg_y0": hy, "seg_d0": 0.01,
@@ -1023,6 +1123,7 @@ class CampusHub:
             "jump_start": 0.0, "jump_dur": 0.45, "jump_h": 0.55,
             "hp": 100, "dead": False, "revive_at": 0.0,
             "death_x": hx, "death_z": hz, "last_gas_damage": 0.0,
+            "auto_die_at": now + NPC_AUTO_DIE_S,
         }
 
     def _apply_npc_count_locked(self, count: int) -> int:
@@ -1071,10 +1172,10 @@ class CampusHub:
     def _npc_choose_next(self, n: dict[str, Any], now: float) -> None:
         prof = NPC_PROFILES[n["personality"]]
         if secrets.randbelow(1000) / 1000.0 < prof["sprint_p"]:
-            path = _npc_pick_sprint_path(n)
-            if path:
-                n["waypoints"] = _npc_sprint_waypoints(path)
-                wx, wy, wz = n["waypoints"][0]
+            dest = self._pick_npc_destination(n, *prof["sprint_dist"])
+            if dest:
+                wx, wy, wz = dest
+                n["waypoints"] = [dest]
                 n["wx"], n["wy"], n["wz"] = wx, wy, wz
                 n["seg_y0"] = n["y"]
                 n["seg_d0"] = max(0.01, math.hypot(wx - n["x"], wz - n["z"]))
@@ -1087,10 +1188,15 @@ class CampusHub:
         if secrets.randbelow(1000) / 1000.0 >= prof["walk_p"]:
             self._npc_set_idle(n, now)
             return
-        ang = _rand_between(0.0, 2.0 * math.pi)
-        r = n["lr"] * _rand_between(0.25, 1.0)
-        n["wx"] = n["lx"] + math.cos(ang) * r
-        n["wz"] = n["lz"] + math.sin(ang) * r
+        dest = self._pick_npc_destination(n, *prof.get("walk_dist", (6.0, 24.0)))
+        if not dest:
+            self._npc_set_idle(n, now)
+            return
+        wx, wy, wz = dest
+        n["wx"], n["wy"], n["wz"] = wx, wy, wz
+        n["lx"], n["lz"] = wx, wz
+        n["seg_y0"] = n["y"]
+        n["seg_d0"] = max(0.01, math.hypot(wx - n["x"], wz - n["z"]))
         n["state"] = "walk"
         n["cur_speed"] = n["walk_speed"]
 
@@ -1106,13 +1212,16 @@ class CampusHub:
             dz = n["wz"] - n["z"]
             dist = math.hypot(dx, dz)
             if dist <= 0.12:
-                n["x"], n["z"] = n["wx"], n["wz"]
+                n["x"], n["z"], n["y"] = n["wx"], n["wz"], n["wy"]
                 self._npc_set_idle(n, now)
                 return
             step = min(dist, n["walk_speed"] * dt)
             n["x"] += dx / dist * step
             n["z"] += dz / dist * step
             n["yaw"] = math.atan2(dx, dz)
+            if n["seg_d0"] > 0.05:
+                frac = max(0.0, min(1.0, 1.0 - dist / n["seg_d0"]))
+                n["y"] = n["seg_y0"] + (n["wy"] - n["seg_y0"]) * frac
             return
         # sprint：沿路点冲刺，起步加速、终点减速，带轻微蛇形
         if now >= n["stuck_at"]:
@@ -1166,6 +1275,89 @@ class CampusHub:
             frac = max(0.0, min(1.0, 1.0 - dist / n["seg_d0"]))
             n["y"] = n["seg_y0"] + (n["wy"] - n["seg_y0"]) * frac
 
+    def _apply_npc_repulsion(self, dt: float) -> None:
+        """空间哈希软排斥：相邻 NPC 保持个人空间，冲刺者带切向绕行。O(n) 级开销。"""
+        alive = [n for n in self.npcs if not n.get("dead")]
+        if len(alive) < 2:
+            return
+        cell = NPC_CELL
+        grid: dict[tuple[int, int], list[dict[str, Any]]] = {}
+        for n in alive:
+            n["_rx"] = 0.0
+            n["_rz"] = 0.0
+            key = (int(math.floor(n["x"] / cell)), int(math.floor(n["z"] / cell)))
+            bucket = grid.get(key)
+            if bucket is None:
+                grid[key] = [n]
+            else:
+                bucket.append(n)
+        r = NPC_REPEL_RADIUS
+        r2 = r * r
+        max_step = NPC_REPEL_MAX_STEP * (dt / 0.1)
+        # 自身格内两两检查，其余只查右/下/右下/左下四个半邻域，每对只算一次
+        half = ((1, 0), (0, 1), (1, 1), (-1, 1))
+        for (cx, cz), bucket in grid.items():
+            for i in range(len(bucket)):
+                a = bucket[i]
+                for j in range(i + 1, len(bucket)):
+                    self._npc_repel_pair(a, bucket[j], r, r2, max_step)
+            for ox, oz in half:
+                other = grid.get((cx + ox, cz + oz))
+                if not other:
+                    continue
+                for a in bucket:
+                    for b in other:
+                        self._npc_repel_pair(a, b, r, r2, max_step)
+        for n in alive:
+            rx = n["_rx"]
+            rz = n["_rz"]
+            if rx or rz:
+                mag = math.hypot(rx, rz)
+                cap = max_step * 1.2
+                if mag > cap:
+                    scale = cap / mag
+                    rx *= scale
+                    rz *= scale
+                n["x"] += rx
+                n["z"] += rz
+
+    @staticmethod
+    def _npc_repel_pair(a: dict[str, Any], b: dict[str, Any], r: float, r2: float, max_step: float) -> None:
+        dx = a["x"] - b["x"]
+        dz = a["z"] - b["z"]
+        d2 = dx * dx + dz * dz
+        if d2 >= r2:
+            return
+        if d2 < 1e-6:
+            ang = (a["id"] * 2.399963 + b["id"] * 1.1) % 6.283185307
+            nx, nz = math.cos(ang), math.sin(ang)
+            d = 0.0
+        else:
+            d = math.sqrt(d2)
+            nx, nz = dx / d, dz / d
+        overlap = r - d
+        push = min(max_step, overlap * 0.3)
+        half = push * 0.5
+        a["_rx"] += nx * half
+        a["_rz"] += nz * half
+        b["_rx"] -= nx * half
+        b["_rz"] -= nz * half
+        # 冲刺中的人加切向分量：侧身绕过而不是顶着推
+        if a.get("state") == "sprint":
+            vx = math.sin(a["yaw"])
+            vz = math.cos(a["yaw"])
+            side = -vx * dz + vz * dx
+            tx, tz = (vz, -vx) if side > 0 else (-vz, vx)
+            a["_rx"] += tx * push * 0.6
+            a["_rz"] += tz * push * 0.6
+        if b.get("state") == "sprint":
+            vx = math.sin(b["yaw"])
+            vz = math.cos(b["yaw"])
+            side = vx * dz - vz * dx
+            tx, tz = (vz, -vx) if side > 0 else (-vz, vx)
+            b["_rx"] += tx * push * 0.6
+            b["_rz"] += tz * push * 0.6
+
     async def _apply_npc_damage_locked(self, npc: dict[str, Any], amount: int, attacker: str = "") -> None:
         if npc.get("dead"):
             return
@@ -1183,7 +1375,9 @@ class CampusHub:
             npc["state"] = "idle"
             log("npc %s killed by %s", npc["name"], attacker or "?")
             if attacker:
-                payload = compact_json(["system_say", f"{attacker} 击败了 {npc['name']}"])
+                text = f"{attacker} 击败了 {npc['name']}"
+                self._record_chat("system", "", text)
+                payload = compact_json(["system_say", text])
                 for recipient in self._joined_players(self):
                     await self._send_text(recipient.ws, payload)
 
@@ -1208,13 +1402,29 @@ class CampusHub:
                         n["last_gas_damage"] = now
                         await self._apply_npc_damage_locked(n, 1, seg.owner_name)
                         break
-        # 死亡后 3s 在尸体 5m 内随机复活
+        # 存活满 3 分钟自然死亡（不广播击杀），随后走正常 3s 复活流程
+        for n in self.npcs:
+            if n.get("dead"):
+                continue
+            if now >= n.get("auto_die_at", 0.0):
+                await self._apply_npc_damage_locked(n, max(1, int(n.get("hp", 100))), "")
+        # 死亡后 3s 在尸体 5m 内随机复活（采样若干候选点，尽量离其他 NPC 远一点）
         for n in self.npcs:
             if n.get("dead") and now >= n.get("revive_at", 0.0):
-                ang = secrets.randbelow(360) * math.pi / 180.0
-                rad = 5.0 * math.sqrt(secrets.randbelow(1001) / 1000.0)
-                nx = n["death_x"] + math.cos(ang) * rad
-                nz = n["death_z"] + math.sin(ang) * rad
+                best_pt = (n["death_x"], n["death_z"])
+                best_gap = -1.0
+                for _ in range(6):
+                    ang = secrets.randbelow(360) * math.pi / 180.0
+                    rad = 5.0 * math.sqrt(secrets.randbelow(1001) / 1000.0)
+                    cx = n["death_x"] + math.cos(ang) * rad
+                    cz = n["death_z"] + math.sin(ang) * rad
+                    gap = _npc_min_dist(cx, cz, self.npcs, skip_id=n["id"])
+                    if gap > best_gap:
+                        best_gap = gap
+                        best_pt = (cx, cz)
+                    if gap >= NPC_MIN_SPAWN_GAP:
+                        break
+                nx, nz = best_pt
                 n["x"] = nx
                 n["z"] = nz
                 n["hx"] = nx
@@ -1231,6 +1441,7 @@ class CampusHub:
                 n["stuck_at"] = now
                 n["stuck_x"], n["stuck_z"] = nx, nz
                 n["next_jump_at"] = now + _rand_between(1.5, 5.0)
+                n["auto_die_at"] = now + NPC_AUTO_DIE_S
                 await self.broadcast_fun(["hp", n["id"], n["name"], 100])
         dt = 0.1
         for n in self.npcs:
@@ -1244,6 +1455,7 @@ class CampusHub:
                 prof = NPC_PROFILES[n["personality"]]
                 gap = prof["sprint_jump_gap"] if n.get("state") == "sprint" else prof["walk_jump_gap"]
                 n["next_jump_at"] = now + _rand_between(*gap)
+        self._apply_npc_repulsion(dt)
         return self._npc_move_packet_locked()
 
     def _schedule_basketball_task(self, start, target, duration, attacker):
@@ -1877,6 +2089,7 @@ class CampusHub:
                     return
                 player.last_kill_report = now
                 text = f"{killer} 击败了 {player.name}"
+                self._record_chat("system", "", text)
                 payload = compact_json(["system_say", text])
                 for recipient in self._joined_players(self):
                     await self._send_text(recipient.ws, payload)
@@ -2008,6 +2221,7 @@ class CampusHub:
                     await self._send_text(player.ws, compact_json(["slow"]))
                     return
                 player.last_say = now
+                self._record_chat("say", player.name, text, scope)
                 payload = compact_json(["say", player.id, scope, text])
                 for recipient in self._joined_players(self):
                     if scope == "all" or self.is_near(player, recipient):
@@ -2083,6 +2297,7 @@ class CampusHub:
     async def announce_restart(self, grace_ms: int = 120, announce_lead_ms: int = 1200) -> None:
         """优雅重启：先在全员聊天频道发布更新公告，再通知客户端重连并以 1012 关闭 WebSocket。"""
         notice = compact_json(["system_say", "即将更新，短时断连，请刷新或重启页面。"])
+        self._record_chat("system", "", "即将更新，短时断连，请刷新或重启页面。")
         for player in list(self._joined_players(self)):
             if not player.ws.closed:
                 await self._send_text(player.ws, notice)
@@ -2416,9 +2631,11 @@ def make_app() -> web.Application:
     app.router.add_post("/api/admin/change-password", hub.api_admin_change_password)
     app.router.add_post("/api/admin/logout", hub.api_admin_logout)
     app.router.add_get("/api/admin/players", hub.api_admin_players)
+    app.router.add_get("/api/admin/chat", hub.api_admin_chat)
     app.router.add_post("/api/admin/kick", hub.api_admin_kick)
     app.router.add_post("/api/admin/announce", hub.api_admin_announce)
     app.router.add_post("/api/admin/npc", hub.api_admin_npc)
+    app.router.add_post("/api/admin/npc-weights", hub.api_admin_npc_weights)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
     app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
