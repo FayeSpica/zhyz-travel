@@ -199,6 +199,155 @@ COIN_ANCHORS: list[tuple[str, float, float, float]] = [
 ]
 assert len(COIN_ANCHORS) == 100
 NPC_ANCHORS = [(x, y, z, max(4.0, min(14.0, spread * 1.6))) for _a, x, y, z, spread in COIN_ANCHOR_BASES]
+# ── NPC 运动：性格 + 状态机 + 锚点路网 ──
+# 性格占比（合计 100）：飞毛腿 / 散步党 / 好奇宝宝 / 跳跳糖 / 佛系
+NPC_PERSONALITIES: list[tuple[str, int]] = [
+    ("sprinter", 30),
+    ("stroller", 25),
+    ("explorer", 20),
+    ("jumper", 15),
+    ("loafer", 10),
+]
+NPC_PROFILES: dict[str, dict[str, Any]] = {
+    "sprinter": {
+        "sprint_p": 0.62, "sprint_dist": (50.0, 100.0), "sprint_speed": (6.0, 8.0),
+        "walk_p": 1.0, "walk_speed": (1.8, 2.6), "idle": (0.5, 2.2), "tired": (2.0, 5.0),
+        "wander_r": (5.0, 12.0), "walk_jump_gap": (3.0, 8.0), "sprint_jump_gap": (1.2, 3.5),
+    },
+    "explorer": {
+        "sprint_p": 0.45, "sprint_dist": (35.0, 80.0), "sprint_speed": (4.5, 6.0),
+        "walk_p": 1.0, "walk_speed": (2.0, 3.0), "idle": (0.8, 2.8), "tired": (1.5, 4.0),
+        "wander_r": (5.0, 12.0), "walk_jump_gap": (3.5, 9.0), "sprint_jump_gap": (1.8, 4.5),
+    },
+    "stroller": {
+        "sprint_p": 0.0, "sprint_dist": (50.0, 80.0), "sprint_speed": (4.0, 5.0),
+        "walk_p": 1.0, "walk_speed": (1.0, 1.8), "idle": (1.5, 5.0), "tired": (1.5, 3.0),
+        "wander_r": (4.0, 10.0), "walk_jump_gap": (6.0, 14.0), "sprint_jump_gap": (2.0, 5.0),
+    },
+    "jumper": {
+        "sprint_p": 0.18, "sprint_dist": (30.0, 60.0), "sprint_speed": (4.0, 5.5),
+        "walk_p": 1.0, "walk_speed": (1.2, 2.0), "idle": (0.8, 3.0), "tired": (1.5, 3.0),
+        "wander_r": (4.0, 10.0), "walk_jump_gap": (1.0, 3.0), "sprint_jump_gap": (1.2, 3.0),
+    },
+    "loafer": {
+        "sprint_p": 0.0, "sprint_dist": (50.0, 80.0), "sprint_speed": (3.5, 4.5),
+        "walk_p": 0.45, "walk_speed": (0.9, 1.4), "idle": (3.0, 9.0), "tired": (2.0, 4.0),
+        "wander_r": (3.0, 7.0), "walk_jump_gap": (10.0, 22.0), "sprint_jump_gap": (2.0, 5.0),
+    },
+}
+
+
+def _build_npc_anchor_network() -> tuple[list[list[float]], list[list[int]]]:
+    """锚点路网：每个锚点连最近 3 个锚点，Floyd-Warshall 求最短路与下一跳。"""
+    n = len(NPC_ANCHORS)
+    inf = float("inf")
+    dist = [[inf] * n for _ in range(n)]
+    nxt = [[-1] * n for _ in range(n)]
+    for i in range(n):
+        dist[i][i] = 0.0
+        nxt[i][i] = i
+    for i, (x, _y, z, _r) in enumerate(NPC_ANCHORS):
+        nearest = sorted(
+            (math.hypot(x - x2, z - z2), j)
+            for j, (x2, _y2, z2, _r2) in enumerate(NPC_ANCHORS)
+            if j != i
+        )[:3]
+        for d, j in nearest:
+            if d < dist[i][j]:
+                dist[i][j] = d
+                nxt[i][j] = j
+            if d < dist[j][i]:
+                dist[j][i] = d
+                nxt[j][i] = i
+    for k in range(n):
+        for i in range(n):
+            if dist[i][k] == inf:
+                continue
+            dik = dist[i][k]
+            for j in range(n):
+                if dist[k][j] == inf:
+                    continue
+                cand = dik + dist[k][j]
+                if cand < dist[i][j]:
+                    dist[i][j] = cand
+                    nxt[i][j] = nxt[i][k]
+    return dist, nxt
+
+
+NPC_ANCHOR_DIST, NPC_ANCHOR_NEXT = _build_npc_anchor_network()
+
+
+def _rand_between(lo: float, hi: float) -> float:
+    return lo + (hi - lo) * (secrets.randbelow(1000) / 1000.0)
+
+
+def _pick_npc_personality() -> str:
+    roll = secrets.randbelow(100)
+    acc = 0
+    for name, weight in NPC_PERSONALITIES:
+        acc += weight
+        if roll < acc:
+            return name
+    return NPC_PERSONALITIES[0][0]
+
+
+def _npc_nearest_anchor(x: float, z: float) -> int:
+    return min(
+        range(len(NPC_ANCHORS)),
+        key=lambda i: (NPC_ANCHORS[i][0] - x) ** 2 + (NPC_ANCHORS[i][2] - z) ** 2,
+    )
+
+
+def _npc_anchor_path(src: int, dst: int) -> list[int]:
+    if src == dst:
+        return []
+    path: list[int] = []
+    cur = src
+    for _ in range(len(NPC_ANCHORS) + 1):
+        hop = NPC_ANCHOR_NEXT[cur][dst]
+        if hop < 0 or hop == cur:
+            break
+        path.append(hop)
+        cur = hop
+        if cur == dst:
+            break
+    return path
+
+
+def _npc_pick_sprint_path(n: dict[str, Any]) -> list[int] | None:
+    prof = NPC_PROFILES[n["personality"]]
+    src = _npc_nearest_anchor(n["x"], n["z"])
+    lo, hi = prof["sprint_dist"]
+    node_count = len(NPC_ANCHORS)
+    cands = [j for j in range(node_count) if j != src and lo <= NPC_ANCHOR_DIST[src][j] <= hi]
+    if not cands:
+        cands = [j for j in range(node_count) if j != src and 35.0 <= NPC_ANCHOR_DIST[src][j] <= 140.0]
+    if not cands:
+        far = [
+            (NPC_ANCHOR_DIST[src][j], j)
+            for j in range(node_count)
+            if j != src and NPC_ANCHOR_DIST[src][j] > 20.0
+        ]
+        if not far:
+            return None
+        far.sort()
+        cands = [j for d, j in far if d <= 160.0] or [far[-1][1]]
+    dst = cands[secrets.randbelow(len(cands))]
+    return _npc_anchor_path(src, dst) or None
+
+
+def _npc_sprint_waypoints(path: list[int]) -> list[tuple[float, float, float]]:
+    pts: list[tuple[float, float, float]] = []
+    last = len(path) - 1
+    for k, idx in enumerate(path):
+        ax, ay, az, hr = NPC_ANCHORS[idx]
+        if k == last:
+            ang = _rand_between(0.0, 2.0 * math.pi)
+            r = min(3.0, hr * 0.5) * _rand_between(0.2, 1.0)
+            pts.append((ax + math.cos(ang) * r, ay, az + math.sin(ang) * r))
+        else:
+            pts.append((ax, ay, az))
+    return pts
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,14}$")
 MOVE_STRUCT = struct.Struct("<HhhhhB")  # id, x*50, y*50, z*50, yaw*1000, air
 LOG = logging.getLogger("campus")
@@ -849,17 +998,29 @@ class CampusHub:
                 break
         if not npc_name:
             npc_name = "zh1z_" + str(secrets.randbelow(1000000)).zfill(6)[-4:]
+        personality = _pick_npc_personality()
+        prof = NPC_PROFILES[personality]
         return {
             "id": NPC_ID_BASE + idx,
             "name": npc_name,
             "color": secrets.randbelow(COLOR_COUNT),
             "x": hx, "y": hy, "z": hz, "yaw": 0.0, "air": 0,
             "hx": hx, "hz": hz, "hr": hr,
-            "tx": hx, "tz": hz,
-            "pause_until": now + 1.0 + secrets.randbelow(30) / 10.0,
-            "next_jump_at": now + 2.0 + secrets.randbelow(60) / 10.0,
+            "personality": personality,
+            "state": "idle",
+            "state_until": now + _rand_between(*prof["idle"]),
+            "lx": hx, "lz": hz,
+            "lr": _rand_between(*prof["wander_r"]),
+            "wx": hx, "wy": hy, "wz": hz,
+            "waypoints": [],
+            "seg_y0": hy, "seg_d0": 0.01,
+            "walk_speed": _rand_between(*prof["walk_speed"]),
+            "sprint_speed": _rand_between(*prof["sprint_speed"]),
+            "cur_speed": 0.0,
+            "weave_phase": _rand_between(0.0, 2.0 * math.pi),
+            "stuck_at": now, "stuck_x": hx, "stuck_z": hz,
+            "next_jump_at": now + _rand_between(0.5, 4.0),
             "jump_start": 0.0, "jump_dur": 0.45, "jump_h": 0.55,
-            "speed": 1.2 + secrets.randbelow(13) / 10.0,
             "hp": 100, "dead": False, "revive_at": 0.0,
             "death_x": hx, "death_z": hz, "last_gas_damage": 0.0,
         }
@@ -900,31 +1061,110 @@ class CampusHub:
             ))
         return b"".join(parts)
 
-    def _step_npcs_locked(self) -> bytes:
-        now = time.monotonic()
-        dt = 0.1
-        for n in self.npcs:
-            if now >= n["pause_until"]:
-                dx = n["tx"] - n["x"]
-                dz = n["tz"] - n["z"]
-                dist = math.hypot(dx, dz)
-                if dist <= 0.25:
-                    n["pause_until"] = now + 1.0 + secrets.randbelow(31) / 10.0
-                    ang = secrets.randbelow(360) * math.pi / 180.0
-                    r = n["hr"] * (0.3 + secrets.randbelow(71) / 100.0)
-                    n["tx"] = n["hx"] + math.cos(ang) * r
-                    n["tz"] = n["hz"] + math.sin(ang) * r
-                else:
-                    step = min(dist, n["speed"] * dt)
-                    n["x"] += dx / dist * step
-                    n["z"] += dz / dist * step
-                    n["yaw"] = math.atan2(dx, dz)
-            if not n["jump_start"] and now >= n["next_jump_at"]:
-                n["jump_start"] = now
-                n["jump_dur"] = 0.42 + secrets.randbelow(14) / 100.0
-                n["jump_h"] = 0.45 + secrets.randbelow(25) / 100.0
-                n["next_jump_at"] = now + 3.0 + secrets.randbelow(51) / 10.0
-        return self._npc_move_packet_locked()
+    def _npc_set_idle(self, n: dict[str, Any], now: float, duration: float | None = None) -> None:
+        prof = NPC_PROFILES[n["personality"]]
+        n["state"] = "idle"
+        n["state_until"] = now + (duration if duration is not None else _rand_between(*prof["idle"]))
+        n["waypoints"] = []
+        n["cur_speed"] = 0.0
+
+    def _npc_choose_next(self, n: dict[str, Any], now: float) -> None:
+        prof = NPC_PROFILES[n["personality"]]
+        if secrets.randbelow(1000) / 1000.0 < prof["sprint_p"]:
+            path = _npc_pick_sprint_path(n)
+            if path:
+                n["waypoints"] = _npc_sprint_waypoints(path)
+                wx, wy, wz = n["waypoints"][0]
+                n["wx"], n["wy"], n["wz"] = wx, wy, wz
+                n["seg_y0"] = n["y"]
+                n["seg_d0"] = max(0.01, math.hypot(wx - n["x"], wz - n["z"]))
+                n["state"] = "sprint"
+                n["cur_speed"] = 0.0
+                n["weave_phase"] = _rand_between(0.0, 2.0 * math.pi)
+                n["stuck_at"] = now + 1.5
+                n["stuck_x"], n["stuck_z"] = n["x"], n["z"]
+                return
+        if secrets.randbelow(1000) / 1000.0 >= prof["walk_p"]:
+            self._npc_set_idle(n, now)
+            return
+        ang = _rand_between(0.0, 2.0 * math.pi)
+        r = n["lr"] * _rand_between(0.25, 1.0)
+        n["wx"] = n["lx"] + math.cos(ang) * r
+        n["wz"] = n["lz"] + math.sin(ang) * r
+        n["state"] = "walk"
+        n["cur_speed"] = n["walk_speed"]
+
+    def _npc_advance(self, n: dict[str, Any], now: float, dt: float) -> None:
+        prof = NPC_PROFILES[n["personality"]]
+        state = n["state"]
+        if state in ("idle", "tired"):
+            if now >= n["state_until"]:
+                self._npc_choose_next(n, now)
+            return
+        if state == "walk":
+            dx = n["wx"] - n["x"]
+            dz = n["wz"] - n["z"]
+            dist = math.hypot(dx, dz)
+            if dist <= 0.12:
+                n["x"], n["z"] = n["wx"], n["wz"]
+                self._npc_set_idle(n, now)
+                return
+            step = min(dist, n["walk_speed"] * dt)
+            n["x"] += dx / dist * step
+            n["z"] += dz / dist * step
+            n["yaw"] = math.atan2(dx, dz)
+            return
+        # sprint：沿路点冲刺，起步加速、终点减速，带轻微蛇形
+        if now >= n["stuck_at"]:
+            if math.hypot(n["x"] - n["stuck_x"], n["z"] - n["stuck_z"]) < 0.25:
+                n["lx"], n["lz"] = n["x"], n["z"]
+                n["state"] = "tired"
+                n["state_until"] = now + 1.5
+                n["waypoints"] = []
+                n["cur_speed"] = 0.0
+                return
+            n["stuck_at"] = now + 1.5
+            n["stuck_x"], n["stuck_z"] = n["x"], n["z"]
+        while True:
+            dx = n["wx"] - n["x"]
+            dz = n["wz"] - n["z"]
+            dist = math.hypot(dx, dz)
+            if dist > 0.45:
+                break
+            if len(n["waypoints"]) > 1:
+                n["waypoints"].pop(0)
+                wx, wy, wz = n["waypoints"][0]
+                n["wx"], n["wy"], n["wz"] = wx, wy, wz
+                n["seg_y0"] = n["y"]
+                n["seg_d0"] = max(0.01, math.hypot(wx - n["x"], wz - n["z"]))
+                continue
+            # 到达终点：更新本地闲逛中心，原地喘气
+            n["x"], n["z"], n["y"] = n["wx"], n["wz"], n["wy"]
+            n["lx"], n["lz"] = n["x"], n["z"]
+            n["waypoints"] = []
+            n["state"] = "tired"
+            n["state_until"] = now + _rand_between(*prof["tired"])
+            n["cur_speed"] = 0.0
+            return
+        if n["cur_speed"] < n["sprint_speed"]:
+            n["cur_speed"] = min(n["sprint_speed"], n["cur_speed"] + 12.0 * dt)
+        if len(n["waypoints"]) == 1 and dist < 5.0:
+            cap = max(0.8, n["sprint_speed"] * dist / 5.0)
+            if n["cur_speed"] > cap:
+                n["cur_speed"] = max(cap, n["cur_speed"] - 14.0 * dt)
+        heading = math.atan2(dx, dz)
+        weave = 0.16 * math.sin(now * 2.6 + n["weave_phase"])
+        vx = math.sin(heading + weave)
+        vz = math.cos(heading + weave)
+        if n["cur_speed"] * dt >= dist:
+            n["x"], n["z"] = n["wx"], n["wz"]
+        else:
+            n["x"] += vx * n["cur_speed"] * dt
+            n["z"] += vz * n["cur_speed"] * dt
+        n["yaw"] = math.atan2(vx, vz)
+        if n["seg_d0"] > 0.05:
+            frac = max(0.0, min(1.0, 1.0 - dist / n["seg_d0"]))
+            n["y"] = n["seg_y0"] + (n["wy"] - n["seg_y0"]) * frac
 
     async def _apply_npc_damage_locked(self, npc: dict[str, Any], amount: int, attacker: str = "") -> None:
         if npc.get("dead"):
@@ -938,6 +1178,9 @@ class CampusHub:
             npc["jump_start"] = 0.0
             npc["death_x"] = npc["x"]
             npc["death_z"] = npc["z"]
+            npc["waypoints"] = []
+            npc["cur_speed"] = 0.0
+            npc["state"] = "idle"
             log("npc %s killed by %s", npc["name"], attacker or "?")
             if attacker:
                 payload = compact_json(["system_say", f"{attacker} 击败了 {npc['name']}"])
@@ -976,37 +1219,31 @@ class CampusHub:
                 n["z"] = nz
                 n["hx"] = nx
                 n["hz"] = nz
-                n["tx"] = nx
-                n["tz"] = nz
+                n["lx"], n["lz"] = nx, nz
+                n["wx"], n["wz"] = nx, nz
+                n["wy"] = n["y"]
+                n["waypoints"] = []
                 n["hp"] = 100
                 n["dead"] = False
-                n["pause_until"] = now + 1.0
-                n["next_jump_at"] = now + 2.0 + secrets.randbelow(60) / 10.0
+                n["cur_speed"] = 0.0
+                n["state"] = "idle"
+                n["state_until"] = now + 1.0 + _rand_between(0.0, 1.5)
+                n["stuck_at"] = now
+                n["stuck_x"], n["stuck_z"] = nx, nz
+                n["next_jump_at"] = now + _rand_between(1.5, 5.0)
                 await self.broadcast_fun(["hp", n["id"], n["name"], 100])
         dt = 0.1
         for n in self.npcs:
             if n.get("dead"):
                 continue
-            if now >= n["pause_until"]:
-                dx = n["tx"] - n["x"]
-                dz = n["tz"] - n["z"]
-                dist = math.hypot(dx, dz)
-                if dist <= 0.25:
-                    n["pause_until"] = now + 1.0 + secrets.randbelow(31) / 10.0
-                    ang = secrets.randbelow(360) * math.pi / 180.0
-                    r = n["hr"] * (0.3 + secrets.randbelow(71) / 100.0)
-                    n["tx"] = n["hx"] + math.cos(ang) * r
-                    n["tz"] = n["hz"] + math.sin(ang) * r
-                else:
-                    step = min(dist, n["speed"] * dt)
-                    n["x"] += dx / dist * step
-                    n["z"] += dz / dist * step
-                    n["yaw"] = math.atan2(dx, dz)
+            self._npc_advance(n, now, dt)
             if not n["jump_start"] and now >= n["next_jump_at"]:
                 n["jump_start"] = now
                 n["jump_dur"] = 0.42 + secrets.randbelow(14) / 100.0
                 n["jump_h"] = 0.45 + secrets.randbelow(25) / 100.0
-                n["next_jump_at"] = now + 3.0 + secrets.randbelow(51) / 10.0
+                prof = NPC_PROFILES[n["personality"]]
+                gap = prof["sprint_jump_gap"] if n.get("state") == "sprint" else prof["walk_jump_gap"]
+                n["next_jump_at"] = now + _rand_between(*gap)
         return self._npc_move_packet_locked()
 
     def _schedule_basketball_task(self, start, target, duration, attacker):
