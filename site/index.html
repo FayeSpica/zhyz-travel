@@ -541,6 +541,19 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   var OSS_URLS = DEPLOY.ossUrls || {};
   var gvEl = document.getElementById("gameVersionValue");
   if (gvEl) gvEl.textContent = DEPLOY.version || "—";
+  (function () {
+    var _tv = setInterval(function () {
+      var tm = document.getElementById("touchMenu");
+      if (tm && !document.getElementById("touchVersion")) {
+        var el = document.createElement("div");
+        el.id = "touchVersion";
+        el.style.cssText = "margin-top:8px;font-size:11px;opacity:.7;text-align:center;letter-spacing:.5px";
+        el.textContent = "版本 " + (DEPLOY.version || "—");
+        tm.appendChild(el);
+        clearInterval(_tv);
+      }
+    }, 800);
+  })();
 
   var TOUR_FILE = "tour-3c5557f5aaed.js";
   function isLocalOrLanHost(raw) {
