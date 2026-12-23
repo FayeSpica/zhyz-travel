@@ -94,4 +94,34 @@
   ensureButtons();
 
   window.__iceShield = { summon, clearAll, count: () => handles.filter((h) => h && h.scene).length };
+
+  // ── 全服同步 ──
+  let net = null;
+  function getNet() {
+    if (!net && window.__campusNet) {
+      net = window.__campusNet.connect("fun");
+      net.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(ev.data);
+          if (Array.isArray(d) && d[0] === "shield" && window.__campusRemoteFx) {
+            window.__campusRemoteFx("shield", d[1], d[3], d[4], d[5]);
+          }
+        } catch (e) {}
+      };
+    }
+    return net;
+  }
+  const _origSummon = summon;
+  summon = function () {
+    _origSummon();
+    const n = getNet();
+    if (n) { const active = handles.filter(h => h && h.scene).length > 0; n.send(JSON.stringify(["shield", active])); }
+  };
+  const _origClear = clearAll;
+  clearAll = function () {
+    _origClear();
+    const n = getNet();
+    if (n) n.send(JSON.stringify(["shield", false]));
+  };
+  window.setInterval(getNet, 1000);
 })();

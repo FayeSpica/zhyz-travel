@@ -1088,6 +1088,16 @@ class CampusHub:
                 await self.broadcast_fun(["car", player.id, 1 if car_on else 0])
             return
 
+        if command in ("shield", "laser"):
+            if not player.joined:
+                return
+            on = bool(data[1]) if len(data) > 1 else True
+            async with self.lock:
+                pos = player.position()
+                yaw = player.yaw
+                await self.broadcast_fun([command, player.id, player.name, on, pos, yaw])
+            return
+
         if command == "move":
             if len(data) < 6:
                 return
