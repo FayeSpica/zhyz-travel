@@ -467,6 +467,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
 #tourBox.map-only #tourMap{display:block!important;width:clamp(96px,12vw,132px)!important;height:auto!important;aspect-ratio:3/5;margin:0!important;background:transparent!important;border-radius:12px;opacity:.8;box-shadow:none!important;pointer-events:auto!important;cursor:pointer;touch-action:manipulation}
 @media(min-width:800px) and (orientation:landscape){
   body:not(.touchMode) #tourBox.map-only #tourMap{width:clamp(180px,14vw,230px)!important}
+  body:not(.touchMode) #tourBox.map-only.map-expanded #tourMap{width:min(93vw,calc((100vh - 96px) * 0.6))!important;height:auto!important}
   body:not(.touchMode) #walkExit{scale:1.15;transform-origin:top right}
   body:not(.touchMode) #tools{scale:1.15;transform-origin:top right}
   body:not(.touchMode) #campusLive{scale:1.15;transform-origin:top left}
@@ -481,6 +482,13 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
 body.touchMode #tourBox.map-only{left:auto!important;right:var(--rightEdge)!important;top:var(--panelTop)!important;max-width:calc(100vw - var(--rightEdge) * 2)}
 @media(max-height:600px){body.touchMode #tourBox.map-only{top:56px!important}}
 @media(max-width:970px){body:has(#tourBox.map-only:not([hidden])) #campusLive{display:block!important}}
+#mapLegend{display:none;margin-top:8px;padding:6px 10px;border-radius:10px;background:rgba(10,30,40,.78);color:#eaf7ff;font:600 12px/1.4 "Microsoft YaHei UI","PingFang SC",sans-serif;gap:12px;justify-content:center;flex-wrap:wrap;align-items:center;pointer-events:none;box-sizing:border-box}
+#tourBox.map-only.map-expanded #mapLegend{display:flex!important}
+#mapLegend span{display:inline-flex;align-items:center;gap:5px}
+#mapLegend .lg-self{color:#4ea1ff;font-style:normal;text-shadow:0 0 2px #fff}
+#mapLegend .lg-other{width:10px;height:10px;border-radius:50%;background:#ff7a45;border:1.5px solid #fff;box-sizing:border-box;display:inline-block}
+#mapLegend .lg-coin{width:10px;height:10px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff6c2,#f5b308 70%,#b96d00);border:1px solid #6d4300;box-sizing:border-box;display:inline-block}
+@media(max-width:630px){#mapLegend{font-size:11px;gap:8px;padding:5px 8px}}
 #mapBackdrop{position:fixed;inset:0;z-index:9;display:none;background:rgba(4,16,24,.28);pointer-events:auto}
 #mapBackdrop.show{display:block}
 #tourBox.map-only #mapCloseBtn{display:none!important}
@@ -625,6 +633,14 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   closeBtn.setAttribute("aria-label", "关闭放大的地图");
   closeBtn.textContent = "×";
   box.appendChild(closeBtn);
+
+  const mapLegend = document.createElement("div");
+  mapLegend.id = "mapLegend";
+  mapLegend.innerHTML =
+    '<span><i class="lg-self">▲</i>当前位置</span>' +
+    '<span><i class="lg-other"></i>其他玩家</span>' +
+    '<span><i class="lg-coin"></i>金币</span>';
+  box.appendChild(mapLegend);
 
   let expanded = false;
   function setExpanded(next) {
