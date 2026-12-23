@@ -234,17 +234,30 @@
     }
     return net;
   }
+  let offSyncTimer = 0;
+  function sendShieldState(on) {
+    const n = getNet();
+    if (n) n.send(JSON.stringify(["shield", on]));
+  }
   const _origSummon = summon;
   summon = function () {
+    // 注意：GLB 是异步加载，刚 spawn 时 h.scene 还是 null，不能靠 scene 判断是否成功开启
+    const wasActive = handles.some(h => h && h.scene);
     _origSummon();
-    const n = getNet();
-    if (n) { const active = handles.filter(h => h && h.scene).length > 0; n.send(JSON.stringify(["shield", active])); }
+    if (wasActive) {
+      clearTimeout(offSyncTimer); offSyncTimer = 0;
+      sendShieldState(false);
+    } else {
+      sendShieldState(true);
+      clearTimeout(offSyncTimer);
+      offSyncTimer = setTimeout(() => { offSyncTimer = 0; sendShieldState(false); }, LIFETIME);
+    }
   };
   const _origClear = clearAll;
   clearAll = function () {
     _origClear();
-    const n = getNet();
-    if (n) n.send(JSON.stringify(["shield", false]));
+    clearTimeout(offSyncTimer); offSyncTimer = 0;
+    sendShieldState(false);
   };
   window.setInterval(getNet, 1000);
 })();

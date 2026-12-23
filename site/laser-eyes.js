@@ -126,80 +126,84 @@
   }
 
   // ── 渲染帧 ──
-  function drawFrame(now) {
-    try {
-      drawFrameInner(now);
-    } catch (e) {
-      console.warn("laser draw error", e);
-    }
-    rafId = requestAnimationFrame(drawFrame);
+  function remoteLaserInfos() {
+    try { return window.__campusRemoteLaserInfo ? window.__campusRemoteLaserInfo() : []; }
+    catch (e) { return []; }
   }
-
+  function ensureLoop() { if (!rafId) rafId = requestAnimationFrame(drawFrame); }
+  function drawFrame(now) {
+    try { drawFrameInner(now); } catch (e) { console.warn("laser draw error", e); }
+    if (active || remoteLaserInfos().length > 0) {
+      rafId = requestAnimationFrame(drawFrame);
+    } else {
+      rafId = 0;
+      ctx.clearRect(0, 0, viewW, viewH);
+    }
+  }
   function drawFrameInner(now) {
     ctx.clearRect(0, 0, viewW, viewH);
+    const beams = [];
     const data = getEyes();
-    if (!data) return;
-    const { eyes, fwd } = data;
-    const BEAM_LEN = 60;
-
-    eyes.forEach((eye, idx) => {
-      const ex = eye[0], ey = eye[1], ez = eye[2];
-      const tx = ex + fwd.x * BEAM_LEN;
-      const ty = ey + fwd.y * BEAM_LEN;
-      const tz = ez + fwd.z * BEAM_LEN;
-      const sp = project(ex, ey, ez);
-      const tp = project(tx, ty, tz);
-      if (!sp) return;
-      // 终点: 如果投影可见用投影,否则延伸到屏幕边缘
-      let x2, y2;
-      if (tp) { x2 = tp.x; y2 = tp.y; }
-      else {
-        const dx = sp.x - viewW / 2, dy = sp.y - viewH / 2;
-        const len = Math.hypot(dx, dy) || 1;
-        x2 = sp.x + (dx / len) * viewW;
-        y2 = sp.y + (dy / len) * viewH;
-      }
-      const x1 = sp.x, y1 = sp.y;
-
-      // 多层辉光线(模仿水流: 宽暗→窄亮)
-      ctx.globalCompositeOperation = "source-over";
-      strokeLine(x1, y1, x2, y2, "#8b0000", 14, 0.12);
-      strokeLine(x1, y1, x2, y2, "#cc1100", 8, 0.28);
-      strokeLine(x1, y1, x2, y2, "#ff3300", 3.5, 0.6);
-      strokeLine(x1, y1, x2, y2, "#ffaa66", 1.5, 0.85);
-
-      // additive 能量粒子沿光束流动
-      ctx.globalCompositeOperation = "lighter";
-      const flow = (now / 1000) * 4;
-      const particles = 12;
-      for (let i = 0; i < particles; i++) {
-        const frac = ((flow + i / particles) % 1 + 1) % 1;
-        const px = x1 + (x2 - x1) * frac;
-        const py = y1 + (y2 - y1) * frac;
-        const wobble = Math.sin(i * 5.7 + now / 80) * 1.8;
-        ctx.globalAlpha = 0.4 + 0.35 * Math.pow(Math.sin(i * 2.1 + now / 120), 2);
-        ctx.fillStyle = i % 3 === 0 ? "#ffddaa" : i % 3 === 1 ? "#ff6633" : "#ff2200";
-        ctx.beginPath();
-        ctx.arc(px + wobble, py + Math.cos(i * 3.3 + now / 100) * 1.5,
-          i % 4 === 0 ? 3.2 : i % 4 === 1 ? 2.4 : 1.8, 0, TAU);
-        ctx.fill();
-      }
-
-      // 眼部光晕
-      const pulse = 0.6 + 0.4 * Math.sin(now / 90 + idx * 2);
-      ctx.globalAlpha = pulse;
-      const grad = ctx.createRadialGradient(x1, y1, 0, x1, y1, 12);
-      grad.addColorStop(0, "#ffffff");
-      grad.addColorStop(0.3, "#ff6600");
-      grad.addColorStop(1, "rgba(255,34,0,0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(x1, y1, 12, 0, TAU);
-      ctx.fill();
-    });
-
+    if (data) beams.push({ eyes: data.eyes, fwd: data.fwd });
+    const remote = remoteLaserInfos();
+    for (const r of remote) {
+      if (r && r.eyes && r.fwd) beams.push({ eyes: r.eyes, fwd: { x: r.fwd[0], y: r.fwd[1], z: r.fwd[2] } });
+    }
+    let idx = 0;
+    for (const b of beams) {
+      for (const eye of b.eyes) drawOneBeam(eye, b.fwd, now, idx++);
+    }
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
+  }
+  function drawOneBeam(eye, fwd, now, idx) {
+    const BEAM_LEN = 60;
+    const ex = eye[0], ey = eye[1], ez = eye[2];
+    const tx = ex + fwd.x * BEAM_LEN;
+    const ty = ey + fwd.y * BEAM_LEN;
+    const tz = ez + fwd.z * BEAM_LEN;
+    const sp = project(ex, ey, ez);
+    const tp = project(tx, ty, tz);
+    if (!sp) return;
+    let x2, y2;
+    if (tp) { x2 = tp.x; y2 = tp.y; }
+    else {
+      const dx = sp.x - viewW / 2, dy = sp.y - viewH / 2;
+      const len = Math.hypot(dx, dy) || 1;
+      x2 = sp.x + (dx / len) * viewW;
+      y2 = sp.y + (dy / len) * viewH;
+    }
+    const x1 = sp.x, y1 = sp.y;
+    ctx.globalCompositeOperation = "source-over";
+    strokeLine(x1, y1, x2, y2, "#8b0000", 14, 0.12);
+    strokeLine(x1, y1, x2, y2, "#cc1100", 8, 0.28);
+    strokeLine(x1, y1, x2, y2, "#ff3300", 3.5, 0.6);
+    strokeLine(x1, y1, x2, y2, "#ffaa66", 1.5, 0.85);
+    ctx.globalCompositeOperation = "lighter";
+    const flow = (now / 1000) * 4;
+    const particles = 12;
+    for (let i = 0; i < particles; i++) {
+      const frac = ((flow + i / particles) % 1 + 1) % 1;
+      const px = x1 + (x2 - x1) * frac;
+      const py = y1 + (y2 - y1) * frac;
+      const wobble = Math.sin(i * 5.7 + now / 80) * 1.8;
+      ctx.globalAlpha = 0.4 + 0.35 * Math.pow(Math.sin(i * 2.1 + now / 120), 2);
+      ctx.fillStyle = i % 3 === 0 ? "#ffddaa" : i % 3 === 1 ? "#ff6633" : "#ff2200";
+      ctx.beginPath();
+      ctx.arc(px + wobble, py + Math.cos(i * 3.3 + now / 100) * 1.5,
+        i % 4 === 0 ? 3.2 : i % 4 === 1 ? 2.4 : 1.8, 0, TAU);
+      ctx.fill();
+    }
+    const pulse = 0.6 + 0.4 * Math.sin(now / 90 + idx * 2);
+    ctx.globalAlpha = pulse;
+    const grad = ctx.createRadialGradient(x1, y1, 0, x1, y1, 12);
+    grad.addColorStop(0, "#ffffff");
+    grad.addColorStop(0.3, "#ff6600");
+    grad.addColorStop(1, "rgba(255,34,0,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x1, y1, 12, 0, TAU);
+    ctx.fill();
   }
 
   // ── 触发 ──
@@ -209,11 +213,9 @@
     active = true;
     startLaserSound();
     document.querySelectorAll(".laser-eyes-btn").forEach(b => b.classList.add("laser-active"));
-    rafId = requestAnimationFrame(drawFrame);
+    ensureLoop();
     setTimeout(() => {
       active = false;
-      cancelAnimationFrame(rafId);
-      ctx.clearRect(0, 0, viewW, viewH);
       document.querySelectorAll(".laser-eyes-btn").forEach(b => b.classList.remove("laser-active"));
     }, DURATION);
   }
@@ -265,8 +267,10 @@
       net.onmessage = ev => {
         try {
           const d = JSON.parse(ev.data);
-          if (Array.isArray(d) && d[0] === "laser" && window.__campusRemoteFx)
+          if (Array.isArray(d) && d[0] === "laser" && window.__campusRemoteFx) {
             window.__campusRemoteFx("laser", d[1], d[3], d[4], d[5]);
+            if (d[3]) ensureLoop();
+          }
         } catch (e) {}
       };
     }
