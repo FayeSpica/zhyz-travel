@@ -201,8 +201,6 @@
     startLaserSound();
     document.querySelectorAll(".laser-eyes-btn").forEach(b => b.classList.add("laser-active"));
     rafId = requestAnimationFrame(drawFrame);
-    // 3D 光束(给远程玩家看 + 备用)
-    if (window.__campusLaserEyes) window.__campusLaserEyes(DURATION);
     setTimeout(() => {
       active = false;
       cancelAnimationFrame(rafId);

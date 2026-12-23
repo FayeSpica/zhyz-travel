@@ -700,9 +700,9 @@ class CampusHub:
             <= NEAR_DISTANCE_M
         )
 
-    async def broadcast_fun(self, event: list[Any]) -> int:
+    async def broadcast_fun(self, event: list[Any], exclude: web.WebSocketResponse | None = None) -> int:
         payload = compact_json(event)
-        listeners = [ws for ws in list(self.fun_listeners) if not ws.closed]
+        listeners = [ws for ws in list(self.fun_listeners) if not ws.closed and ws is not exclude]
         for ws in list(self.fun_listeners):
             if ws.closed:
                 self.fun_listeners.discard(ws)
@@ -1176,7 +1176,7 @@ class CampusHub:
             async with self.lock:
                 pos = player.position()
                 yaw = player.yaw
-                await self.broadcast_fun([command, player.id, player.name, on, pos, yaw])
+                await self.broadcast_fun([command, player.id, player.name, on, pos, yaw], exclude=player.ws)
             return
 
         if command == "move":
