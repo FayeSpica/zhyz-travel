@@ -162,7 +162,11 @@
           const grp = world.getRemoteGroup ? world.getRemoteGroup(id) : null;
           if (grp && grp.rotation) {
             const wx = info.hp <= 0 ? -Math.PI / 2 : 0;
-            if (Math.abs((grp.rotation.x || 0) - wx) > 0.01) grp.rotation.x = wx;
+            if (Math.abs((grp.rotation.x || 0) - wx) > 0.01) {
+              grp.rotation.x = wx;
+              try { window.__campusRequestRender && window.__campusRequestRender(); } catch (e) {}
+              window.setTimeout(() => { try { window.__campusRequestRender && window.__campusRequestRender(); } catch (e) {} }, 60);
+            }
           }
         } catch (e) {}
         if (mx !== null && Math.abs(rp[1] - my) > 8) continue;
