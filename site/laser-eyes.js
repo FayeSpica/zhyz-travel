@@ -12,6 +12,45 @@
   let active = false;
   let rafId = 0;
 
+  // ── 音效：持续激光切割声 ──
+  function startLaserSound() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const t = ctx.currentTime;
+      const dur = DURATION / 1000;
+      // 主光束: 锯齿波 + 频率抖动
+      const osc = ctx.createOscillator(); osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(160, t);
+      const lfo = ctx.createOscillator(); lfo.frequency.value = 28;
+      const lfoG = ctx.createGain(); lfoG.gain.value = 50;
+      lfo.connect(lfoG).connect(osc.frequency);
+      const bp = ctx.createBiquadFilter(); bp.type = "bandpass"; bp.frequency.value = 1400; bp.Q.value = 1.8;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.22, t + 0.08);
+      g.gain.setValueAtTime(0.22, t + dur - 0.4);
+      g.gain.linearRampToValueAtTime(0, t + dur);
+      osc.connect(bp).connect(g).connect(ctx.destination);
+      osc.start(t); osc.stop(t + dur);
+      lfo.start(t); lfo.stop(t + dur);
+      // 高频爆裂噪声层
+      const nLen = Math.floor(ctx.sampleRate * dur);
+      const nBuf = ctx.createBuffer(1, nLen, ctx.sampleRate);
+      const nd = nBuf.getChannelData(0);
+      for (let i = 0; i < nLen; i++) nd[i] = (Math.random() * 2 - 1) * (Math.random() > 0.96 ? 1 : 0.08);
+      const ns = ctx.createBufferSource(); ns.buffer = nBuf;
+      const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 3200;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.1, t);
+      ng.gain.linearRampToValueAtTime(0, t + dur);
+      ns.connect(hp).connect(ng).connect(ctx.destination);
+      ns.start(t);
+      setTimeout(() => ctx.close(), DURATION + 600);
+    } catch (e) {}
+  }
+
   // ── Canvas 叠加层 ──
   const canvas = document.createElement("canvas");
   canvas.id = "laser-fx";
@@ -159,6 +198,7 @@
     if (active) return;
     if (!window.__campusWorld || !window.__campusWorld.getActorRoot) { console.warn("激光眼：引擎未就绪"); return; }
     active = true;
+    startLaserSound();
     document.querySelectorAll(".laser-eyes-btn").forEach(b => b.classList.add("laser-active"));
     rafId = requestAnimationFrame(drawFrame);
     // 3D 光束(给远程玩家看 + 备用)

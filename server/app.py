@@ -28,6 +28,8 @@ import secrets
 import signal
 import struct
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,7 @@ from aiohttp import WSMsgType, web
 ROOT = Path(__file__).resolve().parents[1]
 SITE_DIR = ROOT / "site"
 OSS_URLS_FILE = Path(__file__).resolve().with_name("oss_urls.json")
+SCHEDULE_FILE = Path(__file__).resolve().with_name("schedule.json")
 TOUR_ASSET_PATTERN = re.compile(r"^/tour-[0-9A-Za-z]+\.js$")
 
 
@@ -549,6 +552,62 @@ class CampusHub:
         if isinstance(value, int) and 0 <= value < COLOR_COUNT:
             return value
         return 0
+
+    async def schedule_loop(self) -> None:
+        """课表铃声：每 10s 检查是否跨越时段边界，跨越时全服广播 bell 事件。"""
+        last_key = ""
+        while True:
+            try:
+                sched = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8"))
+                tz = ZoneInfo(sched.get("timezone", "Asia/Shanghai"))
+                now = datetime.now(tz)
+                if sched.get("weekdays_only", True) and now.weekday() >= 5:
+                    await asyncio.sleep(30)
+                    continue
+                today = now.strftime("%Y-%m-%d")
+                if today in sched.get("holiday_dates", []):
+                    await asyncio.sleep(30)
+                    continue
+                hm = now.hour * 60 + now.minute
+                periods = sched.get("periods", [])
+                current = None
+                next_p = None
+                for i, p in enumerate(periods):
+                    sh, sm = map(int, p["start"].split(":"))
+                    eh, em = map(int, p["end"].split(":"))
+                    s, e = sh * 60 + sm, eh * 60 + em
+                    if s <= hm < e:
+                        current = p
+                        next_p = periods[i + 1] if i + 1 < len(periods) else None
+                        break
+                if current and current.get("type") != "silent":
+                    key = f"{today}:{current['name']}:start"
+                    if key != last_key:
+                        last_key = key
+                        await self.broadcast_fun(["bell", "class_start", current["name"],
+                                                  next_p["name"] if next_p else "",
+                                                  current.get("music", "")])
+                        log("bell class_start %s", current["name"])
+                if current:
+                    eh, em = map(int, current["end"].split(":"))
+                    end_min = eh * 60 + em
+                    if hm == end_min - 1 and now.second >= 50:
+                        ekey = f"{today}:{current['name']}:end"
+                        if ekey != last_key:
+                            last_key = ekey
+                            await self.broadcast_fun(["bell", "class_end", current["name"],
+                                                      next_p["name"] if next_p else "", ""])
+                            log("bell class_end %s", current["name"])
+            except Exception as exc:
+                log("schedule_loop error: %s", exc)
+            await asyncio.sleep(10)
+
+    async def api_schedule(self, request: web.Request) -> web.Response:
+        try:
+            sched = json.loads(SCHEDULE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            sched = {"periods": []}
+        return web.json_response(sched)
 
     @staticmethod
     def _joined_players(hub: "CampusHub") -> list[Player]:
@@ -1613,6 +1672,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/spray", hub.api_spray)
     app.router.add_get("/api/fun/status", hub.api_status)
     app.router.add_get("/api/coin/status", hub.api_coin_status)
+    app.router.add_get("/api/schedule", hub.api_schedule)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
     app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
@@ -1622,9 +1682,10 @@ def make_app() -> web.Application:
         application["spray_watchdog"] = asyncio.create_task(hub.spray_watchdog())
         application["coin_loop"] = asyncio.create_task(hub.coin_loop())
         application["gas_loop"] = asyncio.create_task(hub.gas_loop())
+        application["schedule_loop"] = asyncio.create_task(hub.schedule_loop())
 
     async def stop_background_tasks(application: web.Application) -> None:
-        for key in ("spray_watchdog", "coin_loop", "gas_loop"):
+        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop"):
             task = application.get(key)
             if task is not None:
                 task.cancel()

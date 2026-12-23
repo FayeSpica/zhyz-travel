@@ -25,6 +25,129 @@
   let handles = [];
   const buttons = [];
 
+  // ── 音效：布隆举盾——沉重夯实（瞬态撞击 + 重型低频 + 金属余震） ──
+  function playShieldSound() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const t0 = ctx.currentTime;
+
+      // 母总线：软削波 + 压缩器，提升低频厚实度与冲击力
+      const master = ctx.createGain();
+      master.gain.value = 0.62;
+      const shaper = ctx.createWaveShaper();
+      const N = 1024, curve = new Float32Array(N);
+      for (let i = 0; i < N; i++) {
+        const x = (i / (N - 1)) * 2 - 1;
+        curve[i] = Math.tanh(x * 1.6);
+      }
+      shaper.curve = curve;
+      shaper.oversample = "2x";
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -20;
+      comp.knee.value = 10;
+      comp.ratio.value = 7;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.22;
+      master.connect(shaper).connect(comp).connect(ctx.destination);
+
+      // 1) 瞬态撞击：盾沿砸地的金属"咔"声（极短，高频噪声 + 带通）
+      {
+        const len = Math.floor(ctx.sampleRate * 0.08);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 5);
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        const bp = ctx.createBiquadFilter(); bp.type = "bandpass";
+        bp.frequency.value = 1900; bp.Q.value = 0.9;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.5, t0);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.08);
+        src.connect(bp).connect(g).connect(master);
+        src.start(t0);
+      }
+
+      // 2) 重型主体：110→42Hz 快速下坠的低频"咚"
+      {
+        const o = ctx.createOscillator(); o.type = "sine";
+        o.frequency.setValueAtTime(110, t0);
+        o.frequency.exponentialRampToValueAtTime(42, t0 + 0.16);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(1.0, t0 + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.55);
+        o.connect(g).connect(master);
+        o.start(t0); o.stop(t0 + 0.6);
+      }
+
+      // 3) 次低频地板层：52→28Hz 长尾，提供"稳稳压在地面"的重量
+      {
+        const o = ctx.createOscillator(); o.type = "sine";
+        o.frequency.setValueAtTime(52, t0);
+        o.frequency.exponentialRampToValueAtTime(28, t0 + 0.5);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.75, t0 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.85);
+        o.connect(g).connect(master);
+        o.start(t0); o.stop(t0 + 0.9);
+      }
+
+      // 4) 中频夯实感：220→95Hz 三角波短促"夯"声
+      {
+        const o = ctx.createOscillator(); o.type = "triangle";
+        o.frequency.setValueAtTime(220, t0);
+        o.frequency.exponentialRampToValueAtTime(95, t0 + 0.12);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.5, t0);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.25);
+        o.connect(g).connect(master);
+        o.start(t0); o.stop(t0 + 0.3);
+      }
+
+      // 5) 金属残响：非谐波泛音，给盾牌一点钢铁/冰晶的尾韵
+      {
+        const partials = [
+          { f: 370, g: 0.12, d: 0.32 },
+          { f: 512, g: 0.08, d: 0.26 },
+          { f: 786, g: 0.05, d: 0.20 },
+        ];
+        for (const p of partials) {
+          const o = ctx.createOscillator(); o.type = "triangle";
+          o.frequency.setValueAtTime(p.f, t0);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(p.g, t0);
+          g.gain.exponentialRampToValueAtTime(0.001, t0 + p.d);
+          o.connect(g).connect(master);
+          o.start(t0); o.stop(t0 + p.d + 0.02);
+        }
+      }
+
+      // 6) 地面震颤：低频噪声长尾（棕噪声 + 低通）
+      {
+        const len = Math.floor(ctx.sampleRate * 0.9);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        let last = 0;
+        for (let i = 0; i < len; i++) {
+          const white = Math.random() * 2 - 1;
+          last = last * 0.97 + white * 0.03;
+          d[i] = last * 5.5 * Math.pow(1 - i / len, 1.4);
+        }
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 180;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.45, t0);
+        g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.9);
+        src.connect(lp).connect(g).connect(master);
+        src.start(t0);
+      }
+
+      setTimeout(() => ctx.close(), 1700);
+    } catch (e) {}
+  }
+
   function clean() {
     handles = handles.filter((h) => h && h.scene);
     while (handles.length >= MAX_SHIELDS) {
@@ -41,7 +164,7 @@
     const active = handles.filter(h => h && h.scene);
     if (active.length > 0) { clearAll(); return; }
     const h = window.__campusSpawnGlb(url, { distance: DISTANCE, scale: SCALE, lifetime: LIFETIME });
-    if (h) handles.push(h);
+    if (h) { handles.push(h); playShieldSound(); }
   }
 
   function clearAll() {
