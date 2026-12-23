@@ -564,6 +564,11 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   }
   var iceRemote = OSS_URLS["/local-assets/ice-shield.glb"];
   window.__campusIceUrl = (!local && iceRemote) ? iceRemote : "/local-assets/ice-shield.glb";
+  // ── 大资源预加载清单（>1MB 的模型/音频必须在此注册，启动时统一下载）──
+  // 新增大资源步骤：1) 放 site/large/ 2) app.py 加路由 3) 此处加预取 4) tour.js boot 加 await
+  window.__campusIcePrefetch = fetch(window.__campusIceUrl, {cache:"force-cache"}).then(function(r){
+    if(!r.ok) throw Error("ice GLB HTTP "+r.status); return r.arrayBuffer();
+  }).then(function(buf){ window.__campusIceBuffer = buf; return buf; }).catch(function(e){ console.warn("ice prefetch failed",e); return null; });
   var tourRemote = OSS_URLS["/" + TOUR_FILE];
   var tourUrl = local || !tourRemote ? TOUR_FILE : tourRemote;
   document.write('<script defer src="' + tourUrl + '"><\/script>');

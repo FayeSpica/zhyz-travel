@@ -58,6 +58,28 @@ start.cmd
 - 本地/局域网模式：由 `server/app.py` 的 `/local-assets/...` 路由直接吐流（校园模型以 `Content-Encoding: gzip` 返回预压缩文件）
 - 互联网模式：如果本地配置了 `server/oss_urls.json`，则从其中的签名地址加载
 
+## 大资源预加载规范
+
+**所有 >1MB 的模型/音频必须在启动阶段统一预加载，禁止运行时按需下载。** 当前清单：
+
+| 资源 | 路径 | 大小 | 用途 |
+|------|------|------|------|
+| 校园地图 | `/local-assets/campus-29745ccb16c05480.glb` | ~25MB (gzip) | 主场景 |
+| 汽车模型 | `/local-assets/car-benchi.glb` | ~2MB | 汽车形象 |
+| 冰盾模型 | `/local-assets/ice-shield.glb` | ~2.6MB | 冰盾道具 |
+| 学校铃声 | `/audio/jianyue-march-15s.m4a` | ~200KB | 铃声播放 |
+
+**新增大资源步骤（缺一不可）：**
+
+1. 文件放入 `site/large/`（或 `site/audio/`）
+2. `server/app.py` 添加 `/local-assets/<name>` 路由（参照 `car_model` / `ice_shield_model`）
+3. `site/index.html` 内联脚本中添加预取（`window.__campus<Prefetch>`），存入 `window.__campus<Buffer>`
+4. `site/tour-3c5557f5aaed.js` 的 `ry()` boot 序列中添加 `await window.__campus<Prefetch>`
+5. 如需互联网 OSS 加速：上传文件到 OSS，在 `server/oss_urls.json` 添加映射
+6. 道具模块使用时优先读缓存 buffer（`window.__campus<Buffer>`），避免重复下载
+
+**加载进度**：启动封面显示下载百分比 + 实时速度（MB/s），全部资源就绪后才移除封面进入游戏。
+
 ## 联机通信
 
 - 前端所有实时通信统一走单条 WebSocket：`/campus/ws`（`site/campus-net.js` 负责连接复用与重连）
