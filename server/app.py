@@ -48,7 +48,7 @@ ADMIN_USERNAME = "zhongpao"
 ADMIN_INITIAL_PASSWORD = "123456"
 ADMIN_SESSION_TTL_S = 86400
 NPC_ID_BASE = 60000
-NPC_MAX = 30
+NPC_MAX = 200
 
 
 def _hash_admin_password(password: str, salt: str) -> str:

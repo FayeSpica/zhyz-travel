@@ -92,11 +92,11 @@
   <div class="section">
     <h2>NPC 数量</h2>
     <div class="row" style="margin-top:0">
-      <input id="npcCount" type="number" min="0" max="30" step="1" style="width:110px">
+      <input id="npcCount" type="number" min="0" max="200" step="1" style="width:110px">
       <button id="npcApply" type="button">应用</button>
       <span id="npcMsg" class="msg"></span>
     </div>
-    <div class="hint" id="npcHint">NPC 会在校园里随机走动、停留、跳跃；数量范围 0~30</div>
+    <div class="hint" id="npcHint">NPC 会在校园里随机走动、停留、跳跃；数量范围 0~200</div>
     <ul class="npcs" id="npcList"></ul>
   </div>
 </div>
@@ -106,7 +106,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const views = { login: $("viewLogin"), change: $("viewChange"), panel: $("viewPanel") };
-  let npcMax = 30;
+  let npcMax = 200;
 
   function showView(name) {
     for (const k of Object.keys(views)) views[k].classList.toggle("hidden", k !== name);
@@ -130,7 +130,7 @@
 
   async function loadStatus() {
     const { data } = await api("GET", "/api/admin/status");
-    npcMax = Number(data.npcMax) || 30;
+    npcMax = Number(data.npcMax) || 200;
     if (!data.loggedIn) { showView("login"); return; }
     if (data.mustChangePassword) { showView("change"); return; }
     showPanel(data);
