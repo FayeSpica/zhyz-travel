@@ -143,7 +143,7 @@
   function drawFrameInner(now) {
     ctx.clearRect(0, 0, viewW, viewH);
     const beams = [];
-    const data = getEyes();
+    const data = active ? getEyes() : null;
     if (data) beams.push({ eyes: data.eyes, fwd: data.fwd });
     const remote = remoteLaserInfos();
     for (const r of remote) {

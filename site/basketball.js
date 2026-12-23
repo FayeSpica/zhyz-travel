@@ -836,7 +836,7 @@
     };
     playThrowSound(ball.start[0], ball.start[2]);
     scheduleBounceSounds(ball);
-    scheduleGoalCheck(ball);
+    if (local) scheduleGoalCheck(ball);
     // 静止停留期间不需要持续重绘；到淡出开始时再唤醒动画循环。
     window.setTimeout(() => {
       if (balls.includes(ball)) ensureAnimation();
