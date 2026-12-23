@@ -90,13 +90,14 @@
       }
     });
     if (eyes.length === 0) return null;
-    // 取世界坐标
+    // 取世界坐标（直接读 matrixWorld 平移分量，避免依赖 THREE.Vector3）
     const result = [];
-    const wp = { x: 0, y: 0, z: 0 };
-    eyes.forEach(eye => {
-      eye.getWorldPosition(wp);
-      result.push([wp.x, wp.y, wp.z]);
-    });
+    for (const eye of eyes) {
+      try { eye.updateWorldMatrix(true, false); } catch (e) {}
+      const m = eye.matrixWorld;
+      if (m && m.elements) result.push([m.elements[12], m.elements[13], m.elements[14]]);
+    }
+    if (result.length === 0) return null;
     // 前方方向: root 朝向 +Z
     const fwd = { x: 0, y: 0, z: 1 };
     const q = root.quaternion;
@@ -126,9 +127,18 @@
 
   // ── 渲染帧 ──
   function drawFrame(now) {
+    try {
+      drawFrameInner(now);
+    } catch (e) {
+      console.warn("laser draw error", e);
+    }
+    rafId = requestAnimationFrame(drawFrame);
+  }
+
+  function drawFrameInner(now) {
     ctx.clearRect(0, 0, viewW, viewH);
     const data = getEyes();
-    if (!data) { rafId = requestAnimationFrame(drawFrame); return; }
+    if (!data) return;
     const { eyes, fwd } = data;
     const BEAM_LEN = 60;
 
@@ -190,7 +200,6 @@
 
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
-    rafId = requestAnimationFrame(drawFrame);
   }
 
   // ── 触发 ──
