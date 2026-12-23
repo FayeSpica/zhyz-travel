@@ -115,6 +115,17 @@
   </div>
 
   <div class="section">
+    <h2>组队设置</h2>
+    <div class="row" style="margin-top:0">
+      <label for="teamMax" style="margin:0;color:#9fc3c8">队伍最多人数</label>
+      <input id="teamMax" type="number" min="2" max="40" step="1" style="width:110px">
+      <button id="teamMaxApply" type="button">应用</button>
+      <span id="teamMaxMsg" class="msg"></span>
+    </div>
+    <div class="hint">范围 2~40 人，立即生效；已超过新上限的队伍不会被解散，只是不能再加入新成员</div>
+  </div>
+
+  <div class="section">
     <h2>NPC 性格权重</h2>
     <div class="weights">
       <label for="w_sprinter">飞毛腿<input id="w_sprinter" type="number" min="0" max="1000" step="1"><span class="pct" id="p_sprinter"></span></label>
@@ -209,6 +220,8 @@
     input.max = String(npcMax);
     if (document.activeElement !== input) input.value = String(status.npcCount ?? 0);
     $("npcHint").textContent = "NPC 会在校园里随机走动、停留、跳跃；数量范围 0~" + npcMax;
+    const teamMaxInput = $("teamMax");
+    if (document.activeElement !== teamMaxInput) teamMaxInput.value = String(status.teamMax ?? 4);
     fillWeights(status.npcWeights);
     loadPlayers();
     loadChat();
@@ -368,6 +381,19 @@
       $("npcCount").value = String(data.npcCount);
       loadPlayers();
     } else setMsg($("npcMsg"), "设置失败：" + (data.error || ""), false);
+  });
+
+  $("teamMaxApply").addEventListener("click", async () => {
+    const val = Number($("teamMax").value);
+    if (!Number.isFinite(val) || val < 2 || val > 40 || Math.round(val) !== val) {
+      setMsg($("teamMaxMsg"), "请输入 2~40 的整数", false);
+      return;
+    }
+    const { data } = await api("POST", "/api/admin/team-max", { teamMax: val });
+    if (data.ok) {
+      setMsg($("teamMaxMsg"), "已设置队伍上限：" + data.teamMax + " 人", true);
+      $("teamMax").value = String(data.teamMax);
+    } else setMsg($("teamMaxMsg"), "设置失败：" + (data.error || ""), false);
   });
 
   $("weightHelpBtn").addEventListener("click", () => {

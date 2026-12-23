@@ -8,3 +8,5 @@ server/coin_scores.json.tmp
 download/
 server/admin.json
 server/chat_history.jsonl
+server/teams.json
+server/teams.json.tmp

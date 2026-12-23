@@ -445,15 +445,6 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
 
 .fan-badge{display:inline-block;margin-left:8px;padding:1px 8px 2px;border-radius:6px;background:#b83718;color:#fff9df;font-size:12px;line-height:1.6;letter-spacing:1px;font-weight:700;vertical-align:middle;box-shadow:0 1px 5px #3d110b33;text-shadow:none}
 @media(max-width:520px){.fan-badge{margin-left:5px;padding:1px 5px;font-size:10px;letter-spacing:.2px}}
-#fan-notice{position:fixed;left:50%;top:16px;z-index:59;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 8px;max-width:calc(100vw - 24px);padding:6px 14px;border:1px solid #ecd6ae;border-radius:999px;background:#fffbf1ec;color:#523d29;box-shadow:0 4px 18px #0b2a3733;font:600 13px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif;pointer-events:auto;text-align:center;transform:translateX(-50%);animation:fanNoticeIn .35s ease-out both}
-#fan-notice a{color:#a33e17;font-weight:700;text-decoration:underline;text-underline-offset:2px}
-#fan-notice-close{flex:none;display:grid;place-items:center;width:22px;height:22px;min-width:0;margin-left:2px;padding:0;border:0;border-radius:50%;background:#f0dcc0;color:#6b4a2d;font:700 16px/1 Arial,sans-serif;cursor:pointer;pointer-events:auto;touch-action:manipulation}
-#fan-notice-close:hover{background:#e5c9a0;color:#3d2814}
-#fan-notice-close:active{transform:scale(.92)}
-#fan-notice.dismissed{animation:none;opacity:0;visibility:hidden;pointer-events:none}
-@keyframes fanNoticeIn{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}
-@keyframes fanNoticeOut{to{opacity:0;visibility:hidden;transform:translate(-50%,-8px)}}
-@media(max-width:700px){#fan-notice{top:6px;font-size:12px;border-radius:13px;padding:5px 10px}}
 
 #danger-overlay{position:fixed;inset:0;z-index:55;pointer-events:none;opacity:0;box-shadow:inset 0 0 0 6px rgba(255,72,62,.85),inset 0 0 95px rgba(220,20,20,.55)}
 #danger-overlay.show{animation:dangerFade 1.15s ease-out forwards}
@@ -498,7 +489,6 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 #tourBox.map-only.map-expanded #mapCloseBtn{display:flex!important;position:absolute;top:8px;right:8px;z-index:2;width:34px;height:34px;align-items:center;justify-content:center;padding:0;border:1px solid rgba(255,255,255,.65);border-radius:50%;background:rgba(14,38,48,.82);color:#fff;font:700 20px/1 Arial,sans-serif;cursor:pointer;pointer-events:auto!important;box-shadow:0 2px 10px rgba(0,0,0,.35);touch-action:manipulation}
 #tourBox.map-only.map-expanded #mapCloseBtn:hover{background:rgba(22,62,76,.95)}
 </style></head><body data-start="frog" data-live="2">
-<div id="fan-notice" role="note"><span>善意二创，如有侵权，马上下线</span><span aria-hidden="true">·</span><span>前往原版页面</span><button type="button" id="fan-notice-close" aria-label="关闭提示" title="关闭提示">×</button></div>
 <div id="stage"></div><div id="labels" hidden></div>
 <header id="head"><h1>和平三角洲 - 珠海一中<span class="fan-badge">私服二创</span></h1><small>梅华西路校本部　/　V2.3 联机版　·　照片参考 · 尺度估算</small></header>
 <div id="tools">
@@ -598,19 +588,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
-(() => {
-  const notice = document.getElementById("fan-notice");
-  const close = document.getElementById("fan-notice-close");
-  if (!notice || !close) return;
-  close.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    notice.classList.add("dismissed");
-  });
-})();
-</script>
-<script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -683,7 +661,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   }, true);
   document.addEventListener("click", (event) => {
     const navBtn = event.target?.closest?.("#touchNav");
-    if (!navBtn) return;
+    if (!navBtn || navBtn.dataset.teamHijacked === "1") return;
     event.preventDefault();
     event.stopImmediatePropagation();
     setExpanded(true);
@@ -722,5 +700,45 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   const timer = window.setInterval(reveal, 250);
   window.addEventListener("DOMContentLoaded", reveal);
   window.setTimeout(reveal, 0);
+})();
+</script>
+<div id="disclaimerModal" role="dialog" aria-modal="true" aria-labelledby="discTitle">
+  <div class="disc-card">
+    <h2 id="discTitle">使用声明</h2>
+    <div class="disc-body">
+      <p>欢迎使用「和平三角洲 - 珠海一中」。本项目为<strong>个人学习与技术测试用途的非商业项目</strong>，与学校官方无关，也不是公开运营的游戏。</p>
+      <ul>
+        <li>仅供个人学习、技术研究与内部测试，禁止任何商业用途；</li>
+        <li>请文明交流，禁止发布违法违规、侮辱诽谤、泄露他人隐私等内容；</li>
+        <li>网络并非法外之地，请遵守法律法规与公序良俗；</li>
+        <li>游戏内道具、伤害、击杀等均为虚拟玩法，请勿在现实中模仿；</li>
+        <li>本页面为善意二创，如涉及侵权请告知，我们会立即下线处理。</li>
+      </ul>
+      <p>点击「同意并进入」即表示你已阅读并同意以上声明；如不同意，请关闭页面。</p>
+    </div>
+    <button id="discAgree" type="button">同意并进入</button>
+  </div>
+</div>
+<style>
+#disclaimerModal{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,26,34,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;box-sizing:border-box}
+#disclaimerModal[hidden]{display:none!important}
+#disclaimerModal .disc-card{width:min(92vw,520px);max-height:86vh;display:flex;flex-direction:column;gap:10px;background:#fbfdfc;color:#1c3a42;border-radius:16px;padding:20px 22px;box-shadow:0 20px 70px rgba(0,0,0,.5);box-sizing:border-box}
+#disclaimerModal h2{margin:0;font-size:20px;letter-spacing:1px;color:#0b4f5e}
+#disclaimerModal .disc-body{overflow:auto;font-size:14px;line-height:1.75}
+#disclaimerModal .disc-body p{margin:0 0 8px}
+#disclaimerModal .disc-body ul{margin:0 0 8px;padding-left:20px}
+#disclaimerModal .disc-body li{margin:2px 0}
+#disclaimerModal #discAgree{align-self:stretch;border:0;border-radius:10px;padding:12px 16px;background:#00685e;color:#fff;font:700 16px/1.2 inherit;cursor:pointer}
+#disclaimerModal #discAgree:hover{background:#0a7f72}
+</style>
+<script>
+(function(){
+  var modal=document.getElementById("disclaimerModal"),btn=document.getElementById("discAgree");
+  if(!modal||!btn)return;
+  var open=true;
+  function blockKey(e){ if(open){ e.stopImmediatePropagation(); e.preventDefault(); } }
+  ["keydown","keypress","keyup"].forEach(function(t){ window.addEventListener(t, blockKey, true); });
+  btn.addEventListener("click", function(){ open=false; modal.hidden=true; modal.remove(); });
+  window.__campusDisclaimerOpen=function(){return open;};
 })();
 </script></body></html>

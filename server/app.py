@@ -46,6 +46,14 @@ VERSION_FILE = Path(__file__).resolve().with_name("version.txt")
 ADMIN_FILE = Path(__file__).resolve().with_name("admin.json")
 NPC_POINTS_FILE = Path(__file__).resolve().with_name("npc_points.json")
 CHAT_HISTORY_FILE = Path(__file__).resolve().with_name("chat_history.jsonl")
+TEAMS_FILE = Path(__file__).resolve().with_name("teams.json")
+TEAM_MAX_DEFAULT = 4
+TEAM_MAX_LIMIT = 40
+TEAM_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,10}$")
+TEAM_ACTION_COOLDOWN_S = 1.0
+TEAM_OFFLINE_TTL_S = 180.0  # 成员下线后保留队伍席位 3 分钟，超时未重连则移出；全员离线 3 分钟后队伍消失
+TEAM_BASE_RADIUS = 1.5  # 队伍基地圈半径（米），圈内队伍成员每秒回复 20 HP
+TEAM_BASE_MOVE_COOLDOWN_S = 60.0  # 基地设置/移动冷却（秒）
 CHAT_HISTORY_MAX = 5000
 CHAT_HISTORY_TEXT_MAX = 240
 ADMIN_USERNAME = "zhongpao"
@@ -68,6 +76,7 @@ def _new_admin_config() -> dict[str, Any]:
         "mustChangePassword": True,
         "npcCount": 0,
         "npcWeights": dict(NPC_DEFAULT_WEIGHTS),
+        "teamMax": TEAM_MAX_DEFAULT,
     }
 
 
@@ -214,6 +223,19 @@ NPC_PERSONALITIES: list[tuple[str, int]] = [
     ("loafer", 10),
 ]
 NPC_DEFAULT_WEIGHTS: dict[str, int] = {name: weight for name, weight in NPC_PERSONALITIES}
+
+
+def _normalize_team_max(raw: Any) -> int | None:
+    """队伍人数上限：2~TEAM_MAX_LIMIT 的整数，非法返回 None。"""
+    if isinstance(raw, bool):
+        return None
+    try:
+        v = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if v < 2 or v > TEAM_MAX_LIMIT:
+        return None
+    return v
 
 
 def _normalize_npc_weights(raw: Any) -> dict[str, int] | None:
@@ -409,6 +431,8 @@ class Player:
     gas_last_z: float = 0.0
     gas_last_emit_at: float = 0.0
     gas_seq: int = 0
+    team_id: int | None = None
+    last_team: float = 0.0
 
     def position(self) -> list[float] | None:
         if self.x is None or self.y is None or self.z is None:
@@ -472,6 +496,9 @@ class CampusHub:
         self.admin_sessions: dict[str, dict[str, Any]] = {}
         self.admin_fail: dict[str, list[float]] = {}
         self.chat_history: list[dict[str, Any]] = self._load_chat_history()
+        self.teams, self.next_team_id = self._load_teams()
+        if self.teams:
+            log("teams restored: %d", len(self.teams))
         self.npcs: list[dict[str, Any]] = []
         self._apply_npc_count_locked(int(self.admin_config.get("npcCount") or 0))
 
@@ -858,6 +885,7 @@ class CampusHub:
                 cfg.setdefault("mustChangePassword", False)
                 cfg.setdefault("npcCount", 0)
                 cfg["npcWeights"] = _normalize_npc_weights(cfg.get("npcWeights")) or dict(NPC_DEFAULT_WEIGHTS)
+                cfg["teamMax"] = _normalize_team_max(cfg.get("teamMax")) or TEAM_MAX_DEFAULT
                 return cfg
         except Exception:
             pass
@@ -901,6 +929,7 @@ class CampusHub:
             "npcCount": len(self.npcs),
             "npcMax": NPC_MAX,
             "npcWeights": self.admin_config.get("npcWeights") or dict(NPC_DEFAULT_WEIGHTS),
+            "teamMax": self._team_max(),
         })
 
     async def api_admin_login(self, request: web.Request) -> web.Response:
@@ -1056,6 +1085,46 @@ class CampusHub:
         self._save_admin_config()
         log("admin npc weights: %s", weights)
         return web.json_response({"ok": True, "npcWeights": weights})
+
+    async def api_admin_team_max(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        val = _normalize_team_max(body.get("teamMax"))
+        if val is None:
+            return web.json_response({"ok": False, "error": "invalid_range"}, status=400)
+        self.admin_config["teamMax"] = val
+        self._save_admin_config()
+        log("admin teamMax: %s", val)
+        return web.json_response({"ok": True, "teamMax": val})
+
+    async def api_teams(self, request: web.Request) -> web.Response:
+        max_n = self._team_max()
+        teams = []
+        for team in self.teams.values():
+            members = self._team_members_payload(team)
+            if not members:
+                continue
+            teams.append({
+                "id": team["id"],
+                "name": team["name"],
+                "leaderId": self._team_leader_id(team),
+                "leaderName": team.get("leaderName", ""),
+                "members": [m["name"] for m in members],
+                "memberCount": len(members),
+                "onlineCount": sum(1 for m in members if m.get("online")),
+                "max": max_n,
+                "score": self._team_score(team),
+                "joinApproval": bool(team.get("joinApproval")),
+                "pendingCount": len(team.get("pending") or []),
+                "base": team.get("base"),
+            })
+        teams.sort(key=lambda x: (-x["score"], x["id"]))
+        return web.json_response({"ok": True, "teamMax": max_n, "teams": teams})
 
     def _pick_spawn_point(self) -> tuple[float, float, float]:
         """在全校园可行走地面上随机出生：目的点池里采样，选离其他 NPC 最远的一个，
@@ -1550,12 +1619,293 @@ class CampusHub:
         except (ConnectionError, RuntimeError):
             return False
 
+    def _team_max(self) -> int:
+        return _normalize_team_max(self.admin_config.get("teamMax")) or TEAM_MAX_DEFAULT
+
+    def _teams_payload(self) -> dict[str, Any]:
+        teams = []
+        for team in self.teams.values():
+            teams.append({
+                "id": team["id"],
+                "name": team["name"],
+                "leaderName": team.get("leaderName", ""),
+                "members": [
+                    {"name": m["name"], "coin_id": m.get("coin_id", "")}
+                    for m in team["members"]
+                ],
+                "joinApproval": bool(team.get("joinApproval")),
+                "pending": list(team.get("pending") or []),
+                "base": team.get("base"),
+                "baseSetAt": team.get("baseSetAt", 0.0),
+                "createdAt": team.get("createdAt", 0),
+            })
+        return {"nextTeamId": self.next_team_id, "teams": teams}
+
+    def _save_teams_locked(self) -> None:
+        """持久化队伍重要信息（队名、成员、积分关联、审核开关、待审核、基地、队长）。"""
+        try:
+            tmp = TEAMS_FILE.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(self._teams_payload(), ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(TEAMS_FILE)
+        except Exception as exc:
+            log("teams save failed: %r", exc)
+
+    @staticmethod
+    def _load_teams() -> tuple[dict[int, dict[str, Any]], int]:
+        """读取持久化队伍；重启后成员均为离线休眠状态（不立刻过期），重连同名自动恢复。"""
+        try:
+            raw = json.loads(TEAMS_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return {}, 1
+        teams: dict[int, dict[str, Any]] = {}
+        next_id = 1
+        if not isinstance(raw, dict):
+            return teams, next_id
+        try:
+            next_id = max(1, int(raw.get("nextTeamId") or 1))
+        except (TypeError, ValueError):
+            next_id = 1
+        for item in raw.get("teams") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                tid = int(item.get("id"))
+            except (TypeError, ValueError):
+                continue
+            name = item.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            members: list[dict[str, Any]] = []
+            for m in item.get("members") or []:
+                if isinstance(m, dict) and isinstance(m.get("name"), str) and m["name"]:
+                    members.append({
+                        "name": m["name"],
+                        "id": 0,
+                        "online": False,
+                        "offline_since": None,
+                        "coin_id": str(m.get("coin_id") or ""),
+                    })
+            if not members:
+                continue
+            leader_name = item.get("leaderName") if isinstance(item.get("leaderName"), str) else members[0]["name"]
+            if not any(m["name"] == leader_name for m in members):
+                leader_name = members[0]["name"]
+            base = item.get("base")
+            if isinstance(base, dict):
+                try:
+                    base = {
+                        "x": round(float(base.get("x")), 2),
+                        "y": round(float(base.get("y", 0)), 2),
+                        "z": round(float(base.get("z")), 2),
+                        "r": round(float(base.get("r", TEAM_BASE_RADIUS)), 2),
+                    }
+                except (TypeError, ValueError):
+                    base = None
+            else:
+                base = None
+            pending = [p for p in (item.get("pending") or []) if isinstance(p, str)]
+            try:
+                created_at = float(item.get("createdAt") or 0)
+            except (TypeError, ValueError):
+                created_at = 0.0
+            try:
+                base_set_at = float(item.get("baseSetAt") or 0.0)
+            except (TypeError, ValueError):
+                base_set_at = 0.0
+            teams[tid] = {
+                "id": tid,
+                "name": name,
+                "leaderName": leader_name,
+                "members": members,
+                "joinApproval": bool(item.get("joinApproval")),
+                "pending": pending,
+                "base": base,
+                "baseSetAt": base_set_at,
+                "createdAt": created_at,
+            }
+            next_id = max(next_id, tid + 1)
+        return teams, next_id
+
+    def _team_of(self, player: Player) -> dict[str, Any] | None:
+        tid = player.team_id
+        return self.teams.get(tid) if tid else None
+
+    def _team_by_name(self, name: str) -> dict[str, Any] | None:
+        folded = name.casefold()
+        for team in self.teams.values():
+            if team["name"].casefold() == folded:
+                return team
+        return None
+
+    def _player_by_id(self, pid: int) -> Player | None:
+        for p in self.clients.values():
+            if p.id == pid and p.joined:
+                return p
+        return None
+
+    def _team_member_by_name(self, team: dict[str, Any], name: str) -> dict[str, Any] | None:
+        for m in team["members"]:
+            if m["name"] == name:
+                return m
+        return None
+
+    def _team_members_payload(self, team: dict[str, Any]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        leader_name = team.get("leaderName", "")
+        for m in team["members"]:
+            p = self._player_by_id(m.get("id", 0)) if m.get("online") else None
+            online = p is not None
+            out.append({
+                "id": p.id if p else 0,
+                "name": m["name"],
+                "online": online,
+                "leader": m["name"] == leader_name,
+            })
+        return out
+
+    def _team_leader_id(self, team: dict[str, Any]) -> int:
+        leader_name = team.get("leaderName", "")
+        for m in team["members"]:
+            if m["name"] == leader_name:
+                p = self._player_by_id(m.get("id", 0)) if m.get("online") else None
+                return p.id if p else 0
+        return 0
+
+    def _team_score(self, team: dict[str, Any]) -> int:
+        total = 0
+        for m in team["members"]:
+            p = self._player_by_id(m.get("id", 0)) if m.get("online") else None
+            cid = (p.coin_player_id if p and p.coin_player_id else "") or m.get("coin_id", "")
+            if not cid:
+                continue
+            record = self.coin_scores.get(cid)
+            if record:
+                total += int(record.get("score", 0))
+        return total
+
+    def _team_state_payload(self, team: dict[str, Any]) -> str:
+        members = self._team_members_payload(team)
+        return compact_json(["team_state", {
+            "id": team["id"],
+            "name": team["name"],
+            "leaderId": self._team_leader_id(team),
+            "leaderName": team.get("leaderName", ""),
+            "max": self._team_max(),
+            "members": members,
+            "score": self._team_score(team),
+            "joinApproval": bool(team.get("joinApproval")),
+            "pending": list(team.get("pending") or []),
+            "base": team.get("base"),
+            "baseCooldownUntil": (float(team.get("baseSetAt") or 0.0) + TEAM_BASE_MOVE_COOLDOWN_S)
+                if team.get("baseSetAt") else 0,
+        }])
+
+    async def _broadcast_team_state_locked(self, team: dict[str, Any]) -> None:
+        payload = self._team_state_payload(team)
+        for m in team["members"]:
+            if not m.get("online"):
+                continue
+            p = self._player_by_id(m.get("id", 0))
+            if p:
+                await self._send_text(p.ws, payload)
+        self._save_teams_locked()
+
+    async def _team_player_offline_locked(self, player: Player) -> None:
+        """玩家下线：保留队伍席位与离线时间（3 分钟内重连可恢复），队长顺位给下一位成员。"""
+        changed: list[dict[str, Any]] = []
+        for t in self.teams.values():
+            pend = t.get("pending") or []
+            if player.name in pend:
+                pend.remove(player.name)
+                changed.append(t)
+        team = self._team_of(player)
+        if team:
+            m = self._team_member_by_name(team, player.name)
+            player.team_id = None
+            if m:
+                m["online"] = False
+                m["offline_since"] = time.monotonic()
+                if player.coin_player_id:
+                    m["coin_id"] = player.coin_player_id
+                if team.get("leaderName") == m["name"]:
+                    idx = team["members"].index(m)
+                    nxt = team["members"][(idx + 1) % len(team["members"])]
+                    team["leaderName"] = nxt["name"]
+                    log("team leader offline -> transfer id=%s %s -> %s", team["id"], m["name"], nxt["name"])
+                if team not in changed:
+                    changed.append(team)
+        for t in changed:
+            await self._broadcast_team_state_locked(t)
+        self._save_teams_locked()
+
+    async def _team_clear_pending_locked(self, name: str) -> None:
+        for t in self.teams.values():
+            pend = t.get("pending")
+            if pend and name in pend:
+                pend.remove(name)
+                await self._broadcast_team_state_locked(t)
+
+    async def _team_restore_on_join_locked(self, player: Player) -> None:
+        """重连恢复：名字匹配到离线队伍席位则重新上线（3 分钟宽限期内）。"""
+        for team in self.teams.values():
+            m = self._team_member_by_name(team, player.name)
+            if not m or m.get("online"):
+                continue
+            m["online"] = True
+            m["id"] = player.id
+            m["offline_since"] = None
+            if player.coin_player_id:
+                m["coin_id"] = player.coin_player_id
+            player.team_id = team["id"]
+            log("team member rejoined id=%s name=%s team=%s", team["id"], player.name, team["name"])
+            await self._team_clear_pending_locked(player.name)
+            await self._broadcast_team_state_locked(team)
+            return
+
+    async def _team_cleanup_locked(self, now: float) -> None:
+        for tid in list(self.teams.keys()):
+            team = self.teams.get(tid)
+            if not team:
+                continue
+            old = team["members"]
+            kept = []
+            removed = []
+            for m in old:
+                if m.get("online") or (now - (m.get("offline_since") or now)) < TEAM_OFFLINE_TTL_S:
+                    kept.append(m)
+                else:
+                    removed.append(m)
+            if not kept:
+                self.teams.pop(tid, None)
+                log("team expired id=%s name=%s", tid, team["name"])
+                self._save_teams_locked()
+                continue
+            if removed:
+                if any(m["name"] == team.get("leaderName") for m in removed):
+                    idx = next((i for i, m in enumerate(old) if m["name"] == team.get("leaderName")), 0)
+                    order = old[idx + 1:] + old[:idx + 1]
+                    nxt = next((m for m in order if m in kept), kept[0])
+                    team["leaderName"] = nxt["name"]
+                team["members"] = kept
+                log("team offline members removed id=%s names=%s", tid, [m["name"] for m in removed])
+                await self._broadcast_team_state_locked(team)
+
+    async def _team_loop(self) -> None:
+        """定期清理：离线超 3 分钟的成员移出队伍；全员离线超 3 分钟则队伍消失。"""
+        while True:
+            try:
+                async with self.lock:
+                    await self._team_cleanup_locked(time.monotonic())
+            except Exception as exc:
+                log("team_loop error: %r", exc)
+            await asyncio.sleep(2.0)
+
     async def broadcast_roster(self) -> None:
-        entries = [
-            [player.id, player.name, player.color, 1 if player.car_mode else 0]
-            for player in self._joined_players(self)
-        ]
-        entries.extend([n["id"], n["name"], n["color"], 0] for n in self.npcs)
+        entries = []
+        for player in self._joined_players(self):
+            team = self._team_of(player)
+            entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else ""])
+        entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in self.npcs)
         payload = compact_json(["list", entries, MAX_PLAYERS])
         for player in self._joined_players(self):
             await self._send_text(player.ws, payload)
@@ -1754,6 +2104,7 @@ class CampusHub:
             player.gas_active = False
             player.gas_last_emit_at = 0.0
             player.car_mode = False
+            await self._team_player_offline_locked(player)
             if had_spray:
                 await self.broadcast_fun(["spray", player.id, player.name, False])
             await self.broadcast_roster()
@@ -1795,6 +2146,7 @@ class CampusHub:
                     removed.gas_active = False
                     removed.gas_last_emit_at = 0.0
                     removed.car_mode = False
+                    await self._team_player_offline_locked(removed)
                     if had_spray:
                         await self.broadcast_fun(["spray", removed.id, removed.name, False])
                     await self.broadcast_roster()
@@ -1842,6 +2194,8 @@ class CampusHub:
                 player.gas_active = False
                 player.gas_last_emit_at = 0.0
                 player.car_mode = False
+                player.team_id = None
+                await self._team_restore_on_join_locked(player)
                 log("live join id=%s name=%s", player.id, player.name)
                 # 统一 WS 下同一条连接可能多次 join/leave，每次 join 都回传 self。
                 await self._send_text(player.ws, compact_json(["self", player.id]))
@@ -1862,6 +2216,11 @@ class CampusHub:
                 return
             async with self.lock:
                 player.coin_player_id = player_id
+                team = self._team_of(player)
+                if team:
+                    m = self._team_member_by_name(team, player.name)
+                    if m:
+                        m["coin_id"] = player_id
                 if self._coin_sync_name_locked(player):
                     await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
                 await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
@@ -2244,6 +2603,281 @@ class CampusHub:
                 for recipient in self._joined_players(self):
                     if scope == "all" or self.is_near(player, recipient):
                         await self._send_text(recipient.ws, payload)
+            return
+
+        if command == "team_create":
+            if not player.joined:
+                return
+            if len(data) < 2 or not isinstance(data[1], str):
+                return
+            name = data[1].strip()
+            async with self.lock:
+                now = time.monotonic()
+                if now - player.last_team < TEAM_ACTION_COOLDOWN_S:
+                    return
+                player.last_team = now
+                if player.team_id:
+                    await self._send_text(player.ws, compact_json(["team_error", "already_in_team"]))
+                    return
+                if not TEAM_NAME_PATTERN.fullmatch(name):
+                    await self._send_text(player.ws, compact_json(["team_error", "invalid_name"]))
+                    return
+                if self._team_by_name(name):
+                    await self._send_text(player.ws, compact_json(["team_error", "name_taken"]))
+                    return
+                tid = self.next_team_id
+                self.next_team_id += 1
+                member = {"name": player.name, "id": player.id, "online": True, "offline_since": None}
+                if player.coin_player_id:
+                    member["coin_id"] = player.coin_player_id
+                team = {
+                    "id": tid,
+                    "name": name,
+                    "leaderName": player.name,
+                    "members": [member],
+                    "joinApproval": False,
+                    "pending": [],
+                    "base": None,
+                    "baseSetAt": 0.0,
+                    "createdAt": now,
+                }
+                self.teams[tid] = team
+                player.team_id = tid
+                await self._team_clear_pending_locked(player.name)
+                log("team created id=%s name=%s leader=%s", tid, name, player.name)
+                await self.broadcast_roster()
+                await self._broadcast_team_state_locked(team)
+            return
+
+        if command == "team_join":
+            if not player.joined:
+                return
+            if len(data) < 2:
+                return
+            try:
+                tid = int(data[1])
+            except (TypeError, ValueError):
+                return
+            async with self.lock:
+                now = time.monotonic()
+                if now - player.last_team < TEAM_ACTION_COOLDOWN_S:
+                    return
+                player.last_team = now
+                if player.team_id:
+                    await self._send_text(player.ws, compact_json(["team_error", "already_in_team"]))
+                    return
+                team = self.teams.get(tid)
+                if not team:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_found"]))
+                    return
+                if len(team["members"]) >= self._team_max():
+                    await self._send_text(player.ws, compact_json(["team_error", "full"]))
+                    return
+                if team.get("joinApproval"):
+                    pend = team.setdefault("pending", [])
+                    if player.name not in pend:
+                        pend.append(player.name)
+                    await self._send_text(player.ws, compact_json(["team_notice", "pending", team["name"]]))
+                    await self._broadcast_team_state_locked(team)
+                    return
+                member = {"name": player.name, "id": player.id, "online": True, "offline_since": None}
+                if player.coin_player_id:
+                    member["coin_id"] = player.coin_player_id
+                team["members"].append(member)
+                pending = team.get("pending")
+                if pending and player.name in pending:
+                    pending.remove(player.name)
+                player.team_id = tid
+                await self._team_clear_pending_locked(player.name)
+                log("team join id=%s player=%s", tid, player.name)
+                await self.broadcast_roster()
+                await self._broadcast_team_state_locked(team)
+            return
+
+        if command == "team_leave":
+            if not player.joined:
+                return
+            async with self.lock:
+                now = time.monotonic()
+                if now - player.last_team < TEAM_ACTION_COOLDOWN_S:
+                    return
+                player.last_team = now
+                team = self._team_of(player)
+                if not team:
+                    player.team_id = None
+                    return
+                name = player.name
+                idx = next((i for i, m in enumerate(team["members"]) if m["name"] == name), -1)
+                player.team_id = None
+                if idx >= 0:
+                    team["members"].pop(idx)
+                    if team.get("leaderName") == name and team["members"]:
+                        team["leaderName"] = team["members"][idx % len(team["members"])]["name"]
+                await self._send_text(player.ws, compact_json(["team_state", None]))
+                if not team["members"]:
+                    self.teams.pop(team["id"], None)
+                    log("team dissolved id=%s name=%s", team["id"], team["name"])
+                    self._save_teams_locked()
+                else:
+                    await self._broadcast_team_state_locked(team)
+                await self.broadcast_roster()
+            return
+
+        if command == "team_kick":
+            if not player.joined:
+                return
+            if len(data) < 2 or not isinstance(data[1], str):
+                return
+            target_name = data[1].strip()[:24]
+            async with self.lock:
+                team = self._team_of(player)
+                if not team or team.get("leaderName") != player.name:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_leader"]))
+                    return
+                if not target_name or target_name == player.name:
+                    return
+                idx = next((i for i, m in enumerate(team["members"]) if m["name"] == target_name), -1)
+                if idx < 0:
+                    await self._send_text(player.ws, compact_json(["team_error", "member_not_found"]))
+                    return
+                team["members"].pop(idx)
+                target = next((p for p in self._joined_players(self) if p.name == target_name), None)
+                if target:
+                    target.team_id = None
+                    await self._send_text(target.ws, compact_json(["team_state", None]))
+                    await self._send_text(target.ws, compact_json(["team_error", "kicked"]))
+                log("team kick id=%s leader=%s target=%s", team["id"], player.name, target_name)
+                await self._broadcast_team_state_locked(team)
+                await self.broadcast_roster()
+            return
+
+        if command in ("team_approve", "team_reject"):
+            if not player.joined:
+                return
+            if len(data) < 2 or not isinstance(data[1], str):
+                return
+            target_name = data[1].strip()[:24]
+            async with self.lock:
+                team = self._team_of(player)
+                if not team or team.get("leaderName") != player.name:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_leader"]))
+                    return
+                pend = team.setdefault("pending", [])
+                if target_name not in pend:
+                    await self._send_text(player.ws, compact_json(["team_error", "member_not_found"]))
+                    return
+                if command == "team_reject":
+                    pend.remove(target_name)
+                    target = next((p for p in self._joined_players(self) if p.name == target_name), None)
+                    if target:
+                        await self._send_text(target.ws, compact_json(["team_error", "rejected"]))
+                    await self._broadcast_team_state_locked(team)
+                    return
+                if len(team["members"]) >= self._team_max():
+                    await self._send_text(player.ws, compact_json(["team_error", "full"]))
+                    return
+                target = next((p for p in self._joined_players(self) if p.name == target_name and not p.team_id), None)
+                pend.remove(target_name)
+                if not target:
+                    await self._send_text(player.ws, compact_json(["team_error", "member_not_found"]))
+                    await self._broadcast_team_state_locked(team)
+                    return
+                member = {"name": target.name, "id": target.id, "online": True, "offline_since": None}
+                if target.coin_player_id:
+                    member["coin_id"] = target.coin_player_id
+                team["members"].append(member)
+                target.team_id = team["id"]
+                log("team approve id=%s leader=%s target=%s", team["id"], player.name, target.name)
+                await self.broadcast_roster()
+                await self._broadcast_team_state_locked(team)
+            return
+
+        if command == "team_join_approval":
+            if not player.joined:
+                return
+            if len(data) < 2 or not isinstance(data[1], bool):
+                return
+            async with self.lock:
+                team = self._team_of(player)
+                if not team or team.get("leaderName") != player.name:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_leader"]))
+                    return
+                team["joinApproval"] = bool(data[1])
+                if not team["joinApproval"]:
+                    team["pending"] = []
+                await self._broadcast_team_state_locked(team)
+            return
+
+        if command == "team_rename":
+            if not player.joined:
+                return
+            if len(data) < 2 or not isinstance(data[1], str):
+                return
+            new_name = data[1].strip()
+            async with self.lock:
+                team = self._team_of(player)
+                if not team or team.get("leaderName") != player.name:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_leader"]))
+                    return
+                if not TEAM_NAME_PATTERN.fullmatch(new_name):
+                    await self._send_text(player.ws, compact_json(["team_error", "invalid_name"]))
+                    return
+                existing = self._team_by_name(new_name)
+                if existing and existing["id"] != team["id"]:
+                    await self._send_text(player.ws, compact_json(["team_error", "name_taken"]))
+                    return
+                if new_name != team["name"]:
+                    old_name = team["name"]
+                    team["name"] = new_name
+                    log("team renamed id=%s %s -> %s by %s", team["id"], old_name, new_name, player.name)
+                    await self.broadcast_roster()
+                    await self._broadcast_team_state_locked(team)
+                else:
+                    await self._broadcast_team_state_locked(team)
+            return
+
+        if command == "team_base_set":
+            if not player.joined:
+                return
+            async with self.lock:
+                team = self._team_of(player)
+                if not team or team.get("leaderName") != player.name:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_leader"]))
+                    return
+                now_epoch = time.time()
+                last_set = float(team.get("baseSetAt") or 0.0)
+                if last_set:
+                    remain = TEAM_BASE_MOVE_COOLDOWN_S - (now_epoch - last_set)
+                    if remain > 0:
+                        await self._send_text(player.ws, compact_json(["team_error", "base_cooldown", int(math.ceil(remain))]))
+                        return
+                pos = player.position()
+                if pos is None:
+                    await self._send_text(player.ws, compact_json(["team_error", "no_position"]))
+                    return
+                team["base"] = {
+                    "x": round(pos[0], 2),
+                    "y": round(pos[1], 2),
+                    "z": round(pos[2], 2),
+                    "r": TEAM_BASE_RADIUS,
+                }
+                team["baseSetAt"] = now_epoch
+                log("team base set id=%s at (%.1f, %.1f) by %s", team["id"], pos[0], pos[2], player.name)
+                await self._broadcast_team_state_locked(team)
+            return
+
+        if command == "team_base_clear":
+            if not player.joined:
+                return
+            async with self.lock:
+                team = self._team_of(player)
+                if not team or team.get("leaderName") != player.name:
+                    await self._send_text(player.ws, compact_json(["team_error", "not_leader"]))
+                    return
+                if team.get("base") is not None:
+                    team["base"] = None
+                    log("team base cleared id=%s by %s", team["id"], player.name)
+                    await self._broadcast_team_state_locked(team)
             return
 
         if command == "emote":
@@ -2642,6 +3276,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/fun/status", hub.api_status)
     app.router.add_get("/api/coin/status", hub.api_coin_status)
     app.router.add_get("/api/schedule", hub.api_schedule)
+    app.router.add_get("/api/teams", hub.api_teams)
     app.router.add_get("/admin", admin_page)
     app.router.add_get("/admin/", admin_page)
     app.router.add_get("/api/admin/status", hub.api_admin_status)
@@ -2654,6 +3289,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/admin/announce", hub.api_admin_announce)
     app.router.add_post("/api/admin/npc", hub.api_admin_npc)
     app.router.add_post("/api/admin/npc-weights", hub.api_admin_npc_weights)
+    app.router.add_post("/api/admin/team-max", hub.api_admin_team_max)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
     app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
@@ -2665,9 +3301,10 @@ def make_app() -> web.Application:
         application["gas_loop"] = asyncio.create_task(hub.gas_loop())
         application["schedule_loop"] = asyncio.create_task(hub.schedule_loop())
         application["npc_loop"] = asyncio.create_task(hub.npc_loop())
+        application["team_loop"] = asyncio.create_task(hub._team_loop())
 
     async def stop_background_tasks(application: web.Application) -> None:
-        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop"):
+        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop", "team_loop"):
             task = application.get(key)
             if task is not None:
                 task.cancel()

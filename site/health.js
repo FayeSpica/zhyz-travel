@@ -90,6 +90,19 @@
         #campus-hp .hp-track{width:92px;height:7px}
         #campus-hp .hp-text{min-width:40px;font-size:11px}
       }
+      #campus-heal-fx{position:fixed;inset:0;z-index:3;pointer-events:none;overflow:hidden}
+      .campus-heal-cross{position:absolute;bottom:-30px;width:var(--s,16px);height:var(--s,16px);
+        color:#4ade80;filter:drop-shadow(0 0 6px rgba(74,222,128,.9));
+        opacity:0;animation:campusHealRise var(--dur,1900ms) ease-out var(--delay,0ms) forwards}
+      .campus-heal-cross::before,.campus-heal-cross::after{content:"";position:absolute;background:currentColor;border-radius:2px}
+      .campus-heal-cross::before{left:50%;top:0;width:32%;height:100%;transform:translateX(-50%)}
+      .campus-heal-cross::after{top:50%;left:0;height:32%;width:100%;transform:translateY(-50%)}
+      @keyframes campusHealRise{
+        0%{opacity:0;transform:translate(0,0) scale(.55) rotate(0deg)}
+        12%{opacity:.95}
+        70%{opacity:.8}
+        100%{opacity:0;transform:translate(var(--dx,0px),calc(-100vh - 40px)) scale(1.15) rotate(25deg)}
+      }
     `;
     document.head.appendChild(st);
   }
@@ -267,9 +280,22 @@
     window.setTimeout(() => barEl && barEl.classList.remove("hp-shake"), 340);
   }
 
+  function isTeammate(attackerName) {
+    try {
+      const team = window.__campusTeam;
+      if (!team || !Array.isArray(team.memberNames) || !attackerName) return false;
+      const ownName = document.getElementById("liveName")?.textContent?.trim() || "";
+      if (attackerName === ownName) return false;
+      return team.memberNames.includes(attackerName);
+    } catch (e) {
+      return false;
+    }
+  }
+
   function damage(amount, source, attackerName) {
     ensureDom();
     if (dead) return 0;
+    if (isTeammate(attackerName)) return 0;
     let dmg = Number(amount);
     if (!Number.isFinite(dmg) || dmg <= 0) return 0;
     let shielded = false;
@@ -371,23 +397,81 @@
     sendHp(true);
   }
 
-  // 自然回血
+  // 队伍基地圈内判定：站在自己队伍基地圈内快速回血（20 HP/s）
+  function inTeamBase() {
+    try {
+      const t = window.__campusTeam;
+      const base = t && t.base;
+      if (!base) return false;
+      const p = window.__campusWorld && window.__campusWorld.getPlayer && window.__campusWorld.getPlayer();
+      if (!p || !p.position) return false;
+      const dx = p.position[0] - Number(base.x);
+      const dz = p.position[2] - Number(base.z);
+      const r = Number(base.r) || 6;
+      return dx * dx + dz * dz <= r * r;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // 基地回血特效：屏幕自底向上漂浮小十字
+  let healFxLayer = null;
+  function ensureHealFx() {
+    ensureDom();
+    if (!healFxLayer || !healFxLayer.isConnected) {
+      healFxLayer = document.createElement("div");
+      healFxLayer.id = "campus-heal-fx";
+      document.body.appendChild(healFxLayer);
+    }
+    return healFxLayer;
+  }
+  function spawnBaseHealFx(count) {
+    try {
+      const layer = ensureHealFx();
+      for (let i = 0; i < count; i++) {
+        const cross = document.createElement("div");
+        cross.className = "campus-heal-cross";
+        const size = 10 + Math.round(Math.random() * 16);
+        const dur = 1500 + Math.round(Math.random() * 900);
+        const delay = Math.round(Math.random() * 260);
+        const dx = Math.round((Math.random() * 2 - 1) * 60);
+        cross.style.left = (3 + Math.random() * 94) + "%";
+        cross.style.setProperty("--s", size + "px");
+        cross.style.setProperty("--dur", dur + "ms");
+        cross.style.setProperty("--delay", delay + "ms");
+        cross.style.setProperty("--dx", dx + "px");
+        layer.appendChild(cross);
+        window.setTimeout(() => { if (cross.isConnected) cross.remove(); }, dur + delay + 120);
+      }
+    } catch (e) {}
+  }
+
+  // 自然回血 / 基地快速回血（基地内 20 HP/s，每 0.5s +10；平时 4 HP/s，每 0.5s +2）
   window.setInterval(() => {
     if (dead) return;
     if (hp >= MAX_HP) return;
+    if (inTeamBase()) {
+      hp = Math.min(MAX_HP, hp + 10);
+      updateUI();
+      sendHp();
+      spawnBaseHealFx(14);
+      return;
+    }
     if (performance.now() - lastDamageAt < REGEN_DELAY_MS) return;
-    hp = Math.min(MAX_HP, hp + REGEN_PER_S);
+    hp = Math.min(MAX_HP, hp + REGEN_PER_S / 2);
     updateUI();
     sendHp();
-  }, 1000);
+  }, 500);
 
   // 炸弹（鞭炮）击退命中 → 扣血 25
   function wrapKnockback() {
     if (window.__campusKnockback && !window.__campusKnockback.__healthWrapped) {
       const orig = window.__campusKnockback;
       const wrapped = function () {
+        const attacker = (arguments && arguments[4]) || "";
+        if (isTeammate(attacker)) return;
         try { orig.apply(this, arguments); } catch (e) {}
-        damage(25, "bomb", (arguments && arguments[4]) || "");
+        damage(25, "bomb", attacker);
       };
       wrapped.__healthWrapped = true;
       window.__campusKnockback = wrapped;
