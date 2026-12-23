@@ -294,7 +294,7 @@
         // 未名气体持续微弱扣血：每 0.5s 扣 1（2HP/s）
         if (now - lastGasDamageAt >= 500) {
           lastGasDamageAt = now;
-          window.__campusHealth?.damage?.(1, "gas");
+          window.__campusHealth?.damage?.(1, "gas", seg.ownerName);
         }
         if (now >= poisonCooldownUntil) {
           poisonCooldownUntil = now + POISON_COOLDOWN_MS;

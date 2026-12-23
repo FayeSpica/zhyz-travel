@@ -267,7 +267,7 @@
     window.setTimeout(() => barEl && barEl.classList.remove("hp-shake"), 340);
   }
 
-  function damage(amount, source) {
+  function damage(amount, source, attackerName) {
     ensureDom();
     if (dead) return 0;
     let dmg = Number(amount);
@@ -285,7 +285,7 @@
     sendHp(true);
     showFloat("-" + dmg, shielded);
     shake();
-    if (hp <= 0 && !dead) enterDeath();
+    if (hp <= 0 && !dead) enterDeath(attackerName);
     return dmg;
   }
 
@@ -301,9 +301,16 @@
     countTimer = window.setInterval(render, 200);
   }
 
-  function enterDeath() {
+  function enterDeath(attackerName) {
     dead = true;
     window.__campusDead = true;
+    try {
+      const ownName = document.getElementById("liveName")?.textContent?.trim() || "";
+      if (attackerName && typeof attackerName === "string" && attackerName !== ownName) {
+        const n = getNet();
+        if (n) n.send(JSON.stringify(["kill", attackerName.slice(0, 24)]));
+      }
+    } catch (e) {}
     try {
       const p = window.__campusWorld && window.__campusWorld.getPlayer && window.__campusWorld.getPlayer();
       if (p && p.position) deathPos = [p.position[0], p.position[1], p.position[2]];
@@ -380,7 +387,7 @@
       const orig = window.__campusKnockback;
       const wrapped = function () {
         try { orig.apply(this, arguments); } catch (e) {}
-        damage(25, "bomb");
+        damage(25, "bomb", (arguments && arguments[4]) || "");
       };
       wrapped.__healthWrapped = true;
       window.__campusKnockback = wrapped;

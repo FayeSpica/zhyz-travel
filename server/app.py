@@ -1193,6 +1193,25 @@ class CampusHub:
                 await self.broadcast_fun(["hp", player.id, player.name, hpval], exclude=player.ws)
             return
 
+        if command == "kill":
+            if not player.joined:
+                return
+            if len(data) < 2 or not isinstance(data[1], str):
+                return
+            killer = data[1].strip()[:24]
+            if not killer:
+                return
+            async with self.lock:
+                now = time.monotonic()
+                if now - getattr(player, "last_kill_report", 0.0) < 0.5:
+                    return
+                player.last_kill_report = now
+                text = f"{killer} 击败了 {player.name}"
+                payload = compact_json(["system_say", text])
+                for recipient in self._joined_players(self):
+                    await self._send_text(recipient.ws, payload)
+            return
+
         if command == "move":
             if len(data) < 6:
                 return
@@ -1345,6 +1364,7 @@ class CampusHub:
         await asyncio.sleep(max(0.05, duration))
         async with self.lock:
             affected: list[str] = []
+            thrower_name = next((p.name for p in self._joined_players(self) if p.id == thrower_id), "")
             now = time.monotonic()
             for player in self._joined_players(self):
                 if player.id == thrower_id:
@@ -1373,7 +1393,7 @@ class CampusHub:
                 player.last_knockback = now
                 await self._send_text(
                     player.ws,
-                    compact_json(["knockback", round(dx, 4), round(dz, 4), round(push, 3), BLAST_PUSH_DURATION_S]),
+                    compact_json(["knockback", round(dx, 4), round(dz, 4), round(push, 3), BLAST_PUSH_DURATION_S, thrower_name]),
                 )
                 affected.append(player.name)
             if affected:
