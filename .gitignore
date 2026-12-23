@@ -6,3 +6,4 @@ server/oss_urls.json
 server/coin_scores.json
 server/coin_scores.json.tmp
 download/
+server/admin.json

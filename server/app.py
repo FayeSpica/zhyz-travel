@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import ipaddress
 import json
 import logging
@@ -42,6 +43,27 @@ SITE_DIR = ROOT / "site"
 OSS_URLS_FILE = Path(__file__).resolve().with_name("oss_urls.json")
 SCHEDULE_FILE = Path(__file__).resolve().with_name("schedule.json")
 VERSION_FILE = Path(__file__).resolve().with_name("version.txt")
+ADMIN_FILE = Path(__file__).resolve().with_name("admin.json")
+ADMIN_USERNAME = "zhongpao"
+ADMIN_INITIAL_PASSWORD = "123456"
+ADMIN_SESSION_TTL_S = 86400
+NPC_ID_BASE = 60000
+NPC_MAX = 30
+
+
+def _hash_admin_password(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 120000).hex()
+
+
+def _new_admin_config() -> dict[str, Any]:
+    salt = secrets.token_hex(16)
+    return {
+        "username": ADMIN_USERNAME,
+        "salt": salt,
+        "passwordHash": _hash_admin_password(ADMIN_INITIAL_PASSWORD, salt),
+        "mustChangePassword": True,
+        "npcCount": 0,
+    }
 
 
 def _game_version() -> str:
@@ -176,6 +198,7 @@ COIN_ANCHORS: list[tuple[str, float, float, float]] = [
     for dx, dz in COIN_ANCHOR_OFFSETS
 ]
 assert len(COIN_ANCHORS) == 100
+NPC_ANCHORS = [(x, y, z, max(4.0, min(14.0, spread * 1.6))) for _a, x, y, z, spread in COIN_ANCHOR_BASES]
 NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,14}$")
 MOVE_STRUCT = struct.Struct("<HhhhhB")  # id, x*50, y*50, z*50, yaw*1000, air
 LOG = logging.getLogger("campus")
@@ -285,6 +308,7 @@ class CampusHub:
         self.next_id = 1
         self.last_event: dict[str, Any] | None = None
         self.blast_tasks: set[asyncio.Task] = set()
+        self.ball_tasks: set[asyncio.Task] = set()
         self.coins: dict[int, Coin] = {}
         self.next_coin_id = 1
         self.coin_cycle_start: float | None = None
@@ -294,6 +318,11 @@ class CampusHub:
         self.coin_scores: dict[str, dict[str, Any]] = self._load_coin_scores()
         self.gas_segments: dict[int, GasSegment] = {}
         self.next_gas_id = 1
+        self.admin_config: dict[str, Any] = self._load_admin_config()
+        self.admin_sessions: dict[str, dict[str, Any]] = {}
+        self.admin_fail: dict[str, list[float]] = {}
+        self.npcs: list[dict[str, Any]] = []
+        self._apply_npc_count_locked(int(self.admin_config.get("npcCount") or 0))
 
     @staticmethod
     def _load_coin_scores() -> dict[str, dict[str, Any]]:
@@ -632,6 +661,407 @@ class CampusHub:
         return web.json_response(sched)
 
     @staticmethod
+    def _load_admin_config() -> dict[str, Any]:
+        try:
+            cfg = json.loads(ADMIN_FILE.read_text(encoding="utf-8"))
+            if (
+                isinstance(cfg, dict)
+                and isinstance(cfg.get("salt"), str)
+                and isinstance(cfg.get("passwordHash"), str)
+            ):
+                cfg.setdefault("username", ADMIN_USERNAME)
+                cfg.setdefault("mustChangePassword", False)
+                cfg.setdefault("npcCount", 0)
+                return cfg
+        except Exception:
+            pass
+        cfg = _new_admin_config()
+        try:
+            ADMIN_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            log("admin config write error: %r", exc)
+        return cfg
+
+    def _save_admin_config(self) -> None:
+        try:
+            ADMIN_FILE.write_text(json.dumps(self.admin_config, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            log("admin config save error: %r", exc)
+
+    def _admin_session(self, request: web.Request) -> dict[str, Any] | None:
+        tok = request.cookies.get("admin_session") or ""
+        sess = self.admin_sessions.get(tok)
+        if not sess:
+            return None
+        if sess.get("expires", 0) <= time.time():
+            self.admin_sessions.pop(tok, None)
+            return None
+        return sess
+
+    def _admin_guard(self, request: web.Request, allow_must_change: bool = False):
+        sess = self._admin_session(request)
+        if not sess:
+            return None, web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+        if not allow_must_change and self.admin_config.get("mustChangePassword"):
+            return None, web.json_response({"ok": False, "error": "must_change_password"}, status=403)
+        return sess, None
+
+    async def api_admin_status(self, request: web.Request) -> web.Response:
+        sess = self._admin_session(request)
+        return web.json_response({
+            "loggedIn": bool(sess),
+            "mustChangePassword": bool(self.admin_config.get("mustChangePassword")),
+            "username": self.admin_config.get("username", ADMIN_USERNAME),
+            "npcCount": len(self.npcs),
+            "npcMax": NPC_MAX,
+        })
+
+    async def api_admin_login(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        username = str(body.get("username") or "")
+        password = str(body.get("password") or "")
+        ip = request.remote or "?"
+        now = time.time()
+        info = self.admin_fail.get(ip) or [0, 0.0]
+        if info[1] > now:
+            return web.json_response({"ok": False, "error": "too_many_attempts"}, status=429)
+        cfg = self.admin_config
+        ok_user = username == cfg.get("username", ADMIN_USERNAME)
+        ok_pass = False
+        try:
+            ok_pass = secrets.compare_digest(_hash_admin_password(password, cfg["salt"]), cfg["passwordHash"])
+        except Exception:
+            ok_pass = False
+        if not (ok_user and ok_pass):
+            info[0] = float(info[0]) + 1
+            if info[0] >= 5:
+                info = [0.0, now + 60.0]
+            self.admin_fail[ip] = info
+            return web.json_response({"ok": False, "error": "invalid_credentials"}, status=401)
+        self.admin_fail.pop(ip, None)
+        token = secrets.token_urlsafe(24)
+        self.admin_sessions[token] = {"expires": now + ADMIN_SESSION_TTL_S, "username": cfg.get("username", ADMIN_USERNAME)}
+        resp = web.json_response({"ok": True, "mustChangePassword": bool(cfg.get("mustChangePassword"))})
+        resp.set_cookie("admin_session", token, max_age=ADMIN_SESSION_TTL_S, httponly=True, samesite="Strict", path="/")
+        return resp
+
+    async def api_admin_change_password(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request, allow_must_change=True)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        new_pass = str(body.get("newPassword") or "")
+        if len(new_pass) < 6:
+            return web.json_response({"ok": False, "error": "password_too_short"}, status=400)
+        salt = secrets.token_hex(16)
+        self.admin_config["salt"] = salt
+        self.admin_config["passwordHash"] = _hash_admin_password(new_pass, salt)
+        self.admin_config["mustChangePassword"] = False
+        self._save_admin_config()
+        return web.json_response({"ok": True})
+
+    async def api_admin_logout(self, request: web.Request) -> web.Response:
+        tok = request.cookies.get("admin_session") or ""
+        if tok:
+            self.admin_sessions.pop(tok, None)
+        resp = web.json_response({"ok": True})
+        resp.del_cookie("admin_session", path="/")
+        return resp
+
+    async def api_admin_players(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        players = [{"id": p.id, "name": p.name} for p in self._joined_players(self)]
+        return web.json_response({"ok": True, "players": players, "npcCount": len(self.npcs)})
+
+    async def api_admin_kick(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+            target_id = int(body.get("id"))
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        target = next((p for p in self.clients.values() if p.id == target_id), None)
+        if target is None:
+            return web.json_response({"ok": False, "error": "not_found"}, status=404)
+        name = target.name
+        try:
+            await target.ws.close(code=4008, message=b"kicked")
+        except Exception:
+            pass
+        log("admin kick id=%s name=%s", target_id, name)
+        return web.json_response({"ok": True})
+
+    async def api_admin_announce(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        text = str(body.get("text") or "").strip()[:160]
+        if not text:
+            return web.json_response({"ok": False, "error": "empty"}, status=400)
+        payload = compact_json(["system_say", text])
+        for player in self._joined_players(self):
+            await self._send_text(player.ws, payload)
+        log("admin announce: %s", text)
+        return web.json_response({"ok": True})
+
+    async def api_admin_npc(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+            count = int(body.get("count"))
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        count = max(0, min(NPC_MAX, count))
+        self.admin_config["npcCount"] = count
+        self._save_admin_config()
+        async with self.lock:
+            self._apply_npc_count_locked(count)
+            await self.broadcast_roster()
+            for n in self.npcs:
+                await self.broadcast_fun(["hp", n["id"], n["name"], int(n.get("hp", 100))])
+        return web.json_response({"ok": True, "npcCount": count})
+
+    def _spawn_npc_locked(self, idx: int) -> dict[str, Any]:
+        hx, hy, hz, hr = NPC_ANCHORS[secrets.randbelow(len(NPC_ANCHORS))]
+        now = time.monotonic()
+        used_names = {p.name for p in self._joined_players(self)} | {n["name"] for n in self.npcs}
+        npc_name = ""
+        for _ in range(200):
+            cand = "zh1z_" + str(secrets.randbelow(10000)).zfill(4)
+            if cand not in used_names:
+                npc_name = cand
+                break
+        if not npc_name:
+            npc_name = "zh1z_" + str(secrets.randbelow(1000000)).zfill(6)[-4:]
+        return {
+            "id": NPC_ID_BASE + idx,
+            "name": npc_name,
+            "color": secrets.randbelow(COLOR_COUNT),
+            "x": hx, "y": hy, "z": hz, "yaw": 0.0, "air": 0,
+            "hx": hx, "hz": hz, "hr": hr,
+            "tx": hx, "tz": hz,
+            "pause_until": now + 1.0 + secrets.randbelow(30) / 10.0,
+            "next_jump_at": now + 2.0 + secrets.randbelow(60) / 10.0,
+            "jump_start": 0.0, "jump_dur": 0.45, "jump_h": 0.55,
+            "speed": 1.2 + secrets.randbelow(13) / 10.0,
+            "hp": 100, "dead": False, "revive_at": 0.0,
+            "death_x": hx, "death_z": hz, "last_gas_damage": 0.0,
+        }
+
+    def _apply_npc_count_locked(self, count: int) -> int:
+        count = max(0, min(NPC_MAX, int(count)))
+        if count < len(self.npcs):
+            self.npcs = self.npcs[:count]
+        while len(self.npcs) < count:
+            idx = len(self.npcs)
+            self.npcs.append(self._spawn_npc_locked(idx))
+        return count
+
+    def _npc_move_packet_locked(self) -> bytes:
+        if not self.npcs:
+            return b""
+        now = time.monotonic()
+        parts: list[bytes] = []
+        for n in self.npcs:
+            y = n["y"]
+            air = 0
+            if n["jump_start"]:
+                u = (now - n["jump_start"]) / n["jump_dur"]
+                if u >= 1.0:
+                    n["jump_start"] = 0.0
+                    u = 1.0
+                else:
+                    air = 1
+                y = n["y"] + 4.0 * n["jump_h"] * u * (1.0 - u)
+            wrapped = ((n["yaw"] + math.pi) % (2 * math.pi)) - math.pi
+            parts.append(MOVE_STRUCT.pack(
+                n["id"],
+                max(-32768, min(32767, int(round(n["x"] * 50)))),
+                max(-32768, min(32767, int(round(y * 50)))),
+                max(-32768, min(32767, int(round(n["z"] * 50)))),
+                max(-32768, min(32767, int(round(wrapped * 1000)))),
+                air,
+            ))
+        return b"".join(parts)
+
+    def _step_npcs_locked(self) -> bytes:
+        now = time.monotonic()
+        dt = 0.1
+        for n in self.npcs:
+            if now >= n["pause_until"]:
+                dx = n["tx"] - n["x"]
+                dz = n["tz"] - n["z"]
+                dist = math.hypot(dx, dz)
+                if dist <= 0.25:
+                    n["pause_until"] = now + 1.0 + secrets.randbelow(31) / 10.0
+                    ang = secrets.randbelow(360) * math.pi / 180.0
+                    r = n["hr"] * (0.3 + secrets.randbelow(71) / 100.0)
+                    n["tx"] = n["hx"] + math.cos(ang) * r
+                    n["tz"] = n["hz"] + math.sin(ang) * r
+                else:
+                    step = min(dist, n["speed"] * dt)
+                    n["x"] += dx / dist * step
+                    n["z"] += dz / dist * step
+                    n["yaw"] = math.atan2(dx, dz)
+            if not n["jump_start"] and now >= n["next_jump_at"]:
+                n["jump_start"] = now
+                n["jump_dur"] = 0.42 + secrets.randbelow(14) / 100.0
+                n["jump_h"] = 0.45 + secrets.randbelow(25) / 100.0
+                n["next_jump_at"] = now + 3.0 + secrets.randbelow(51) / 10.0
+        return self._npc_move_packet_locked()
+
+    async def _apply_npc_damage_locked(self, npc: dict[str, Any], amount: int, attacker: str = "") -> None:
+        if npc.get("dead"):
+            return
+        hp = max(0, int(npc.get("hp", 100)) - int(round(amount)))
+        npc["hp"] = hp
+        await self.broadcast_fun(["hp", npc["id"], npc["name"], hp])
+        if hp <= 0 and not npc.get("dead"):
+            npc["dead"] = True
+            npc["revive_at"] = time.monotonic() + 3.0
+            npc["jump_start"] = 0.0
+            npc["death_x"] = npc["x"]
+            npc["death_z"] = npc["z"]
+            log("npc %s killed by %s", npc["name"], attacker or "?")
+            if attacker:
+                payload = compact_json(["system_say", f"{attacker} 击败了 {npc['name']}"])
+                for recipient in self._joined_players(self):
+                    await self._send_text(recipient.ws, payload)
+
+    async def _npc_tick_locked(self) -> bytes:
+        now = time.monotonic()
+        # 气体持续掉血（1/0.5s）
+        if self.gas_segments:
+            self._prune_gas_locked(now)
+            for n in self.npcs:
+                if n.get("dead"):
+                    continue
+                if now - n.get("last_gas_damage", 0.0) < 0.5:
+                    continue
+                for seg in self.gas_segments.values():
+                    if seg.expires_at <= now:
+                        continue
+                    if abs(seg.y - n["y"]) > 2.5:
+                        continue
+                    dx = seg.x - n["x"]
+                    dz = seg.z - n["z"]
+                    if dx * dx + dz * dz <= 1.3 * 1.3:
+                        n["last_gas_damage"] = now
+                        await self._apply_npc_damage_locked(n, 1, seg.owner_name)
+                        break
+        # 死亡后 3s 在尸体 5m 内随机复活
+        for n in self.npcs:
+            if n.get("dead") and now >= n.get("revive_at", 0.0):
+                ang = secrets.randbelow(360) * math.pi / 180.0
+                rad = 5.0 * math.sqrt(secrets.randbelow(1001) / 1000.0)
+                nx = n["death_x"] + math.cos(ang) * rad
+                nz = n["death_z"] + math.sin(ang) * rad
+                n["x"] = nx
+                n["z"] = nz
+                n["hx"] = nx
+                n["hz"] = nz
+                n["tx"] = nx
+                n["tz"] = nz
+                n["hp"] = 100
+                n["dead"] = False
+                n["pause_until"] = now + 1.0
+                n["next_jump_at"] = now + 2.0 + secrets.randbelow(60) / 10.0
+                await self.broadcast_fun(["hp", n["id"], n["name"], 100])
+        dt = 0.1
+        for n in self.npcs:
+            if n.get("dead"):
+                continue
+            if now >= n["pause_until"]:
+                dx = n["tx"] - n["x"]
+                dz = n["tz"] - n["z"]
+                dist = math.hypot(dx, dz)
+                if dist <= 0.25:
+                    n["pause_until"] = now + 1.0 + secrets.randbelow(31) / 10.0
+                    ang = secrets.randbelow(360) * math.pi / 180.0
+                    r = n["hr"] * (0.3 + secrets.randbelow(71) / 100.0)
+                    n["tx"] = n["hx"] + math.cos(ang) * r
+                    n["tz"] = n["hz"] + math.sin(ang) * r
+                else:
+                    step = min(dist, n["speed"] * dt)
+                    n["x"] += dx / dist * step
+                    n["z"] += dz / dist * step
+                    n["yaw"] = math.atan2(dx, dz)
+            if not n["jump_start"] and now >= n["next_jump_at"]:
+                n["jump_start"] = now
+                n["jump_dur"] = 0.42 + secrets.randbelow(14) / 100.0
+                n["jump_h"] = 0.45 + secrets.randbelow(25) / 100.0
+                n["next_jump_at"] = now + 3.0 + secrets.randbelow(51) / 10.0
+        return self._npc_move_packet_locked()
+
+    def _schedule_basketball_task(self, start, target, duration, attacker):
+        task = asyncio.create_task(self._basketball_hits_task(start, target, duration, attacker))
+        self.ball_tasks.add(task)
+        task.add_done_callback(self.ball_tasks.discard)
+
+    async def _basketball_hits_task(self, start, target, duration, attacker):
+        g = 9.8
+        d = max(0.4, min(3.0, float(duration)))
+        vx = (target[0] - start[0]) / d
+        vz = (target[2] - start[2]) / d
+        vy = (target[1] - start[1] + 0.5 * g * d * d) / d
+        t0 = time.monotonic()
+        hit_ids: set[int] = set()
+        while True:
+            await asyncio.sleep(0.05)
+            elapsed = time.monotonic() - t0
+            if elapsed > d + 0.12:
+                break
+            x = start[0] + vx * elapsed
+            y = start[1] + vy * elapsed - 0.5 * g * elapsed * elapsed
+            z = start[2] + vz * elapsed
+            try:
+                async with self.lock:
+                    for n in self.npcs:
+                        if n.get("dead") or n["id"] in hit_ids:
+                            continue
+                        dx = x - n["x"]
+                        dz = z - n["z"]
+                        if dx * dx + dz * dz > 1.0:
+                            continue
+                        if y < n["y"] - 0.25 or y > n["y"] + 1.75:
+                            continue
+                        hit_ids.add(n["id"])
+                        await self._apply_npc_damage_locked(n, 10, attacker)
+            except Exception as exc:
+                log("basketball npc task error: %r", exc)
+                break
+
+    async def npc_loop(self) -> None:
+        while True:
+            try:
+                if self.npcs:
+                    async with self.lock:
+                        packet = await self._npc_tick_locked()
+                        targets = [p.ws for p in self._joined_players(self) if not p.ws.closed]
+                    if packet:
+                        for ws in targets:
+                            await self._send_bytes(ws, packet)
+            except Exception as exc:
+                log("npc_loop error: %r", exc)
+            await asyncio.sleep(0.1)
+
+    @staticmethod
     def _joined_players(hub: "CampusHub") -> list[Player]:
         return [player for player in hub.clients.values() if player.joined]
 
@@ -654,16 +1084,12 @@ class CampusHub:
             return False
 
     async def broadcast_roster(self) -> None:
-        payload = compact_json(
-            [
-                "list",
-                [
-                    [player.id, player.name, player.color, 1 if player.car_mode else 0]
-                    for player in self._joined_players(self)
-                ],
-                MAX_PLAYERS,
-            ]
-        )
+        entries = [
+            [player.id, player.name, player.color, 1 if player.car_mode else 0]
+            for player in self._joined_players(self)
+        ]
+        entries.extend([n["id"], n["name"], n["color"], 0] for n in self.npcs)
+        payload = compact_json(["list", entries, MAX_PLAYERS])
         for player in self._joined_players(self):
             await self._send_text(player.ws, payload)
 
@@ -673,6 +1099,12 @@ class CampusHub:
             if player is target or player.x is None:
                 continue
             await self._send_bytes(target.ws, player.movement_bytes())
+        if self.npcs:
+            packet = self._npc_move_packet_locked()
+            if packet:
+                await self._send_bytes(target.ws, packet)
+            for n in self.npcs:
+                await self._send_text(target.ws, compact_json(["hp", n["id"], n["name"], int(n.get("hp", 100))]))
 
     async def broadcast_movement(self, sender: Player) -> None:
         payload = sender.movement_bytes()
@@ -1063,6 +1495,7 @@ class CampusHub:
                     )
                     return
                 player.last_basketball = now
+                self._schedule_basketball_task(start, target, duration, player.name)
                 event = ["basketball", player.id, player.name, start, target, duration, token]
                 delivered = await self.broadcast_fun(event)
                 self.last_event = {
@@ -1396,6 +1829,12 @@ class CampusHub:
                     compact_json(["knockback", round(dx, 4), round(dz, 4), round(push, 3), BLAST_PUSH_DURATION_S, thrower_name]),
                 )
                 affected.append(player.name)
+            for npc in self.npcs:
+                if npc.get("dead"):
+                    continue
+                if math.dist((npc["x"], npc["y"], npc["z"]), target) >= BLAST_RADIUS_M:
+                    continue
+                await self._apply_npc_damage_locked(npc, 25, thrower_name)
             if affected:
                 log("blast at (%.1f, %.1f, %.1f) knocked: %s", target[0], target[1], target[2], ", ".join(affected))
 
@@ -1644,6 +2083,10 @@ async def index(_: web.Request) -> web.StreamResponse:
     return web.FileResponse(SITE_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
 
+async def admin_page(_: web.Request) -> web.StreamResponse:
+    return web.FileResponse(SITE_DIR / "admin.html", headers={"Cache-Control": "no-store"})
+
+
 async def deploy_config(_: web.Request) -> web.Response:
     """运行期本地配置（OSS 签名地址等），不进 Git 仓库。"""
     payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version()}
@@ -1729,6 +2172,16 @@ def make_app() -> web.Application:
     app.router.add_get("/api/fun/status", hub.api_status)
     app.router.add_get("/api/coin/status", hub.api_coin_status)
     app.router.add_get("/api/schedule", hub.api_schedule)
+    app.router.add_get("/admin", admin_page)
+    app.router.add_get("/admin/", admin_page)
+    app.router.add_get("/api/admin/status", hub.api_admin_status)
+    app.router.add_post("/api/admin/login", hub.api_admin_login)
+    app.router.add_post("/api/admin/change-password", hub.api_admin_change_password)
+    app.router.add_post("/api/admin/logout", hub.api_admin_logout)
+    app.router.add_get("/api/admin/players", hub.api_admin_players)
+    app.router.add_post("/api/admin/kick", hub.api_admin_kick)
+    app.router.add_post("/api/admin/announce", hub.api_admin_announce)
+    app.router.add_post("/api/admin/npc", hub.api_admin_npc)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
     app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
@@ -1739,9 +2192,10 @@ def make_app() -> web.Application:
         application["coin_loop"] = asyncio.create_task(hub.coin_loop())
         application["gas_loop"] = asyncio.create_task(hub.gas_loop())
         application["schedule_loop"] = asyncio.create_task(hub.schedule_loop())
+        application["npc_loop"] = asyncio.create_task(hub.npc_loop())
 
     async def stop_background_tasks(application: web.Application) -> None:
-        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop"):
+        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop"):
             task = application.get(key)
             if task is not None:
                 task.cancel()

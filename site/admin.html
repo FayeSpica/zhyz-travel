@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>管理后台 · 和平三角洲 - 珠海一中</title>
+<style>
+  :root{color:#eaf4f2;background:#0b1d25;font:14px/1.6 "Microsoft YaHei UI","PingFang SC",sans-serif}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;
+    background:radial-gradient(ellipse at 70% 10%,#173a44 0%,transparent 60%),linear-gradient(160deg,#07161d,#0d2831)}
+  .card{width:min(92vw,440px);background:#102b34f2;border:1px solid #2b4e59;border-radius:16px;padding:24px;box-shadow:0 16px 50px #0009}
+  .card.wide{width:min(94vw,680px)}
+  h1{margin:0 0 4px;font-size:19px;letter-spacing:1px}
+  .sub{color:#8fb3b8;font-size:12px;margin-bottom:18px}
+  label{display:block;font-size:12px;color:#9fc3c8;margin:12px 0 5px}
+  input[type=text],input[type=password],input[type=number],textarea{
+    width:100%;padding:10px 12px;border-radius:9px;border:1px solid #335b66;background:#0b2029;color:#eaf4f2;font:inherit;outline:none}
+  input:focus,textarea:focus{border-color:#49b6a8}
+  textarea{resize:vertical;min-height:70px}
+  button{border:0;border-radius:9px;padding:10px 16px;font:600 14px/1.2 inherit;color:#fff;background:#0f7f72;cursor:pointer}
+  button:hover{background:#14998a}
+  button.ghost{background:#1d3d48}
+  button.ghost:hover{background:#28525f}
+  button.danger{background:#a13a30;padding:6px 12px;font-size:12px}
+  button.danger:hover{background:#c24a3e}
+  button:disabled{opacity:.5;cursor:default}
+  .row{display:flex;gap:10px;align-items:center;margin-top:16px}
+  .row.end{justify-content:flex-end}
+  .hidden{display:none!important}
+  .msg{margin-top:12px;font-size:13px;min-height:20px}
+  .msg.ok{color:#7ee6c4}.msg.err{color:#ff8a7a}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+  .section{margin-top:20px;padding-top:16px;border-top:1px solid #23434d}
+  .section h2{margin:0 0 10px;font-size:15px;color:#bfe6e0}
+  .player{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;background:#0c242d;border-radius:9px;margin-bottom:6px}
+  .player small{color:#7fa5aa;margin-left:8px}
+  .hint{font-size:12px;color:#7fa5aa;margin-top:6px}
+  ul.npcs{list-style:none;padding:0;margin:8px 0 0;display:flex;flex-wrap:wrap;gap:6px}
+  ul.npcs li{font-size:12px;padding:3px 9px;border-radius:14px;background:#0c242d;border:1px solid #23434d}
+</style>
+</head>
+<body>
+
+<!-- 登录 -->
+<div id="viewLogin" class="card">
+  <h1>管理后台</h1>
+  <div class="sub">和平三角洲 - 珠海一中</div>
+  <form id="loginForm">
+    <label for="loginUser">用户名</label>
+    <input id="loginUser" type="text" autocomplete="username" placeholder="请输入用户名" required>
+    <label for="loginPass">密码</label>
+    <input id="loginPass" type="password" autocomplete="current-password" required>
+    <div class="row"><button type="submit">登录</button></div>
+    <div id="loginMsg" class="msg"></div>
+  </form>
+</div>
+
+<!-- 强制改密 -->
+<div id="viewChange" class="card hidden">
+  <h1>请先修改密码</h1>
+  <div class="sub">首次登录必须修改初始密码后才能使用后台</div>
+  <form id="changeForm">
+    <label for="newPass">新密码（至少 6 位）</label>
+    <input id="newPass" type="password" autocomplete="new-password" minlength="6" required>
+    <label for="newPass2">确认新密码</label>
+    <input id="newPass2" type="password" autocomplete="new-password" minlength="6" required>
+    <div class="row"><button type="submit">保存并进入后台</button></div>
+    <div id="changeMsg" class="msg"></div>
+  </form>
+</div>
+
+<!-- 面板 -->
+<div id="viewPanel" class="card wide hidden">
+  <div class="top">
+    <div><h1>管理后台</h1><div class="sub" id="whoami">—</div></div>
+    <button class="ghost" id="logoutBtn" type="button">退出登录</button>
+  </div>
+
+  <div class="section">
+    <h2>在线玩家 <span id="playerCount" style="font-weight:400;color:#7fa5aa"></span></h2>
+    <div id="playerList"><div class="hint">加载中…</div></div>
+    <div class="row"><button class="ghost" id="refreshPlayers" type="button">刷新列表</button></div>
+  </div>
+
+  <div class="section">
+    <h2>群公告</h2>
+    <textarea id="announceText" maxlength="160" placeholder="输入公告内容（最多 160 字），将以「系统公告」形式广播到全服聊天窗"></textarea>
+    <div class="row"><button id="announceBtn" type="button">发送公告</button><span id="announceMsg" class="msg"></span></div>
+  </div>
+
+  <div class="section">
+    <h2>NPC 数量</h2>
+    <div class="row" style="margin-top:0">
+      <input id="npcCount" type="number" min="0" max="30" step="1" style="width:110px">
+      <button id="npcApply" type="button">应用</button>
+      <span id="npcMsg" class="msg"></span>
+    </div>
+    <div class="hint" id="npcHint">NPC 会在校园里随机走动、停留、跳跃；数量范围 0~30</div>
+    <ul class="npcs" id="npcList"></ul>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const views = { login: $("viewLogin"), change: $("viewChange"), panel: $("viewPanel") };
+  let npcMax = 30;
+
+  function showView(name) {
+    for (const k of Object.keys(views)) views[k].classList.toggle("hidden", k !== name);
+  }
+  function setMsg(el, text, ok) {
+    el.textContent = text || "";
+    el.className = "msg " + (ok ? "ok" : "err");
+  }
+
+  async function api(method, path, body) {
+    const opts = { method, credentials: "same-origin", headers: {} };
+    if (body !== undefined) {
+      opts.headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(path, opts);
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    return { status: res.status, data: data || {} };
+  }
+
+  async function loadStatus() {
+    const { data } = await api("GET", "/api/admin/status");
+    npcMax = Number(data.npcMax) || 30;
+    if (!data.loggedIn) { showView("login"); return; }
+    if (data.mustChangePassword) { showView("change"); return; }
+    showPanel(data);
+  }
+
+  function showPanel(status) {
+    showView("panel");
+    $("whoami").textContent = "已登录：" + (status.username || "zhongpao");
+    const input = $("npcCount");
+    input.max = String(npcMax);
+    if (document.activeElement !== input) input.value = String(status.npcCount ?? 0);
+    $("npcHint").textContent = "NPC 会在校园里随机走动、停留、跳跃；数量范围 0~" + npcMax;
+    loadPlayers();
+  }
+
+  async function loadPlayers() {
+    const { status, data } = await api("GET", "/api/admin/players");
+    if (status === 401) { showView("login"); return; }
+    if (status === 403 && data.error === "must_change_password") { showView("change"); return; }
+    const list = $("playerList");
+    if (!data.ok) { list.innerHTML = '<div class="hint">加载失败</div>'; return; }
+    const players = data.players || [];
+    $("playerCount").textContent = `(${players.length} 人)`;
+    if (!players.length) { list.innerHTML = '<div class="hint">暂无在线玩家</div>'; }
+    else {
+      list.innerHTML = "";
+      for (const p of players) {
+        const row = document.createElement("div");
+        row.className = "player";
+        const left = document.createElement("span");
+        left.textContent = p.name;
+        const idTag = document.createElement("small");
+        idTag.textContent = "#" + p.id;
+        left.appendChild(idTag);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "danger";
+        btn.textContent = "踢出";
+        btn.addEventListener("click", async () => {
+          if (!confirm("确定踢出 " + p.name + " 吗？")) return;
+          btn.disabled = true;
+          const r = await api("POST", "/api/admin/kick", { id: p.id });
+          if (r.data.ok) loadPlayers(); else { btn.disabled = false; alert("操作失败：" + (r.data.error || r.status)); }
+        });
+        row.append(left, btn);
+        list.appendChild(row);
+      }
+    }
+    const ul = $("npcList");
+    ul.innerHTML = "";
+    const n = Number(data.npcCount) || 0;
+    if (n > 0) {
+      const li = document.createElement("li");
+      li.textContent = "当前在线 NPC：" + n + "（伪装为普通用户）";
+      ul.appendChild(li);
+    }
+  }
+
+  $("loginForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const username = $("loginUser").value.trim();
+    const password = $("loginPass").value;
+    setMsg($("loginMsg"), "登录中…", true);
+    const { status, data } = await api("POST", "/api/admin/login", { username, password });
+    if (data.ok) {
+      setMsg($("loginMsg"), "", true);
+      $("loginPass").value = "";
+      if (data.mustChangePassword) showView("change");
+      else loadStatus();
+    } else {
+      setMsg($("loginMsg"), status === 429 ? "尝试次数过多，请稍后再试" : "用户名或密码错误", false);
+    }
+  });
+
+  $("changeForm").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const p1 = $("newPass").value, p2 = $("newPass2").value;
+    if (p1.length < 6) { setMsg($("changeMsg"), "密码至少 6 位", false); return; }
+    if (p1 !== p2) { setMsg($("changeMsg"), "两次输入的密码不一致", false); return; }
+    const { data } = await api("POST", "/api/admin/change-password", { newPassword: p1 });
+    if (data.ok) {
+      setMsg($("changeMsg"), "密码已修改", true);
+      $("newPass").value = ""; $("newPass2").value = "";
+      showView("login");
+      setMsg($("loginMsg"), "密码已修改，请用新密码登录", true);
+    } else {
+      setMsg($("changeMsg"), "修改失败：" + (data.error || ""), false);
+    }
+  });
+
+  $("logoutBtn").addEventListener("click", async () => {
+    await api("POST", "/api/admin/logout", {});
+    showView("login");
+    setMsg($("loginMsg"), "已退出登录", true);
+  });
+
+  $("refreshPlayers").addEventListener("click", loadPlayers);
+
+  $("announceBtn").addEventListener("click", async () => {
+    const text = $("announceText").value.trim();
+    if (!text) { setMsg($("announceMsg"), "请输入公告内容", false); return; }
+    const { data } = await api("POST", "/api/admin/announce", { text });
+    if (data.ok) { setMsg($("announceMsg"), "已广播", true); $("announceText").value = ""; }
+    else setMsg($("announceMsg"), "发送失败：" + (data.error || ""), false);
+  });
+
+  $("npcApply").addEventListener("click", async () => {
+    const val = Number($("npcCount").value);
+    if (!Number.isFinite(val)) { setMsg($("npcMsg"), "请输入数字", false); return; }
+    const count = Math.max(0, Math.min(npcMax, Math.round(val)));
+    const { data } = await api("POST", "/api/admin/npc", { count });
+    if (data.ok) {
+      setMsg($("npcMsg"), "已设置 NPC 数量：" + data.npcCount, true);
+      $("npcCount").value = String(data.npcCount);
+      loadPlayers();
+    } else setMsg($("npcMsg"), "设置失败：" + (data.error || ""), false);
+  });
+
+  loadStatus();
+})();
+</script>
+</body>
+</html>
