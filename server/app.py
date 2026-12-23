@@ -1551,6 +1551,16 @@ async def car_model(_: web.Request) -> web.StreamResponse:
     )
 
 
+async def ice_shield_model(_: web.Request) -> web.StreamResponse:
+    return web.FileResponse(
+        SITE_DIR / "large" / "ice-shield.glb",
+        headers={
+            "Content-Type": "model/gltf-binary",
+            "Cache-Control": "public, max-age=31536000, immutable",
+        },
+    )
+
+
 async def school_bell_audio(_: web.Request) -> web.StreamResponse:
     return web.FileResponse(
         SITE_DIR / "audio" / "jianyue-march-15s.m4a",
@@ -1595,6 +1605,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/coin/status", hub.api_coin_status)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
+    app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
     app.router.add_get("/audio/jianyue-march-15s.m4a", school_bell_audio)
 
     async def start_background_tasks(application: web.Application) -> None:

@@ -562,12 +562,14 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
     if (cover && campusRemote) cover.dataset.model = campusRemote;
     if (carMeta && carRemote) carMeta.setAttribute("content", carRemote);
   }
+  var iceRemote = OSS_URLS["/local-assets/ice-shield.glb"];
+  window.__campusIceUrl = (!local && iceRemote) ? iceRemote : "/local-assets/ice-shield.glb";
   var tourRemote = OSS_URLS["/" + TOUR_FILE];
   var tourUrl = local || !tourRemote ? TOUR_FILE : tourRemote;
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   const notice = document.getElementById("fan-notice");
   const close = document.getElementById("fan-notice-close");
