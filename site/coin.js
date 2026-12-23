@@ -78,22 +78,24 @@
         .coin-item .coin-disc:after{display:none}
       }
 
-      #coin-hud{position:fixed;z-index:7;left:22px;top:148px;display:flex;align-items:center;gap:6px;
-        padding:6px 11px;min-height:34px;border:1px solid #ffe08a99;border-radius:20px;
+      #actions #coin-hud{grid-column:1/-1;display:flex;align-items:center;justify-content:center;gap:6px;
+        padding:7px 8px;border:1px solid #ffe08a99;border-radius:9px;
         background:linear-gradient(145deg,#173d4af0,#0e2a34f2);color:#fff6d6;
         font:700 13px/1.2 "Microsoft YaHei UI","PingFang SC",sans-serif;
-        box-shadow:0 4px 15px #09263042;cursor:pointer;touch-action:manipulation;white-space:nowrap}
-      #coin-hud:hover{background:linear-gradient(145deg,#245566f5,#143642f5)}
-      #coin-hud .coin-icon{flex:none;width:19px;height:19px;border-radius:50%;display:grid;place-items:center;
+        cursor:pointer;touch-action:manipulation;white-space:nowrap}
+      #actions #coin-hud:hover{background:linear-gradient(145deg,#245566f5,#143642f5)}
+      #coin-hud .coin-icon,#coin-touch-btn .coin-icon{flex:none;width:19px;height:19px;border-radius:50%;display:grid;place-items:center;
         font:900 11px/1 Arial,sans-serif;color:#744600;
         background:radial-gradient(circle at 34% 28%,#fffbe0,#ffe36a 42%,#f5b308 78%,#b96d00);
         border:1.5px solid #fff1a1;box-shadow:0 0 7px #ffd65088}
-      #coin-hud .coin-score{font-variant-numeric:tabular-nums;color:#ffe27a;font-size:14px}
+      #coin-hud .coin-score,#coin-touch-btn .coin-score{font-variant-numeric:tabular-nums;color:#ffe27a;font-size:14px}
       #coin-hud .coin-active{font-size:11px;font-weight:500;color:#aee3d8;border-left:1px solid #ffffff2e;padding-left:6px}
       #coin-hud .coin-hud-more{font-size:11px;font-weight:600;color:#9ed8cc}
-      body.touchMode #coin-hud{left:var(--leftEdge);top:calc(var(--panelTop) + 40px)}
-      @media(max-width:630px){body:not(.touchMode) #coin-hud{left:12px;top:180px}}
-      @media(max-height:550px){#coin-hud{left:10px;top:56px}body.touchMode #coin-hud{left:var(--leftEdge);top:calc(var(--topEdge) + 46px)}}
+      #coin-touch-btn{display:flex;align-items:center;justify-content:center;gap:6px;
+        padding:8px 6px;border:1px solid #ffe08a99;border-radius:9px;
+        background:linear-gradient(145deg,#173d4af0,#0e2a34f2);color:#fff6d6;
+        font:700 12px/1.2 "Microsoft YaHei UI","PingFang SC",sans-serif;
+        cursor:pointer;touch-action:manipulation;white-space:nowrap;width:100%}
 
       #coin-board{position:fixed;z-index:9;left:22px;top:194px;width:236px;max-width:calc(100vw - 24px);
         max-height:min(54vh,400px);overflow:auto;padding:12px 14px;border-radius:15px;
@@ -227,6 +229,7 @@
   let hud = null;
   let hudScore = null;
   let hudActive = null;
+  let touchCoinBtn = null;
   let board = null;
   let boardSub = null;
   let boardMine = null;
@@ -276,7 +279,9 @@
         event.stopPropagation();
         toggleBoard();
       });
-      document.body.appendChild(hud);
+      const actionsEl = document.getElementById("actions");
+      if (actionsEl) actionsEl.appendChild(hud);
+      else document.body.appendChild(hud);
       hudScore = hud.querySelector(".coin-score");
       hudActive = hud.querySelector(".coin-active");
     }
@@ -316,9 +321,27 @@
   }
 
   function renderHud() {
-    if (!hud) return;
     if (hudScore) hudScore.textContent = String(myScore);
     if (hudActive) hudActive.textContent = `场上 ${coins.size}`;
+    const ts = document.querySelector("#coin-touch-btn .coin-score");
+    if (ts) ts.textContent = String(myScore);
+  }
+
+  function ensureTouchCoinBtn() {
+    const opts = document.querySelector("#touchMenu #touchOptions");
+    if (!opts || document.getElementById("coin-touch-btn")) return;
+    const btn = document.createElement("button");
+    btn.id = "coin-touch-btn";
+    btn.type = "button";
+    btn.innerHTML = '<span class="coin-icon" aria-hidden="true">¥</span><span>金币</span><b class="coin-score">0</b><span>· 榜单 ▾</span>';
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      toggleBoard();
+    });
+    opts.appendChild(btn);
+    touchCoinBtn = btn;
+    renderHud();
   }
 
   function renderBoard() {
@@ -364,6 +387,7 @@
     if (!board) return;
     board.hidden = !boardOpen;
     hud?.setAttribute("aria-expanded", boardOpen ? "true" : "false");
+    touchCoinBtn?.setAttribute("aria-expanded", boardOpen ? "true" : "false");
     if (boardOpen) renderBoard();
   }
 
@@ -707,6 +731,8 @@
     ensureDom();
     connectNet();
     ensureLoop();
+    window.setInterval(ensureTouchCoinBtn, 600);
+    ensureTouchCoinBtn();
   }
 
   if (document.readyState === "loading") {

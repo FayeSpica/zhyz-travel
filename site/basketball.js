@@ -22,6 +22,26 @@
   const BOUNCE2_H = 0.16;
   const MAX_BALLS = 16;
   const FX_MAX_DISTANCE_M = 50;
+  const HOOPS = [
+    { x: 122.36, y: 3.28, z: 286.50 },
+    { x: 121.30, y: 3.28, z: 261.44 },
+    { x: 140.05, y: 3.28, z: 285.75 },
+    { x: 138.98, y: 3.28, z: 260.69 },
+    { x: 157.73, y: 3.28, z: 285.00 },
+    { x: 156.67, y: 3.28, z: 259.94 },
+    { x: -84.44, y: 3.25, z: -65.47 },
+    { x: -84.20, y: 3.25, z: -40.48 },
+    { x: -111.54, y: 3.25, z: -161.26 },
+    { x: -101.71, y: 3.25, z: -138.30 },
+  ];
+  const HOOP_HIT_RADIUS = 0.30;
+  const HOOP_AIM_RAY_RADIUS = 0.8;
+  const COURTS = [
+    { x0: 111.9, x1: 167.1, z0: 256.6, z1: 289.8 },   // 东南角 · 棚下篮球场
+    { x0: -94.8, x1: -73.9, z0: -72.5, z1: -33.5 },   // 宿舍区篮球场
+    { x0: -121.3, x1: -92.0, z0: -168.8, z1: -130.7 },// 厚德楼旁篮球场
+    { x0: -116.6, x1: -77.8, z0: -299.3, z1: -259.3 },// 篮球场及网球场
+  ];
 
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   const TAU = Math.PI * 2;
@@ -58,6 +78,9 @@
   const modelPool = [];
   const recentThrowSounds = [];
   const recentBounceSounds = [];
+  let playerMoving = false;
+  let lastSamplePos = null;
+  let lastSampleAt = 0;
 
   function allowSound(list, maxCount, windowMs) {
     const now = Date.now();
@@ -359,6 +382,78 @@
     ];
   }
 
+  function pickAimHoop(ray, player) {
+    if (!ray || !ray.origin || !ray.direction || !player || !player.position) return null;
+    const o = ray.origin, d = ray.direction;
+    let best = null, bestDist = HOOP_AIM_RAY_RADIUS;
+    for (const h of HOOPS) {
+      const horiz = Math.hypot(h.x - player.position[0], h.z - player.position[2]);
+      if (horiz < 0.8 || horiz > MAX_RANGE) continue;
+      const t = (h.x - o[0]) * d[0] + (h.y - o[1]) * d[1] + (h.z - o[2]) * d[2];
+      if (t <= 0.3) continue;
+      const cx = o[0] + d[0] * t, cy = o[1] + d[1] * t, cz = o[2] + d[2] * t;
+      const dist = Math.hypot(cx - h.x, cy - h.y, cz - h.z);
+      if (dist < bestDist) { bestDist = dist; best = h; }
+    }
+    return best;
+  }
+
+  function buildHoopTrajectory(player, hoop, ray) {
+    const planeY = Math.max(0.05, player.position[1] + 0.04);
+    // 1) 真实准星落点偏移（不再自动吸附圆心）
+    let ox = 0, oz = 0;
+    try {
+      const o = ray && ray.origin, d = ray && ray.direction;
+      if (o && d && d[1] < -0.02) {
+        const t = (hoop.y - o[1]) / d[1];
+        if (t > 0.2 && t < 200) {
+          ox = o[0] + d[0] * t - hoop.x;
+          oz = o[2] + d[2] * t - hoop.z;
+          const mag = Math.hypot(ox, oz);
+          if (mag > 0.9) { ox *= 0.9 / mag; oz *= 0.9 / mag; }
+        }
+      }
+    } catch (e) {}
+    // 2) 距离/移动带来的随机误差
+    const dist = Math.hypot(player.position[0] - hoop.x, player.position[2] - hoop.z);
+    const jitterR = 0.2 + 0.03 * dist + (playerMoving ? 0.12 : 0);
+    const jr = jitterR * Math.sqrt(Math.random());
+    const ja = Math.random() * TAU;
+    const ax = hoop.x + ox + Math.cos(ja) * jr;
+    const az = hoop.z + oz + Math.sin(ja) * jr;
+
+    // 3) 从出手点经过 (ax, hoop.y, az) 的抛物线
+    const dx = ax - player.position[0];
+    const dz = az - player.position[2];
+    const dhPlayer = Math.hypot(dx, dz);
+    if (dhPlayer < 1e-4) return null;
+    const ux = dx / dhPlayer, uz = dz / dhPlayer;
+    const start = modelStartPoint(player, ux, uz);
+    const dH = Math.hypot(ax - start[0], az - start[2]);
+    if (dH < 0.5) return null;
+    let chosen = null;
+    for (let extra = 0.6; extra <= 4.0; extra += 0.2) {
+      const D = dH + extra;
+      const k = dH / D;
+      const numer = hoop.y - start[1] * (1 - k) - k * planeY;
+      if (numer <= 0) continue;
+      const dur2 = (2 * numer) / (GRAVITY * k * (1 - k));
+      if (!Number.isFinite(dur2) || dur2 <= 0) continue;
+      const dur = Math.sqrt(dur2);
+      if (dur < 0.75 || dur > 2.2) continue;
+      const vy = (planeY - start[1] + 0.5 * GRAVITY * dur * dur) / dur;
+      if (vy - GRAVITY * (dur * k) >= -0.2) continue;
+      chosen = { D, dur };
+      break;
+    }
+    if (!chosen) return null;
+    const target = [start[0] + ux * chosen.D, planeY, start[2] + uz * chosen.D];
+    const trajectory = makeTrajectory(start, target, chosen.dur);
+    trajectory.distance = chosen.D;
+    trajectory.hoop = hoop;
+    return trajectory;
+  }
+
   function computeThrowSpec(px, py) {
     const world = window.__campusWorld;
     if (!world?.aimRay || !world?.project) return null;
@@ -374,6 +469,13 @@
     const origin = ray.origin;
     const direction = ray.direction;
     const planeY = Math.max(0.05, player.position[1] + 0.04);
+
+    // 若准星射线靠近某个篮筐，直接生成过圈抛物线（玩家投篮）
+    const aimHoop = pickAimHoop(ray, player);
+    if (aimHoop) {
+      const hoopSpec = buildHoopTrajectory(player, aimHoop, ray);
+      if (hoopSpec) return hoopSpec;
+    }
 
     // 第三人称瞄准：从相机穿过准星的射线与脚下地面求交，交点即瞄准落点。
     let target = null;
@@ -498,6 +600,203 @@
     window.setTimeout(() => playBounce(ball.target[0], ball.target[2], 0.5), delay + BOUNCE1_T * 1000);
   }
 
+  const recentGoalSounds = [];
+  let nearHoop = false;
+
+  function ensureHoopStyle() {
+    if (document.getElementById("bb-hoop-style")) return;
+    const st = document.createElement("style");
+    st.id = "bb-hoop-style";
+    st.textContent = `
+      #bb-hoop-hint {
+        position: fixed; left: 50%; top: 18%; transform: translate(-50%, 0);
+        z-index: 315; pointer-events: none;
+        padding: 10px 18px; border-radius: 12px;
+        background: rgba(6,30,40,.78); color: #fff3d0;
+        border: 1px solid rgba(255,212,128,.45);
+        font: 600 14px/1.5 "Microsoft YaHei UI","PingFang SC",sans-serif;
+        backdrop-filter: blur(4px);
+        animation: bbHoopHint 4.2s ease forwards;
+      }
+      @keyframes bbHoopHint {
+        0% { opacity: 0; transform: translate(-50%, 6px); }
+        12% { opacity: 1; transform: translate(-50%, 0); }
+        72% { opacity: 1; }
+        100% { opacity: 0; transform: translate(-50%, -4px); }
+      }
+      #bb-goal-banner {
+        position: fixed; left: 50%; top: 14%; transform: translate(-50%, -10px);
+        z-index: 330; pointer-events: none; text-align: center;
+        background: none; border: none; box-shadow: none;
+        font: 900 clamp(34px, 7vw, 76px)/1.1 "Microsoft YaHei UI","PingFang SC",Impact,sans-serif;
+        letter-spacing: 2px;
+        color: #ffe88a;
+        background-image: linear-gradient(180deg, #fffbe6 0%, #ffd54a 45%, #ff8a00 100%);
+        -webkit-background-clip: text; background-clip: text;
+        -webkit-text-fill-color: transparent;
+        filter: drop-shadow(0 3px 0 rgba(120,50,0,.55)) drop-shadow(0 0 18px rgba(255,170,0,.85));
+        opacity: 0;
+        animation: bbGoal 2.2s cubic-bezier(.2,1.4,.3,1) forwards;
+      }
+      @keyframes bbGoal {
+        0% { opacity: 0; transform: translate(-50%, 10px) scale(.4) rotate(-6deg); }
+        12% { opacity: 1; transform: translate(-50%, 0) scale(1.25) rotate(2deg); }
+        24% { transform: translate(-50%, 0) scale(1) rotate(0deg); }
+        70% { opacity: 1; transform: translate(-50%, -4px) scale(1); }
+        100% { opacity: 0; transform: translate(-50%, -28px) scale(1.06); }
+      }
+    `;
+    document.head.appendChild(st);
+  }
+
+  function showHoopHint() {
+    ensureHoopStyle();
+    const old = document.getElementById("bb-hoop-hint");
+    if (old) old.remove();
+    const el = document.createElement("div");
+    el.id = "bb-hoop-hint";
+    el.textContent = "🏀 进入篮球场，点击「篮球」瞄准投篮";
+    document.body.appendChild(el);
+    window.setTimeout(() => { if (el.isConnected) el.remove(); }, 4300);
+  }
+
+  let goalCombo = 0;
+  let goalComboLastAt = 0;
+  function onGoal(name, x, z) {
+    const now = performance.now();
+    const combo = now - goalComboLastAt <= 3000 ? goalCombo + 1 : 1;
+    goalCombo = combo;
+    goalComboLastAt = now;
+    showGoalBanner(combo);
+    playSwish(x, z);
+  }
+  function showGoalBanner(combo) {
+    ensureHoopStyle();
+    const old = document.getElementById("bb-goal-banner");
+    if (old) old.remove();
+    const el = document.createElement("div");
+    el.id = "bb-goal-banner";
+    el.textContent = "进球 +" + combo;
+    document.body.appendChild(el);
+    window.setTimeout(() => { if (el.isConnected) el.remove(); }, 2300);
+  }
+
+  function playSwish(x, z) {
+    if (!allowSound(recentGoalSounds, 4, 400)) return;
+    const player = currentPlayer();
+    if (player && Math.hypot(x - player.position[0], z - player.position[2]) > FX_MAX_DISTANCE_M) return;
+    const ctxA = getAudio();
+    if (!ctxA) return;
+    try {
+      const at = ctxA.currentTime + 0.01;
+      // 低频冲击
+      const thump = ctxA.createOscillator();
+      const tg = ctxA.createGain();
+      thump.type = "sine";
+      thump.frequency.setValueAtTime(160, at);
+      thump.frequency.exponentialRampToValueAtTime(55, at + 0.16);
+      tg.gain.setValueAtTime(0.0001, at);
+      tg.gain.exponentialRampToValueAtTime(0.3, at + 0.01);
+      tg.gain.exponentialRampToValueAtTime(0.0001, at + 0.22);
+      thump.connect(tg); tg.connect(ctxA.destination);
+      thump.start(at); thump.stop(at + 0.25);
+      // 清脆上行的琶音"叮叮叮叮"（E6 G6 C7 E7）
+      const notes = [1318.5, 1568, 2093, 2637];
+      for (let i = 0; i < notes.length; i += 1) {
+        const st = at + i * 0.055;
+        const osc = ctxA.createOscillator();
+        const og = ctxA.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(notes[i], st);
+        og.gain.setValueAtTime(0.0001, st);
+        og.gain.exponentialRampToValueAtTime(0.16 - i * 0.02, st + 0.008);
+        og.gain.exponentialRampToValueAtTime(0.0001, st + 0.42);
+        osc.connect(og); og.connect(ctxA.destination);
+        osc.start(st); osc.stop(st + 0.45);
+      }
+      // 高频闪光噪声
+      const src = ctxA.createBufferSource();
+      src.buffer = getNoiseBuffer(ctxA);
+      src.loop = true;
+      const hp = ctxA.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 3500;
+      const ng = ctxA.createGain();
+      ng.gain.setValueAtTime(0.0001, at);
+      ng.gain.exponentialRampToValueAtTime(0.14, at + 0.015);
+      ng.gain.exponentialRampToValueAtTime(0.0001, at + 0.5);
+      src.connect(hp); hp.connect(ng); ng.connect(ctxA.destination);
+      src.start(at); src.stop(at + 0.52);
+      // 观众欢呼底噪（带通噪声缓起缓落）
+      const cheer = ctxA.createBufferSource();
+      cheer.buffer = getNoiseBuffer(ctxA);
+      cheer.loop = true;
+      const bp = ctxA.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 950;
+      bp.Q.value = 0.7;
+      const cg = ctxA.createGain();
+      cg.gain.setValueAtTime(0.0001, at);
+      cg.gain.exponentialRampToValueAtTime(0.07, at + 0.08);
+      cg.gain.exponentialRampToValueAtTime(0.0001, at + 0.9);
+      cheer.connect(bp); bp.connect(cg); cg.connect(ctxA.destination);
+      cheer.start(at); cheer.stop(at + 0.95);
+    } catch {
+      // ignore
+    }
+  }
+
+  function scheduleGoalCheck(ball) {
+    for (const h of HOOPS) {
+      const startY = ball.start[1], vy = ball.vy;
+      const disc = vy * vy - 4 * 4.9 * (h.y - startY);
+      if (disc < 0) continue;
+      const tDown = (vy + Math.sqrt(disc)) / 9.8;
+      if (!(tDown > 0.05 && tDown < ball.duration)) continue;
+      const x = ball.start[0] + ball.vx * tDown;
+      const z = ball.start[2] + ball.vz * tDown;
+      if (Math.hypot(x - h.x, z - h.z) > HOOP_HIT_RADIUS) continue;
+      const delay = Math.max(0, tDown * 1000 - (performance.now() - ball.at));
+      window.setTimeout(() => {
+        if (!balls.includes(ball)) return;
+        if (!withinFxRange([h.x, h.y, h.z])) return;
+        onGoal(ball.name, h.x, h.z);
+      }, delay);
+      return;
+    }
+  }
+
+  let inCourt = false;
+  function pointInCourt(x, z, c, pad) {
+    return x >= c.x0 - pad && x <= c.x1 + pad && z >= c.z0 - pad && z <= c.z1 + pad;
+  }
+  function checkHoopProximity() {
+    const player = currentPlayer();
+    if (!player || !player.position) { inCourt = false; lastSamplePos = null; playerMoving = false; return; }
+    const x = player.position[0], z = player.position[2];
+    const nowT = performance.now();
+    if (lastSamplePos && lastSampleAt) {
+      const dt = (nowT - lastSampleAt) / 1000;
+      if (dt > 0.05) {
+        const sp = Math.hypot(x - lastSamplePos[0], z - lastSamplePos[1]) / dt;
+        playerMoving = sp > 1.5;
+      }
+    }
+    lastSamplePos = [x, z];
+    lastSampleAt = nowT;
+    let inside = false;
+    for (const c of COURTS) { if (pointInCourt(x, z, c, 0)) { inside = true; break; } }
+    if (inside) {
+      if (!inCourt) { inCourt = true; showHoopHint(); }
+      return;
+    }
+    if (inCourt) {
+      let near = false;
+      for (const c of COURTS) { if (pointInCourt(x, z, c, 1.5)) { near = true; break; } }
+      if (!near) inCourt = false;
+    }
+  }
+
   function spawnBall(trajectory, name, local) {
     const now = performance.now();
     const duration = clamp(trajectory.duration, 0.4, 3);
@@ -532,6 +831,7 @@
     };
     playThrowSound(ball.start[0], ball.start[2]);
     scheduleBounceSounds(ball);
+    scheduleGoalCheck(ball);
     // 静止停留期间不需要持续重绘；到淡出开始时再唤醒动画循环。
     window.setTimeout(() => {
       if (balls.includes(ball)) ensureAnimation();
@@ -1081,6 +1381,7 @@
     ensureStyle();
     ensureButtons();
     connectNet();
+    window.setInterval(checkHoopProximity, 600);
   }
 
   window.addEventListener("DOMContentLoaded", ensureButtons);
