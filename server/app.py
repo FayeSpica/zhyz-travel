@@ -301,6 +301,20 @@ def _rand_between(lo: float, hi: float) -> float:
     return lo + (hi - lo) * (secrets.randbelow(1000) / 1000.0)
 
 
+def _area_name_for_position(x: float, z: float) -> str:
+    """按最近地标返回玩家所在区域名称（45m 内取最近地标，否则为其他区域）。"""
+    best_name = ""
+    best_d2 = float("inf")
+    for name, ax, _ay, az, _spread in COIN_ANCHOR_BASES:
+        d2 = (x - ax) ** 2 + (z - az) ** 2
+        if d2 < best_d2:
+            best_d2 = d2
+            best_name = name
+    if best_d2 <= 45.0 * 45.0:
+        return best_name
+    return "其他区域"
+
+
 def _pick_npc_personality(weights: dict[str, Any] | None = None) -> str:
     entries: list[tuple[str, int]] = []
     for name, default in NPC_PERSONALITIES:
@@ -951,7 +965,11 @@ class CampusHub:
         sess, err = self._admin_guard(request)
         if err:
             return err
-        players = [{"id": p.id, "name": p.name} for p in self._joined_players(self)]
+        players = []
+        for p in self._joined_players(self):
+            pos = p.position()
+            area = _area_name_for_position(pos[0], pos[2]) if pos else "未知区域"
+            players.append({"id": p.id, "name": p.name, "area": area})
         return web.json_response({"ok": True, "players": players, "npcCount": len(self.npcs)})
 
     async def api_admin_kick(self, request: web.Request) -> web.Response:

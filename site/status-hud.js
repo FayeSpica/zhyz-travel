@@ -10,6 +10,37 @@
   let hud = null;
   let fpsEl = null;
   let pingEl = null;
+  let areaEl = null;
+  // 校园 20 个地标（与服务端后台「所在区域」使用同一份坐标）
+  const LANDMARKS = [
+    ["胜券广场", -91.28, 176.76], ["双塔棕榈道", -92.88, 188.92], ["转盘", -93.84, -181.96],
+    ["三拱内院", -106.64, -211.40], ["图书馆前", -123.28, -237.00], ["四水归堂", -33.04, 166.84],
+    ["田径场", 46.96, 204.92], ["篮球棚", 126.96, 259.00], ["排球场", 126.00, 217.08],
+    ["创美园", -102.16, -11.72], ["宿舍区球场", -86.16, -55.88], ["东门", -34.96, -205.64],
+    ["疯狂水世界", -56.08, -198.28], ["厚德楼停车区", -129.04, -168.52], ["架空车位", -131.28, -173.96],
+    ["艺体楼", -2.00, 86.52], ["体育馆台阶", -135.12, -280.84], ["体育馆西坡道", -172.88, -247.24],
+    ["西门", -180.88, 160.12], ["格致楼双塔", -91.92, 236.92],
+  ];
+
+  function areaNameFor(x, z) {
+    let best = "", bestD2 = Infinity;
+    for (const [name, ax, az] of LANDMARKS) {
+      const d2 = (x - ax) ** 2 + (z - az) ** 2;
+      if (d2 < bestD2) { bestD2 = d2; best = name; }
+    }
+    return bestD2 <= 45 * 45 ? best : "其他区域";
+  }
+  window.__campusAreaName = areaNameFor;
+
+  function currentAreaName() {
+    try {
+      const p = window.__campusWorld && window.__campusWorld.getPlayer && window.__campusWorld.getPlayer();
+      if (!p || !p.position) return null;
+      return areaNameFor(p.position[0], p.position[2]);
+    } catch {
+      return null;
+    }
+  }
   let frames = 0;
   let lastFpsAt = performance.now();
   let currentFps = 60;
@@ -50,6 +81,7 @@
       #status-hud .status-ok { color: #9ff5c0; }
       #status-hud .status-warn { color: #ffd166; }
       #status-hud .status-bad { color: #ff8a7a; }
+      #roster .roster-area { color: #5b7f7a; font-size: 11px; margin-left: 2px; white-space: nowrap; }
       @media (max-width: 520px) {
         #status-hud { font-size: 10px; gap: 4px; }
       }
@@ -70,7 +102,12 @@
     sep.textContent = "·";
     pingEl = document.createElement("span");
     pingEl.textContent = "延迟 --";
-    hud.append(fpsEl, sep, pingEl);
+    const sep2 = document.createElement("span");
+    sep2.className = "status-sep";
+    sep2.textContent = "·";
+    areaEl = document.createElement("span");
+    areaEl.textContent = "区域 --";
+    hud.append(fpsEl, sep, pingEl, sep2, areaEl);
     document.body.appendChild(hud);
     positionHud();
   }
@@ -132,6 +169,10 @@
     } else {
       pingEl.textContent = `延迟 ${Math.round(currentPing)}ms`;
       pingEl.className = toneClass(currentPing, 120, 260, false);
+    }
+    if (areaEl) {
+      const area = currentAreaName();
+      areaEl.textContent = area ? `区域：${area}` : "区域 --";
     }
     positionHud();
   }
@@ -231,6 +272,7 @@
         frames = 0;
         lastFpsAt = now;
         renderStats();
+        if (typeof window.__campusRosterUpdateAreas === "function") window.__campusRosterUpdateAreas();
       }
     }, 500);
     window.setInterval(() => {

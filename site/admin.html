@@ -279,6 +279,9 @@
         const idTag = document.createElement("small");
         idTag.textContent = "#" + p.id;
         left.appendChild(idTag);
+        const areaTag = document.createElement("small");
+        areaTag.textContent = "所在区域：" + (p.area || "未知区域");
+        left.appendChild(areaTag);
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "danger";
