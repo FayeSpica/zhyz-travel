@@ -49,6 +49,7 @@ ADMIN_FILE = Path(__file__).resolve().with_name("admin.json")
 NPC_POINTS_FILE = Path(__file__).resolve().with_name("npc_points.json")
 CHAT_HISTORY_FILE = Path(__file__).resolve().with_name("chat_history.jsonl")
 TEAMS_FILE = Path(__file__).resolve().with_name("teams.json")
+ROOM_STATE_FILE = Path(__file__).resolve().with_name("room_state.json")  # 房间世界状态持久化（姜诗模式僵尸/击杀榜，不入库）
 TEAM_MAX_DEFAULT = 4
 TEAM_MAX_LIMIT = 40
 TEAM_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,10}$")
@@ -748,7 +749,109 @@ class CampusHub:
         self.rooms[ROOM_DEFAULT_ID] = Room(ROOM_DEFAULT_ID, "自由漫游", "free")
         room = Room(ROOM_JIANGSHI_ID, "姜诗模式", "jiangshi")
         self.rooms[ROOM_JIANGSHI_ID] = room
-        log("rooms initialized: %s", [(r.id, r.name, r.mode_id) for r in self.rooms.values()])
+        self._load_room_state()
+        log("rooms initialized: %s, zombies restored: %s", [(r.id, r.name, r.mode_id) for r in self.rooms.values()], len(room.zombies))
+
+    # ── 房间世界状态持久化（当前只保存姜诗模式：僵尸实体、击杀榜、编号计数）──
+    _ZOMBIE_FIELD_DEFAULTS: dict[str, Any] = {
+        "type": "normal", "color": 0, "yaw": 0.0, "air": 0, "hp": 80, "max_hp": 80,
+        "dead": False, "hidden": False, "dead_at": 0.0, "respawn_at": 0.0,
+        "state": "idle", "target_id": 0, "lose_at": 0.0, "next_goal_at": 0.0,
+        "cur_speed": 0.0, "last_attack_at": 0.0, "last_hit_by": "", "last_hit_at": 0.0,
+        "last_gas_at": 0.0, "jump_start": 0.0, "jump_dur": 0.5, "jump_h": 0.32,
+        "next_jump_at": 0.0, "spawned_at": 0.0,
+        "leap_phase": "", "leap_until": 0.0, "leap_start": 0.0,
+        "leap_fx": 0.0, "leap_fz": 0.0, "leap_tx": 0.0, "leap_tz": 0.0,
+        "next_pounce_at": 0.0, "dash_until": 0.0, "dash_x": 0.0, "dash_z": 0.0,
+        "next_dash_at": 0.0,
+    }
+
+    def _save_room_state_locked(self) -> None:
+        try:
+            room = self.rooms.get(ROOM_JIANGSHI_ID)
+            if room is None:
+                return
+            st = room.mode_state
+            zombies = []
+            for z in room.zombies:
+                if z.get("hidden"):
+                    continue
+                zombies.append({k: v for k, v in z.items() if not k.startswith("_")})
+            payload = {
+                "version": 1,
+                "rooms": {
+                    str(ROOM_JIANGSHI_ID): {
+                        "kills": st.get("kills") or {},
+                        "next_idx": int(st.get("next_idx") or 0),
+                        "zombies": zombies,
+                    }
+                },
+            }
+            tmp = ROOM_STATE_FILE.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(ROOM_STATE_FILE)
+        except Exception as exc:
+            log("room state save failed: %r", exc)
+
+    def _load_room_state(self) -> None:
+        try:
+            raw = json.loads(ROOM_STATE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        room = self.rooms.get(ROOM_JIANGSHI_ID)
+        if room is None or not isinstance(raw, dict):
+            return
+        data = (raw.get("rooms") or {}).get(str(ROOM_JIANGSHI_ID))
+        if not isinstance(data, dict):
+            return
+        st = room.mode_state
+        kills = data.get("kills")
+        if isinstance(kills, dict):
+            st["kills"] = {str(k): int(v) for k, v in kills.items() if isinstance(v, (int, float))}
+        try:
+            st["next_idx"] = max(0, int(data.get("next_idx") or 0))
+        except (TypeError, ValueError):
+            pass
+        used_ids: set[int] = set()
+        for item in data.get("zombies") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                zid = int(item.get("id"))
+            except (TypeError, ValueError):
+                continue
+            if zid < ZOMBIE_ID_BASE or zid >= 65535 or zid in used_ids:
+                continue
+            try:
+                x = float(item.get("x")); y = float(item.get("y")); zz = float(item.get("z"))
+            except (TypeError, ValueError):
+                continue
+            if not all(math.isfinite(v) for v in (x, y, zz)):
+                continue
+            tkey = item.get("type")
+            if tkey not in ZOMBIE_TYPES:
+                tkey = "normal"
+            tinfo = ZOMBIE_TYPES[tkey]
+            zombie: dict[str, Any] = dict(self._ZOMBIE_FIELD_DEFAULTS)
+            zombie.update(item)
+            zombie["id"] = zid
+            zombie["type"] = tkey
+            zombie["name"] = str(item.get("name") or f"{tinfo['label']}·{zid - ZOMBIE_ID_BASE + 1:03d}")[:24]
+            zombie["x"], zombie["y"], zombie["z"] = x, y, zz
+            zombie["wx"], zombie["wy"], zombie["wz"] = x, y, zz
+            if bool(zombie.get("dead")) or bool(zombie.get("hidden")):
+                continue
+            hp = int(item.get("hp") if isinstance(item.get("hp"), (int, float)) else tinfo["hp"] * 80)
+            zombie["hp"] = max(1, hp)
+            zombie["max_hp"] = max(zombie["hp"], int(item.get("max_hp") or zombie["hp"]))
+            zombie["state"] = "idle"
+            zombie["target_id"] = 0
+            zombie["lose_at"] = 0.0
+            zombie["leap_phase"] = ""
+            zombie["cur_speed"] = 0.0
+            zombie["jump_start"] = 0.0
+            room.zombies.append(zombie)
+            used_ids.add(zid)
 
     # ── 房间 0 世界状态兼容属性（原有 self.npcs / self.coins / self.gas_segments 访问方式不变）──
     @property
@@ -1684,6 +1787,7 @@ class CampusHub:
         z["cur_speed"] = 0.0
         z["jump_start"] = 0.0
         killer_name = attacker or z.get("last_hit_by") or ""
+        room.mode_state["persist_dirty"] = True
         log("zombie %s killed by %s", z["name"], killer_name or "?")
         await self._reward_zombie_kill_locked(room, z, killer_name)
 
@@ -1765,10 +1869,11 @@ class CampusHub:
         target = self._zombie_target_count(online, cfg)
         st = room.mode_state
         if online == 0:
-            if room.zombies:
-                room.zombies.clear()
-                await self.broadcast_roster()
+            # 房间无人时冻结僵尸（不清空）：保留位置/血量/名字，重新进入可继续；状态变化时落盘
             st["next_spawn_at"] = 0.0
+            if st.pop("persist_dirty", False) or st.get("last_saved_at", 0.0) == 0.0:
+                self._save_room_state_locked()
+                st["last_saved_at"] = now
             return b""
         dirty_roster = False
         if len(room.zombies) > target:
@@ -2041,6 +2146,9 @@ class CampusHub:
         self._zombie_separate(room)
         if dirty_roster:
             await self.broadcast_roster()
+        if dirty_roster or st.pop("persist_dirty", False) or now - float(st.get("last_saved_at", 0.0)) >= 8.0:
+            self._save_room_state_locked()
+            st["last_saved_at"] = now
         alive_now = sum(1 for z in room.zombies if not z.get("dead") and not z.get("hidden"))
         if alive_now != st.get("last_alive") or now - float(st.get("last_state_at") or 0.0) >= 2.0:
             st["last_alive"] = alive_now
