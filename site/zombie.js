@@ -710,8 +710,42 @@
   #jsHud span+span{border-left:1px solid #ffffff38;padding-left:10px}
   #jsHud svg{width:16px;height:16px;color:#ffda79}
   #jsHud:active{scale:.97}
+  /* 竖屏把统计、血量和消息排在左侧，给右侧地图单独留出一列。 */
   @media (orientation:portrait){
-    body.touchMode #jsHud{display:none}
+    body.touchMode.mode-jiangshi{
+      --js-map-width:clamp(84px,24vw,112px);
+      --js-left-space:calc(100vw - var(--leftEdge) - var(--rightEdge) - var(--js-map-width) - 12px);
+      --js-stats-width:min(186px,var(--js-left-space))
+    }
+    body.touchMode.mode-jiangshi #tourBox.map-only:not(.map-expanded){
+      top:var(--panelTop)!important;z-index:4
+    }
+    body.touchMode.mode-jiangshi #tourBox.map-only:not(.map-expanded) #tourMap{width:var(--js-map-width)!important}
+    body.touchMode.mode-jiangshi #jsHud{
+      left:var(--leftEdge);right:auto;top:var(--panelTop);width:var(--js-stats-width);
+      justify-content:space-between;gap:4px;font-size:12px;padding:0 10px
+    }
+    body.touchMode.mode-jiangshi #campus-hp{
+      width:var(--js-stats-width);left:calc(var(--leftEdge) + var(--js-stats-width) / 2)!important;
+      top:calc(var(--panelTop) + 66px)!important
+    }
+    body.touchMode.mode-jiangshi #campus-hp .hp-track{flex:1}
+    body.touchMode.mode-jiangshi #status-hud{
+      top:calc(var(--panelTop) + 72px)!important;max-width:var(--js-left-space);overflow:hidden;z-index:2
+    }
+    body.touchMode.mode-jiangshi :is(#chatOverlay,#touchLocation){
+      max-width:var(--js-left-space);font-size:11px
+    }
+    body.touchMode.mode-jiangshi #touchLocation{top:calc(var(--panelTop) + 92px)}
+    body.touchMode.mode-jiangshi #chatOverlay{top:92px}
+    body.touchMode.mode-jiangshi:has(#touchLocation:not([hidden])) #chatOverlay{top:124px}
+    body.touchMode.mode-jiangshi #chatOverlay p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    body.touchMode.mode-jiangshi #chatOverlay p:not(:nth-last-child(-n+2)){display:none}
+    body.touchMode.mode-jiangshi:has(#tourBox.map-expanded) :is(#jsHud,#campus-hp,#chatOverlay,#touchLocation),
+    body.touchMode.mode-jiangshi:has(:is(#liveCard,#touchMenu):not([hidden]))
+      :is(#jsHud,#campus-hp,#status-hud,#chatOverlay,#touchLocation,#tourBox.map-only:not(.map-expanded)){
+      visibility:hidden
+    }
   }
 
   /* 横屏战斗。地图和统计共用右上角，地图展开时沿用全屏布局。 */
@@ -851,12 +885,17 @@
     #basketball-touch,#basketball-live,#basketball-tools,
     #ice-shield-touch,#ice-shield-live,#ice-shield-tools,
     #laser-touch,#laser-live,#laser-tools){display:none!important}
-  /* 姜诗模式手机竖屏：道具栏默认移到屏幕左侧（保持原高度），避免与跳跃/挥剑按钮重叠；用户手动拖拽过的位置优先 */
-  @media (orientation: portrait){
+  /* 默认道具栏紧贴摇杆上方，手动拖动后沿用玩家位置。 */
+  @media (orientation:portrait){
     body.touchMode.mode-jiangshi #fc-touch-dock:not(.prop-dock-custom){
-      left:max(10px, env(safe-area-inset-left)) !important;
-      right:auto !important;
-      transform:translateY(-18px);
+      left:var(--leftEdge)!important;right:auto!important;
+      bottom:calc(var(--bottomEdge) + var(--stick) + 38px)!important
+    }
+  }
+  @media (orientation:portrait) and (min-width:481px){
+    body.touchMode.mode-jiangshi #sword-touch-btn{bottom:calc(var(--bottomEdge) + 164px)}
+    body.touchMode.mode-jiangshi #fc-touch-dock:not(.prop-dock-custom){
+      bottom:calc(var(--bottomEdge) + var(--stick) + 46px)!important
     }
   }`;
 
