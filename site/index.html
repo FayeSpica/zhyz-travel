@@ -533,6 +533,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 <div role="status" id="loadState">正在下载地图包与汽车模型…</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
 <script src="/deploy-config.js"></script>
+<script src="/action-audio.js"></script>
 <script>
 (function () {
   var DEPLOY = window.__DEPLOY_CONFIG__ || {};
@@ -572,6 +573,9 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
     return a === 10 || a === 127 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254) || a === 0;
   }
   var local = isLocalOrLanHost(location.hostname);
+  var actionPath = "/audio/action-c93247f6d3a11eb3.wav";
+  var actionRemote = !local && OSS_URLS["/local-assets/action-c93247f6d3a11eb3.wav"];
+  window.__campusActionReady = window.__campusActionAudio?.preload(actionRemote, actionPath);
   var cover = document.getElementById("cover");
   var carMeta = document.querySelector('meta[name="car-model"]');
   if (!local) {

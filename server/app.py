@@ -4773,6 +4773,13 @@ async def ice_shield_model(_: web.Request) -> web.StreamResponse:
     )
 
 
+async def action_audio(_: web.Request) -> web.StreamResponse:
+    return web.FileResponse(
+        SITE_DIR / "audio" / "action-c93247f6d3a11eb3.wav",
+        headers={"Content-Type": "audio/wav", "Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
 async def school_bell_audio(_: web.Request) -> web.StreamResponse:
     return web.FileResponse(
         SITE_DIR / "audio" / "jianyue-march-15s.m4a",
@@ -4835,6 +4842,7 @@ def make_app() -> web.Application:
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
     app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
+    app.router.add_get("/local-assets/action-c93247f6d3a11eb3.wav", action_audio)
     app.router.add_get("/audio/jianyue-march-15s.m4a", school_bell_audio)
 
     async def start_background_tasks(application: web.Application) -> None:

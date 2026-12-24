@@ -932,68 +932,6 @@
     }
   }
 
-  // ────────── 音效 ──────────
-  let audioCtx = null;
-  function ensureAudio() {
-    if (!audioCtx) {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      if (!Ctx) return null;
-      audioCtx = new Ctx();
-    }
-    if (audioCtx.state === "suspended") {
-      try { audioCtx.resume(); } catch (e) {}
-    }
-    return audioCtx;
-  }
-
-  function playWhoosh(pitch, delay = 0, volume = 1) {
-    try {
-      const ctx = ensureAudio();
-      if (!ctx) return;
-      const t0 = ctx.currentTime + delay;
-      const k = pitch || 1;
-      // 剑风：锯齿波快速下滑 + 高频三角波“咻”
-      const o1 = ctx.createOscillator();
-      const g1 = ctx.createGain();
-      o1.type = "sawtooth";
-      o1.frequency.setValueAtTime(900 * k, t0);
-      o1.frequency.exponentialRampToValueAtTime(170 * k, t0 + 0.17);
-      g1.gain.setValueAtTime(0.0001, t0);
-      g1.gain.exponentialRampToValueAtTime(0.07 * volume, t0 + 0.02);
-      g1.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
-      o1.connect(g1).connect(ctx.destination);
-      o1.start(t0); o1.stop(t0 + 0.2);
-      const o2 = ctx.createOscillator();
-      const g2 = ctx.createGain();
-      o2.type = "triangle";
-      o2.frequency.setValueAtTime(2400 * k, t0 + 0.02);
-      o2.frequency.exponentialRampToValueAtTime(1200 * k, t0 + 0.12);
-      g2.gain.setValueAtTime(0.0001, t0 + 0.02);
-      g2.gain.exponentialRampToValueAtTime(0.035 * volume, t0 + 0.04);
-      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
-      o2.connect(g2).connect(ctx.destination);
-      o2.start(t0 + 0.02); o2.stop(t0 + 0.15);
-    } catch (e) {}
-  }
-
-  function playClang() {
-    try {
-      const ctx = ensureAudio();
-      if (!ctx) return;
-      const t0 = ctx.currentTime;
-      for (const [freq, gainVal, dur] of [[1300, 0.075, 0.16], [1970, 0.04, 0.12], [320, 0.095, 0.08]]) {
-        const o = ctx.createOscillator();
-        const g = ctx.createGain();
-        o.type = "square";
-        o.frequency.setValueAtTime(freq, t0);
-        g.gain.setValueAtTime(gainVal, t0);
-        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-        o.connect(g).connect(ctx.destination);
-        o.start(t0); o.stop(t0 + dur + 0.01);
-      }
-    } catch (e) {}
-  }
-
   // ────────── 挥剑 ──────────
   function ownName() {
     try {
@@ -1017,7 +955,7 @@
     swingStart = now;
     spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
     startTrail(comboIdx);
-    playWhoosh(1 + comboIdx * 0.12, CUT_START_MS / 1000, comboIdx === 2 ? 1.35 : 1.15);
+    window.__campusActionAudio?.play("cut" + comboIdx, CUT_START_MS / 1000);
     try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
     try {
       const n = ensureNet();
@@ -1040,7 +978,7 @@
     const now = performance.now();
     if (flip && now - flip.start < 280) return;
     flip = { start: now, dur: FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
-    playWhoosh(1.45);
+    window.__campusActionAudio?.play("flight");
     spawnWindArc(ownRoot(), Math.atan2(dx, dz));
     try { spawnSpeedLine(); } catch (e) {}
   };
@@ -1094,7 +1032,7 @@
       const impact = () => {
         try { spawnHitBurst(strike); } catch (e) {}
         try { window.__campusScreenShake?.(0.14); } catch (e) {}
-        playClang();
+        window.__campusActionAudio?.play("hit");
       };
       if (delay > 0) setTimeout(impact, delay);
       else impact();

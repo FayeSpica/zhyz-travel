@@ -85,6 +85,7 @@ python3 -m venv .venv
 
 | 资源 | 路径 | 大小 | 用途 |
 |------|------|------|------|
+| 动作音效 | `/local-assets/action-c93247f6d3a11eb3.wav` | 128 KiB | 轻功、挥剑、命中 |
 | 校园地图 | `/local-assets/campus-29745ccb16c05480.glb` | ~25MB (gzip) | 主场景 |
 | 汽车模型 | `/local-assets/car-benchi.glb` | ~2MB | 汽车形象 |
 | 冰盾模型 | `/local-assets/ice-shield.glb` | ~2.6MB | 冰盾道具 |
@@ -111,6 +112,14 @@ python3 -m venv .venv
 - `GET /api/rooms` 可查看房间列表与在线人数；在线数量包含玩家与存活 NPC（不包含僵尸/姜诗）
 - 协议：`join` 支持可选 `roomId`，服务端回 `room_info`；房间切换 = 离开当前房间后带 `roomId` 重新 `join`；队伍按房间隔离（`/api/teams?room=N`）
 - 所有广播（名单、位置、道具事件、聊天、队伍状态、模式事件）均按房间隔离，铃声等系统事件全服广播
+
+## 动作音效素材
+
+`action-audio.js` 在启动时预取并解码单声道 WAV。外网优先使用对象存储，失败时改从同源 `/audio/` 加载。更新素材时用文件 SHA-256 前 16 位命名，保留旧文件和旧映射。以下素材均为 CC0 1.0，经过截取、变速、均衡和混音。
+
+- [Kenney RPG Sounds](https://github.com/iwenzhou/kenney/tree/master/Audio%20%28295%20files%29/RPG%20sounds%20%2850%20sounds%29) 的 cloth1–3、knifeSlice、knifeSlice2、chop 和 drawKnife2
+- PyranoStudios 的 [Air Whoosh](https://opengameart.org/content/air-whoosh)
+- SketchMan3 的 [Wind Whoosh Loop](https://opengameart.org/content/wind-whoosh-loop)
 
 ## 武侠近战与二段跳
 

@@ -76,7 +76,6 @@
   let netSocket = null;
   let netRetry = 0;
   let netRetryTimer = 0;
-  let audioCtx = null;
   const debug = { local: 0, received: 0, last: null };
   let hitOverlay = null;
   let hitOverlayTimer = 0;
@@ -188,24 +187,7 @@
 
   // ---------------------------------------------------------------- audio
   function getAudio() {
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      try {
-        audioCtx = new AC();
-      } catch {
-        audioCtx = null;
-        return null;
-      }
-    }
-    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-    return audioCtx;
-  }
-  function unlockAudio() {
-    getAudio();
-  }
-  for (const eventName of ["pointerdown", "touchstart", "keydown"]) {
-    window.addEventListener(eventName, unlockAudio, { capture: true, passive: true });
+    return window.__campusActionAudio?.getContext();
   }
 
   let noiseBuffer = null;
