@@ -5214,9 +5214,6 @@ def _server_env() -> str:
 async def deploy_config(_: web.Request) -> web.Response:
     """运行期本地配置（OSS 签名地址等），不进 Git 仓库。"""
     payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version(), "env": _server_env()}
-    support_image = SITE_DIR / "support-wechat.jpg"
-    if support_image.is_file():
-        payload["supportImage"] = f"/{support_image.name}?v={support_image.stat().st_mtime_ns}"
     return web.Response(
         text="window.__DEPLOY_CONFIG__=" + json.dumps(payload, ensure_ascii=False) + ";",
         content_type="application/javascript",

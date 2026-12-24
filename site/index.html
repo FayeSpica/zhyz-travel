@@ -834,7 +834,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   <div class="mode-card">
     <header>
       <div class="mode-heading"><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></div>
-      <button type="button" id="supportOpen" aria-haspopup="dialog" aria-controls="supportDialog" hidden>
+      <button type="button" id="supportOpen" aria-haspopup="dialog" aria-controls="supportDialog">
         <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21C9 18.8 2 13.8 2 8.5A5.5 5.5 0 0 1 12 5a5.5 5.5 0 0 1 10 3.5c0 5.3-7 10.3-10 12.5Z"/></svg>打赏
       </button>
     </header>
@@ -951,7 +951,7 @@ body.mode-defense #campusLive #look .bottom{display:none}
       <span id="supportStatus" role="status">正在加载收款码…</span>
     </div>
     <div class="support-actions" hidden>
-      <a id="supportSave" download="校园打赏-微信收款码.jpg">
+      <a id="supportSave" href="support-wechat.jpg" download="校园打赏-微信收款码.jpg">
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>保存收款码
       </a>
       <p>手机上也可以长按图片保存</p>
@@ -987,25 +987,21 @@ body.mode-defense #campusLive #look .bottom{display:none}
 </style>
 <script>
 (() => {
-  const src = window.__DEPLOY_CONFIG__?.supportImage;
-  if (!src) return;
   const open = document.getElementById("supportOpen");
   const dialog = document.getElementById("supportDialog");
   const image = document.getElementById("supportImage");
   const status = document.getElementById("supportStatus");
   const actions = dialog.querySelector(".support-actions");
-  open.hidden = false;
   open.onclick = () => {
     dialog.showModal();
     if (!image.hasAttribute("src")) {
       status.textContent = "正在加载收款码…";
-      image.src = src;
+      image.src = document.getElementById("supportSave").href;
     }
   };
   image.onload = () => {
     status.hidden = true;
     image.hidden = actions.hidden = false;
-    document.getElementById("supportSave").href = src;
   };
   image.onerror = () => {
     image.removeAttribute("src");
