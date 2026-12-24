@@ -281,7 +281,7 @@
     {
       prep: { x: -0.95, y: 0.14, z: 0.28 },
       end: { x: 0.95, y: 0.06, z: 0.3 },
-      tilt: 0.0, scale: 1.22, half: 1.25,
+      tilt: 0.0, scale: 1.07, half: 1.25,
       twistPrep: -0.7, twistEnd: Math.PI * 2, spin: true, lunge: 0.22,
       color: 0xcaa8ff, color2: 0x8a55ff,
     },
@@ -450,7 +450,7 @@
     wrap.position.z = posZ;
   }
 
-  // ────────── 特效：剑光拖尾、月牙剑气、星芒闪光、命中爆发 ──────────
+  // ────────── 特效：剑光拖尾、弧面剑气、星芒闪光、命中爆发 ──────────
   function addEffect(e) {
     effects.push(e);
     return e;
@@ -460,7 +460,7 @@
     return [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
   }
 
-  // ── 画布贴图（黑底 + 加色混合：黑色即透明）──
+  // ── 画布贴图（默认黑底用于加色混合）──
   const TEX = {};
   function makeTex(key, w, h, draw) {
     if (TEX[key]) return TEX[key];
@@ -477,63 +477,6 @@
     try { tex.colorSpace = K.SRGB; } catch (e) {}
     TEX[key] = tex;
     return tex;
-  }
-
-  function crescentTex() {
-    return makeTex("crescent", 512, 512, (ctx) => {
-      ctx.globalCompositeOperation = "lighter";
-      const cx = 256, cy = 330, rOuter = 226, rInner = 148;
-      const a0 = -Math.PI * 0.86, a1 = -Math.PI * 0.14;
-      const rMid = (rOuter + rInner) / 2;
-      // 外发光晕
-      for (const [lw, alpha] of [[170, 0.1], [120, 0.16], [76, 0.26], [44, 0.42], [22, 0.62], [10, 1.0]]) {
-        ctx.strokeStyle = "rgba(255,255,255," + alpha + ")";
-        ctx.lineWidth = lw;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.arc(cx, cy, rMid, a0, a1);
-        ctx.stroke();
-      }
-      // 实心月牙（横向渐变：两端渐隐，中间高亮）
-      const grad = ctx.createLinearGradient(0, 0, 512, 0);
-      grad.addColorStop(0.0, "rgba(255,255,255,0)");
-      grad.addColorStop(0.1, "rgba(255,255,255,0.55)");
-      grad.addColorStop(0.32, "rgba(255,255,255,1)");
-      grad.addColorStop(0.68, "rgba(255,255,255,1)");
-      grad.addColorStop(0.9, "rgba(255,255,255,0.55)");
-      grad.addColorStop(1.0, "rgba(255,255,255,0)");
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rOuter, a0, a1);
-      ctx.arc(cx, cy, rInner, a1, a0, true);
-      ctx.closePath();
-      ctx.fill();
-      // 外缘白热细线
-      ctx.strokeStyle = "rgba(255,255,255,0.98)";
-      ctx.lineWidth = 8;
-      ctx.lineCap = "round";
-      ctx.beginPath();
-      ctx.arc(cx, cy, rOuter - 10, a0 + 0.05, a1 - 0.05);
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(255,255,255,0.9)";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.arc(cx, cy, rInner + 12, a0 + 0.12, a1 - 0.12);
-      ctx.stroke();
-      // 速度流线
-      for (let i = 0; i < 44; i++) {
-        const a = a0 + (a1 - a0) * ((i + Math.random() * 0.6) / 44);
-        const r1 = rOuter + 12 + Math.random() * 90;
-        const r2 = r1 + 20 + Math.random() * 70;
-        ctx.strokeStyle = "rgba(255,255,255," + (0.2 + Math.random() * 0.6).toFixed(2) + ")";
-        ctx.lineWidth = 2 + Math.random() * 5;
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
-        ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
-        ctx.stroke();
-      }
-    });
   }
 
   function starTex() {
@@ -586,26 +529,22 @@
     return mesh;
   }
 
-  function spawnSpiritArc(root, yaw, combo = null) {
+  function spawnWindArc(root, yaw) {
     const kit = window.__campusMobKit;
     if (!kit || !root || !document.body.classList.contains('mode-jiangshi')) return;
-    const wind = !combo;
-    const spin = combo?.spin;
-    const tint = rgbOf(wind ? 0x32ffdb : combo.color2);
+    const tint = rgbOf(0x32ffdb);
     const positions = [], colors = [], indices = [];
-    const radius = wind ? 0.68 : 2.65 * combo.scale;
-    const span = wind ? 5.8 : spin ? 3.05 : combo.half * 2;
-    const width = wind ? 0.19 : 0.52;
-    for (let arm = 0; arm < (wind || spin ? 2 : 1); arm++) {
+    const radius = 0.68, span = 5.8, width = 0.19;
+    for (let arm = 0; arm < 2; arm++) {
       for (let step = 0; step <= 48; step++) {
         const phase = step / 48;
         const angle = (phase - 0.5) * span + arm * Math.PI;
         const taper = Math.sin(phase * Math.PI);
-        const height = wind ? (phase - 0.5) * 1.65 : 0;
+        const height = (phase - 0.5) * 1.65;
         const base = positions.length / 3;
         for (const offset of [-1, -0.14, 0, 0.16]) {
           const distance = radius + offset * width * taper;
-          positions.push(Math.sin(angle) * distance, height + (wind ? offset * width * taper : 0), Math.cos(angle) * distance);
+          positions.push(Math.sin(angle) * distance, height + offset * width * taper, Math.cos(angle) * distance);
         }
         colors.push(0, 0, 0, ...tint, 1, 1, 1, 0, 0, 0);
         if (!step) continue;
@@ -622,143 +561,149 @@
     mesh.renderOrder = 19;
     const pivot = new kit.Group();
     root.getWorldPosition(pivot.position);
-    pivot.position.y += wind ? 0.86 : 1.1;
-    pivot.rotation.set(0, yaw, wind ? 0 : combo.tilt, 'YXZ');
+    pivot.position.y += 0.86;
+    pivot.rotation.y = yaw;
     pivot.add(mesh);
     kit.scene.add(pivot);
-    addEffect({ kind: 'spirit', pivot, mesh, follow: wind ? root : null,
-      born: performance.now(), dur: wind ? FLIP_MS : spin ? 410 : 320,
-      turn: wind ? 6.8 : spin ? 4.6 : Math.sign(combo.tilt) * 1.45 });
-    if (wind) {
-      const ring = billboardPlane(ringTex(), 0x69ffea, 0.4);
-      root.getWorldPosition(ring.position);
-      ring.rotation.x = -Math.PI / 2;
-      kit.scene.add(ring);
-      addEffect({ kind: 'ring', mesh: ring, born: performance.now(), dur: 360, size0: 0.4, size1: 3.6 });
-    }
+    addEffect({ kind: 'spirit', pivot, mesh, follow: root,
+      born: performance.now(), dur: FLIP_MS, turn: 6.8 });
+    const ring = billboardPlane(ringTex(), 0x69ffea, 0.4);
+    root.getWorldPosition(ring.position);
+    ring.rotation.x = -Math.PI / 2;
+    kit.scene.add(ring);
+    addEffect({ kind: 'ring', mesh: ring, born: performance.now(), dur: 360, size0: 0.4, size1: 3.6 });
   }
 
-  function spawnSlashFx(yaw, combo, comboId) {
+  // 横向为挥砍进度，纵向为半径。将锋线、薄雾与碎光烘在同一张透明贴图上。
+  function bladeTexture(combo) {
+    return makeTex("blade-" + combo.color, 512, 128, (ctx, w, h) => {
+      ctx.clearRect(0, 0, w, h);
+      const edge = "#" + combo.color.toString(16).padStart(6, "0");
+      const deep = "#" + combo.color2.toString(16).padStart(6, "0");
+      function stroke(start, end, offset, bend, width, color, alpha, blur = 0) {
+        ctx.beginPath();
+        for (const side of [1, -1]) {
+          for (let i = 0; i <= 64; i++) {
+            const u = side > 0 ? i / 64 : 1 - i / 64;
+            const x = start + u * (end - start);
+            const taper = Math.sin(u * Math.PI);
+            const y = 44 + offset + taper * (bend + side * width * (0.45 + u));
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.closePath();
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = ctx.shadowColor = color;
+        ctx.shadowBlur = blur;
+        ctx.fill();
+      }
+      stroke(18, 502, 2, 22, 24, deep, 0.38, 15);
+      stroke(12, 505, 0, 8, 12, deep, 0.85, 13);
+      stroke(24, 505, 0, 3, 6, edge, 1, 8);
+      stroke(38, 505, 0, 0, 2.7, "#ffffff", 1, 5);
+      stroke(98, 480, -3, -9, 0.95, edge, 0.95, 3);
+      stroke(3, 434, 14, 22, 1.4, edge, 0.9);
+      stroke(148, 490, 10, 12, 1, "#ffffff", 0.8);
+      for (let i = 0; i < 24; i++) {
+        const x = 35 + i * 139 % 420;
+        const y = i % 2 ? -18 - i * 7 % 19 : 42 + i * 11 % 32;
+        stroke(x, x + 5 + i * 13 % 36, y, 0, 0.7 + i % 3 * 0.45, i % 3 ? edge : "#ffffff", 0.85, 2);
+      }
+    });
+  }
+
+  // 冷却时间比剑光长，三招各复用一份网格。弧面只在建模时计算三角函数。
+  const blades = new Map();
+  function buildBlade(K, combo) {
+    const pos = [], uv = [], idx = [];
+    const steps = combo.spin ? 80 : 48;
+    const span = combo.spin ? Math.PI * 1.86 : combo.half * 2.35;
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const a = (u - 0.5) * span;
+      for (const r of [1.35, 2.95]) {
+        pos.push(Math.sin(a) * r, combo.spin ? 0.48 * (u - 0.5) : 0, Math.cos(a) * r);
+      }
+      uv.push(u, 0, u, 1);
+      const b = i * 2;
+      if (i) idx.push(b - 2, b - 1, b, b, b - 1, b + 1);
+    }
+    const geo = makeGeo(pos, idx);
+    geo.setAttribute("uv", new K.F32(uv, 2));
+    const mat = new K.Basic({
+      map: bladeTexture(combo), side: K.DoubleSide, transparent: true, depthWrite: false,
+    });
+    mat.forceSinglePass = true;
+    mat.toneMapped = false;
+    const arc = new K.Mesh(geo, mat);
+    arc.renderOrder = 19;
+    const pivot = new K.Group();
+    pivot.add(arc);
+    const flash = billboardPlane(starTex(), combo.color, 1);
+    flash.material.forceSinglePass = true;
+    return { pivot, arc, flash, steps, span };
+  }
+
+  function spawnSlashFx(yaw, combo) {
     const K = window.__campusMobKit;
     const root = ownRoot();
     if (!K || !root) return;
-    const v = new K.Vector3();
-    try { root.getWorldPosition(v); } catch (e) {}
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const cx = v.x + fx * 1.75, cy = v.y + 1.0, cz = v.z + fz * 1.75;
-    const camQ = K.camera && K.camera.quaternion;
-    const PRESETS = [
-      { size: 3.5, rot0: 0.95, rot1: 0.15, spin: -1, dur: 300 },
-      { size: 3.4, rot0: -0.95, rot1: -0.15, spin: 1, dur: 300 },
-      { size: 4.6, rot0: Math.PI / 2 + 0.25, rot1: Math.PI / 2 - 0.35, spin: -1, dur: 360 },
-    ];
-    const pre = PRESETS[comboId] || PRESETS[0];
+    if (!blades.has(combo)) blades.set(combo, buildBlade(K, combo));
+    const blade = blades.get(combo);
+    const { pivot, flash } = blade;
+    root.getWorldPosition(pivot.position);
+    pivot.position.y += 1.12;
+    pivot.rotation.set(0, yaw, combo.tilt, "YXZ");
+    pivot.visible = flash.visible = false;
+    K.scene.add(pivot);
+    K.scene.add(flash);
+    addEffect({ kind: "blade", blade, combo, born: swingStart + SWING_MS * 0.24,
+      dur: combo.spin ? 330 : 285 });
+  }
 
-    // 月牙剑气（面向相机的 billboard，多层残影增强挥砍速度感）
-    const nowMs = performance.now();
-    const enhanced = document.body.classList.contains('mode-jiangshi');
-    if (enhanced) spawnSpiritArc(root, yaw, combo);
-    const ghosts = enhanced ? 1 : comboId === 2 ? 4 : 3;
-    for (let k = 0; k < ghosts; k++) {
-      const pivot = new K.Group();
-      pivot.position.set(cx + fx * k * 0.25, cy, cz + fz * k * 0.25);
-      if (camQ && pivot.quaternion) pivot.quaternion.copy(camQ);
-      K.scene.add(pivot);
-      const sz = pre.size * (1 - k * 0.09);
-      const col = k === 0 ? combo.color : combo.color2;
-      const cres = billboardPlane(crescentTex(), col, sz);
-      cres.rotation.z = pre.rot0 - k * 0.08 * pre.spin;
-      if (comboId === 1) cres.scale.y = -sz;
-      pivot.add(cres);
-      const core = billboardPlane(crescentTex(), 0xffffff, sz * 0.7);
-      core.rotation.z = pre.rot0 - k * 0.08 * pre.spin;
-      if (comboId === 1) core.scale.y = -sz * 0.7;
-      core.position.z = 0.02;
-      pivot.add(core);
-      addEffect({
-        kind: "crescent", pivot: pivot,
-        meshes: [
-          { mesh: cres, size: sz, y: comboId === 1 ? -sz : sz, opMul: 0.82 * (1 - k * 0.28) },
-          { mesh: core, size: sz * 0.7, y: comboId === 1 ? -sz * 0.7 : sz * 0.7, opMul: 0.42 * (1 - k * 0.25) },
-        ],
-        born: nowMs + k * 42, dur: pre.dur - k * 26,
-        rot0: pre.rot0 - k * 0.08 * pre.spin, rot1: pre.rot1 - k * 0.08 * pre.spin,
-        dirX: fx, dirZ: fz, comboColor: combo.color,
-      });
-    }
-
-    // 剑光一闪：星芒 + 柔光
-    const star = billboardPlane(starTex(), 0xffffff, 0.9);
-    star.position.set(cx, cy, cz);
-    if (camQ && star.quaternion) star.quaternion.copy(camQ);
-    K.scene.add(star);
-    addEffect({ kind: "star", mesh: star, born: nowMs, dur: 175, size0: 0.55, size1: pre.size * 0.92, rot: Math.random() * 0.6 });
-
-    // 地面剑气扇面（3D 纵深）
-    const fan = new K.Mesh(slashArcGeo(0.7, 3.2 * (comboId === 2 ? 1.14 : 1), combo.half + 0.1, 26), new K.Basic({
-      color: combo.color, side: K.DoubleSide, transparent: true, opacity: 0.5, depthWrite: false, blending: 2,
-    }));
-    fan.position.set(v.x, v.y + 0.18, v.z);
-    fan.rotation.y = yaw;
-    fan.rotation.x = -0.16;
-    fan.renderOrder = 6;
-    K.scene.add(fan);
-    addEffect({ kind: "fan", mesh: fan, born: performance.now(), dur: 340, baseYaw: yaw, sweep: (comboId === 1 ? 1 : -1) * 0.35 });
-
-    // 三连（回旋斩）：地面扩散光环
-    if (comboId === 2) {
-      const ring = billboardPlane(ringTex(), combo.color, 1.2);
-      const rp = new K.Group();
-      rp.position.set(v.x, v.y + 0.25, v.z);
-      rp.add(ring);
-      ring.rotation.x = -Math.PI / 2;
-      K.scene.add(rp);
-      addEffect({ kind: "groundring", pivot: rp, mesh: ring, born: performance.now(), dur: 420 });
-    }
-
-    // 弧缘火花（加色发光粒子）
-    for (let i = 0; i < 16; i++) {
-      const a = (Math.random() * 2 - 1) * combo.half;
-      const r = 1.4 + Math.random() * 1.6;
-      const sp = new K.Mesh(quadGeo(0.08, 0.32), new K.Basic({
-        color: i % 2 ? 0xffffff : combo.color, side: K.DoubleSide, transparent: true, opacity: 1, depthWrite: false, blending: 2,
-      }));
-      sp.position.set(v.x + Math.sin(a + yaw) * 0 + Math.sin(yaw + a) * r, v.y + 0.5 + Math.random() * 0.9, v.z + Math.cos(yaw + a) * r);
-      sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-      sp.renderOrder = 21;
-      K.scene.add(sp);
-      const spd = 2.0 + Math.random() * 2.8;
-      addEffect({
-        kind: "particle", mesh: sp, born: performance.now(), dur: 420,
-        vx: Math.sin(yaw + a) * spd, vy: 0.5 + Math.random() * 1.6, vz: Math.cos(yaw + a) * spd,
-        rx: (Math.random() - 0.5) * 10, rz: (Math.random() - 0.5) * 10, fadePow: 1.2,
-      });
+  function updateBlade(e, p) {
+    const { arc, pivot, flash, steps, span } = e.blade;
+    const { combo } = e;
+    const cut = Math.min(1, p * e.dur / (SWING_MS * 0.36));
+    const sweep = 1 - (1 - cut) ** 2;
+    const fade = Math.max(0, (p - 0.38) / 0.62);
+    const start = Math.floor(steps * fade * fade);
+    const end = Math.ceil(steps * sweep);
+    arc.geometry.setDrawRange(start * 6, (end - start) * 6);
+    pivot.visible = true;
+    arc.rotation.y = (sweep - 0.85) * (combo.spin ? 1.6 : 0.42) + fade * 0.32;
+    const radius = combo.scale * (0.56 + 0.28 * sweep + 0.10 * fade);
+    arc.scale.set(radius, 1, radius);
+    arc.material.opacity = Math.min(1, cut * 5) * (1 - fade ** 1.5);
+    // 锋尖闪光跟随弧面前缘，在收剑前熄灭。
+    flash.visible = cut < 1;
+    if (flash.visible) {
+      const angle = (sweep - 0.5) * span;
+      flash.position.set(Math.sin(angle) * 2.4, combo.spin ? 0.48 * (sweep - 0.5) : 0, Math.cos(angle) * 2.4);
+      arc.localToWorld(flash.position);
+      const camera = window.__campusMobKit.camera;
+      if (camera) flash.quaternion.copy(camera.quaternion);
+      const pulse = Math.sin(cut * Math.PI);
+      flash.scale.set(1.85 * pulse, 1.15 * pulse, 1);
+      flash.material.opacity = pulse;
     }
   }
 
   // ── 真实剑光拖尾：跟随剑尖扫过的轨迹生成发光丝带 ──
   const TRAIL_MAX = 28;
-  let trail = null;
+  let trail = null, spareTrail = null;
   function stopTrail() {
     if (!trail) return;
-    try {
-      const K = window.__campusMobKit;
-      if (trail.mesh.parent) trail.mesh.parent.remove(trail.mesh);
-      trail.geo.dispose();
-      trail.mat.dispose();
-    } catch (e) {}
+    trail.mesh.removeFromParent();
+    trail.samples.length = 0;
+    spareTrail = trail;
     trail = null;
   }
 
-  function startTrail(comboId) {
-    stopTrail();
-    const K = window.__campusMobKit;
-    if (!K || !K.BufferGeo) return;
-    const posArr = new Float32Array(TRAIL_MAX * 2 * 3);
-    const colArr = new Float32Array(TRAIL_MAX * 2 * 3);
+  function buildTrail(K) {
     const geo = new K.BufferGeo();
-    geo.setAttribute("position", new K.F32(posArr, 3));
-    geo.setAttribute("color", new K.F32(colArr, 3));
+    geo.setAttribute("position", new K.F32(new Float32Array(TRAIL_MAX * 6), 3));
+    geo.setAttribute("color", new K.F32(new Float32Array(TRAIL_MAX * 6), 3));
     const idx = [];
     for (let i = 0; i < TRAIL_MAX - 1; i++) {
       const b = i * 2;
@@ -769,24 +714,36 @@
       vertexColors: true, side: K.DoubleSide, transparent: true, opacity: 1,
       depthWrite: false, blending: 2,
     });
+    mat.forceSinglePass = true;
     const mesh = new K.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.renderOrder = 22;
-    K.scene.add(mesh);
-    trail = { mesh: mesh, geo: geo, mat: mat, posAttr: geo.attributes.position, colAttr: geo.attributes.color, samples: [], comboId: comboId };
+    return { mesh, geo, posAttr: geo.attributes.position, colAttr: geo.attributes.color,
+      vi: new K.Vector3(), vo: new K.Vector3(), samples: [] };
+  }
+
+  function startTrail(comboId) {
+    stopTrail();
+    const K = window.__campusMobKit;
+    if (!K || !K.BufferGeo) return;
+    trail = spareTrail || buildTrail(K);
+    spareTrail = null;
+    trail.c1 = rgbOf(COMBOS[comboId].color);
+    trail.c2 = rgbOf(COMBOS[comboId].color2);
+    trail.geo.setDrawRange(0, 0);
+    K.scene.add(trail.mesh);
   }
 
   function updateTrail(now) {
     if (!trail) return false;
-    const K = window.__campusMobKit;
-    const LIFE = 210;
+    const LIFE = 160;
     if (swingStart && swordGroup) {
       const t = (now - swingStart) / SWING_MS;
       if (t > 0.17 && t < 0.74) {
         try {
           swordGroup.updateWorldMatrix(true, false);
-          const vi = new K.Vector3(0, 0.14, 0);
-          const vo = new K.Vector3(0, 0.76, 0);
+          const vi = trail.vi.set(0, 0.14, 0);
+          const vo = trail.vo.set(0, 0.76, 0);
           swordGroup.localToWorld(vi);
           swordGroup.localToWorld(vo);
           trail.samples.push({ ix: vi.x, iy: vi.y, iz: vi.z, ox: vo.x, oy: vo.y, oz: vo.z, t: now });
@@ -801,11 +758,8 @@
     }
     const posA = trail.posAttr.array;
     const colA = trail.colAttr.array;
-    posA.fill(0);
-    colA.fill(0);
-    const combo = COMBOS[trail.comboId] || COMBOS[0];
-    const c1 = rgbOf(combo.color);
-    const c2 = rgbOf(combo.color2);
+
+    const { c1, c2 } = trail;
     const n = trail.samples.length;
     for (let i = 0; i < n; i++) {
       const s = trail.samples[i];
@@ -821,6 +775,7 @@
       colA[k + 4] = Math.min(1.6, c1[1] * 0.7 * fo + 0.5 * fo);
       colA[k + 5] = Math.min(1.6, c1[2] * 0.7 * fo + 0.5 * fo);
     }
+    trail.geo.setDrawRange(0, Math.max(0, n - 1) * 6);
     trail.posAttr.needsUpdate = true;
     trail.colAttr.needsUpdate = true;
     return true;
@@ -910,11 +865,14 @@
       if (p < 0) continue;
       if (p >= 1) {
         try {
-          if (e.kind === "slash") {
+          if (e.kind === "blade") {
+            e.blade.pivot.removeFromParent();
+            e.blade.flash.removeFromParent();
+          } else if (e.kind === "slash") {
             if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
             for (const it of e.meshes) { it.mesh.geometry.dispose(); it.mesh.material.dispose(); }
             for (const s of e.sparks) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
-          } else if (e.kind === "crescent" || e.kind === "groundring" || e.kind === 'spirit') {
+          } else if (e.kind === 'spirit') {
             if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
             disposeMeshTree(e.pivot);
           } else {
@@ -946,25 +904,11 @@
           e.pivot.position.y += 0.86;
         }
         e.mesh.rotation.y = e.turn * (ease - 0.5);
-        const size = e.follow ? 0.72 + 0.42 * Math.sin(Math.PI * p) : 0.63 + ease * 0.49;
+        const size = 0.72 + 0.42 * Math.sin(Math.PI * p);
         e.mesh.scale.set(size, 1, size);
         e.mesh.material.opacity = Math.min(1, p * 6, (1 - p) * 2.2);
-      } else if (e.kind === "crescent") {
-        const K2 = window.__campusMobKit;
-        if (K2 && K2.camera && e.pivot.quaternion) e.pivot.quaternion.copy(K2.camera.quaternion);
-        const ease = 1 - Math.pow(1 - p, 2);
-        const sc = 0.66 + ease * 0.66;
-        e.pivot.position.x += e.dirX * 2.0 * dt;
-        e.pivot.position.z += e.dirZ * 2.0 * dt;
-        e.pivot.scale.set(sc, sc, 1);
-        const rot = e.rot0 + (e.rot1 - e.rot0) * ease;
-        const grow = p < 0.18 ? 0.7 + (p / 0.18) * 0.45 : 1.15 - 0.15 * (p - 0.18) / 0.82;
-        const fade = p < 0.18 ? p / 0.18 : Math.pow(1 - (p - 0.18) / 0.82, 1.15);
-        for (const it of e.meshes) {
-          it.mesh.rotation.z = rot;
-          it.mesh.scale.set(it.size * grow, it.y * grow, 1);
-          it.mesh.material.opacity = Math.max(0, Math.min(1, fade * (it.opMul || 1)));
-        }
+      } else if (e.kind === "blade") {
+        updateBlade(e, p);
       } else if (e.kind === "star") {
         const ease = 1 - Math.pow(1 - p, 3);
         const s = e.size0 + (e.size1 - e.size0) * ease;
@@ -975,15 +919,6 @@
         const s = e.size0 + (e.size1 - e.size0) * (1 - Math.pow(1 - p, 2));
         e.mesh.scale.set(s, s, 1);
         e.mesh.material.opacity = Math.pow(1 - p, 1.2);
-      } else if (e.kind === "groundring") {
-        const s = 1.0 + p * 3.4;
-        e.mesh.scale.set(s, s, 1);
-        e.mesh.material.opacity = Math.pow(1 - p, 1.3) * 0.95;
-      } else if (e.kind === "fan") {
-        e.mesh.rotation.y = e.baseYaw + e.sweep * p;
-        const s = 0.8 + p * 0.5;
-        e.mesh.scale.set(s, 1, s);
-        e.mesh.material.opacity = 0.5 * Math.pow(1 - p, 1.15);
       } else {
         e.mesh.position.x += e.vx * dt;
         e.mesh.position.y += e.vy * dt;
@@ -1079,7 +1014,7 @@
     else comboIdx = (comboIdx + 1) % COMBOS.length;
     comboAt = now;
     swingStart = now;
-    spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx], comboIdx);
+    spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
     startTrail(comboIdx);
     playWhoosh(1 + comboIdx * 0.12);
     try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
@@ -1103,7 +1038,7 @@
     if (flip && now - flip.start < 280) return;
     flip = { start: now, dur: FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
     playWhoosh(1.45);
-    spawnSpiritArc(ownRoot(), Math.atan2(dx, dz));
+    spawnWindArc(ownRoot(), Math.atan2(dx, dz));
     try { spawnSpeedLine(); } catch (e) {}
   };
 
