@@ -758,6 +758,14 @@
     return x >= c.x0 - pad && x <= c.x1 + pad && z >= c.z0 - pad && z <= c.z1 + pad;
   }
   function checkHoopProximity() {
+    if (window.__campusRoom?.modeId === "jiangshi" ||
+        (!window.__campusRoom && window.__campusRoomId === 1)) {
+      if (inCourt) document.getElementById("bb-hoop-hint")?.remove();
+      inCourt = false;
+      lastSamplePos = null;
+      playerMoving = false;
+      return;
+    }
     const player = currentPlayer();
     if (!player || !player.position) { inCourt = false; lastSamplePos = null; playerMoving = false; return; }
     const x = player.position[0], z = player.position[2];

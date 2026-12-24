@@ -1081,6 +1081,43 @@
     }
   }
 
+  const angleDelta = (to, from) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+  const limitTurn = (delta, degrees) => {
+    const max = degrees * Math.PI / 180;
+    return Math.max(-max, Math.min(max, delta));
+  };
+  let lastTarget = null;
+
+  function aimStrike(root, now) {
+    window.__campusSwordTurn = null;
+    const previous = now - comboAt <= COMBO_RESET_MS ? lastTarget : null;
+    const target = window.__campusSwordTarget?.(root, previous);
+    lastTarget = target?.id ?? null;
+    const yaw = root.rotation.y;
+    if (!target) return yaw;
+    // 原有半角 60°，单剑最多校正 29°，连扇形边缘也不能扫到出招前的身后。
+    const strikeYaw = yaw + limitTurn(angleDelta(target.yaw, yaw), 29);
+    const camera = window.__campusMobKit.camera;
+    const start = camera.rotation.y, pitch = camera.rotation.x;
+    const error = angleDelta(target.yaw, start + Math.PI);
+    const nudge = Math.abs(error) > Math.PI / 2 ? 0 : limitTurn(error * 0.32, 12);
+    let expected = start;
+    // 步行动画本身负责平滑转身。只在起手阶段给出目标方向，镜头仅水平微调。
+    window.__campusSwordTurn = (view, time, reset, facing) => {
+      if (reset || time - now > 280 || Math.abs(view.rotation.x - pitch) > 0.001 ||
+          Math.abs(angleDelta(view.rotation.y, expected)) > 0.001) {
+        window.__campusSwordTurn = null;
+        return facing;
+      }
+      const t = (time - now) / 170;
+      expected = start + nudge * smooth(t);
+      view.rotation.y = expected;
+      if (t >= 1) window.__campusSwordTurn = null;
+      return strikeYaw;
+    };
+    return strikeYaw;
+  }
+
   function attack() {
     if (window.__campusDisclaimerOpen && window.__campusDisclaimerOpen()) return;
     if (window.__campusModeOpen) return;
@@ -1088,6 +1125,7 @@
     if (now - lastAttackAt < COOLDOWN_MS) return;
     const root = ownRoot();
     if (!root) return;
+    const strikeYaw = aimStrike(root, now);
     lastAttackAt = now;
     if (now - comboAt > COMBO_RESET_MS) comboIdx = 0;
     else comboIdx = (comboIdx + 1) % COMBOS.length;
@@ -1095,7 +1133,7 @@
     for (let i = 0; i < pose.length; i++) initialPose[i] = pose[i];
     swingStart = now;
     swordGroup?.userData.glow.material.color.setHex(COMBOS[comboIdx].color);
-    spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
+    spawnSlashFx(strikeYaw, COMBOS[comboIdx]);
     startTrail(comboIdx);
     window.__campusActionAudio?.play("cut" + comboIdx, COMBOS[comboIdx].windup / 1000);
     try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
@@ -1103,7 +1141,7 @@
       const n = ensureNet();
       if (n) {
         // 转身后立刻出剑时，先同步当前朝向，不等下一次移动定时器。
-        window.__campusWorld?.syncMovement?.();
+        window.__campusWorld?.syncMovement?.(strikeYaw);
         n.send(JSON.stringify(["sword"]));
       }
     } catch (e) {}

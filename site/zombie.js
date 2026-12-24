@@ -439,6 +439,38 @@
     return { group: mob.group, actor: stub };
   };
 
+  // 只在出剑时遍历已渲染的姜诗。先按距离与夹角筛选，再对更优候选做视线检测。
+  const assistRange = 3 + 0.45; // 与服务端剑长 + 姜诗碰撞半径一致
+  const frontLimit = Math.cos(78 * Math.PI / 180);
+  window.__campusSwordTarget = function (root, previousId) {
+    const world = window.__campusWorld;
+    if (currentMode !== "jiangshi" || !world?.clearStrikePath || !world.isWalking() || world.firstPerson ||
+        world.isCarMode?.() || !root.visible) return null;
+    const p = root.position, yaw = root.rotation.y;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    let best = null, bestScore = Infinity;
+    for (const [id, mob] of mobs) {
+      const group = mob.group;
+      if (mob.dead || !group.visible || !group.parent) continue;
+      const q = group.position;
+      const dx = q.x - p.x, dz = q.z - p.z;
+      const distanceSq = dx * dx + dz * dz;
+      if (distanceSq < 0.0025 || distanceSq > assistRange ** 2 || Math.abs(q.y + 0.7 - p.y) > 2.6) continue;
+      const distance = Math.sqrt(distanceSq);
+      const facing = (dx * fx + dz * fz) / distance;
+      if (facing < frontLimit) continue;
+      const screen = world.project(q.x, q.y + 0.75, q.z);
+      if (!screen?.visible || screen.x < 0 || screen.x > innerWidth || screen.y < 0 || screen.y > innerHeight) continue;
+      // 正前方、近身和画面中心优先，连招时保留原目标，明显转向仍能换敌。
+      const offCenter = Math.abs(screen.x / innerWidth - 0.5);
+      const score = distance / assistRange + 0.85 * (1 - facing) + offCenter - (previousId === id ? 0.34 : 0);
+      if (score >= bestScore || !world.clearStrikePath(p, q)) continue;
+      bestScore = score;
+      best = { id, yaw: Math.atan2(dx, dz) };
+    }
+    return best;
+  };
+
   window.__campusZombieStats = function () {
     return {
       count: mobs.size,
@@ -669,27 +701,132 @@
 
   // ────────── 模式 HUD ──────────
   const CSS = `
-  #jsHud{position:fixed;left:12px;top:12px;z-index:60;display:none;flex-direction:column;gap:4px;
-    padding:9px 12px;border-radius:12px;background:linear-gradient(160deg,rgba(38,20,62,.88),rgba(18,12,32,.88));
-    border:1px solid rgba(196,140,255,.45);color:#f3e8ff;font:600 12px/1.25 "Microsoft YaHei UI","PingFang SC",sans-serif;
-    box-shadow:0 6px 18px rgba(0,0,0,.35);pointer-events:none;max-width:230px}
-  body.mode-jiangshi #jsHud{display:flex}
-  #jsHud .js-title{font:800 14px/1.2 "Microsoft YaHei UI","PingFang SC",sans-serif;color:#e9d5ff;letter-spacing:.5px}
-  #jsHud .js-line{display:flex;gap:10px}
-  #jsHud .js-line b{color:#ffd166;font-weight:800}
-  #jsHud .js-tip{font-weight:500;font-size:11px;color:#cbb6e6}
-  #jsHud .js-board{display:none;flex-direction:column;gap:2px;margin-top:2px;padding-top:5px;
-    border-top:1px dashed rgba(196,140,255,.35);font-weight:500}
-  #jsHud .js-board.show{display:flex}
-  #jsHud .js-board .js-row{display:flex;justify-content:space-between;gap:12px;font-size:11px;color:#e9d5ff}
-  #jsHud .js-board .js-row span:last-child{color:#ffd166}
-  @media (max-width:720px){
-    #jsHud{left:8px;top:auto;bottom:150px;padding:7px 9px;font-size:11px;max-width:180px}
-    #jsHud .js-title{font-size:12px}
+  #jsHud{display:none;position:fixed;z-index:6;right:14px;top:70px;align-items:center;gap:10px;
+    height:38px;padding:0 13px;border-radius:14px;border:1px solid #d1b4ff73;
+    background:linear-gradient(120deg,#35244ef5,#211a36ed);color:#f0e6ff;box-shadow:0 3px 12px #14112640;
+    font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+  body.mode-jiangshi.walking #jsHud{display:flex}
+  #jsHud b{color:#ffda79;font-size:15px}
+  #jsHud span+span{border-left:1px solid #ffffff38;padding-left:10px}
+  #jsHud svg{width:16px;height:16px;color:#ffda79}
+  #jsHud:active{scale:.97}
+  @media (orientation:portrait){
+    body.touchMode #jsHud{display:none}
   }
-  /* 竖屏（手机竖屏）不显示左侧统计栏，信息移入「我的奶娃」菜单的「姜诗」子项 */
-  @media (orientation: portrait){
-    body.touchMode #jsHud{display:none!important}
+
+  /* 横屏战斗。地图和统计共用右上角，地图展开时沿用全屏布局。 */
+  @media (orientation:landscape){
+    body.touchMode.mode-jiangshi{
+      --js-sword:clamp(68px,20vh,88px);
+      --js-jump:clamp(58px,16vh,72px);
+      --js-item:clamp(46px,13vh,56px);
+      --js-right:calc(var(--rightEdge) + clamp(6px,2vw,28px));
+      --js-bottom:calc(var(--bottomEdge) + clamp(10px,4vh,32px));
+    }
+    body.touchMode.mode-jiangshi #jsHud{
+      right:var(--rightEdge);top:calc(var(--topEdge) + 2px);height:40px;
+    }
+    body.touchMode.mode-jiangshi #touchBar button{padding:0 9px}
+    body.touchMode.mode-jiangshi #touchBar :is(#touchChat,#touchAvatarTop){
+      font-size:0;gap:0;min-width:42px
+    }
+    body.touchMode.mode-jiangshi #touchBar svg{width:19px;height:19px}
+    body.touchMode.mode-jiangshi #touchBar #unread{font-size:11px}
+    body.touchMode.mode-jiangshi #tourBox.map-only:not(.map-expanded):not([hidden]){
+      display:block;top:var(--panelTop)!important
+    }
+    body.touchMode.mode-jiangshi #tourBox.map-only:not(.map-expanded) #tourMap{
+      width:min(130px,24vh,calc(var(--js-right) - var(--rightEdge) + var(--js-sword)),calc((100dvh - var(--panelTop) - var(--js-bottom) - var(--js-sword) - 36px) * .6))!important
+    }
+    /* 自身血量固定在顶栏空隙，近身时不再压住敌方头顶血条。 */
+    body.touchMode.mode-jiangshi #campus-hp{
+      left:calc((100vw + var(--leftEdge) - var(--rightEdge)) / 2 + 64px)!important;
+      top:calc(var(--topEdge) + 35px)!important;gap:5px;padding:4px 9px;font-size:12px;
+    }
+    body.touchMode.mode-jiangshi #campus-hp .hp-track{width:clamp(54px,calc(100vw - var(--leftEdge) - var(--rightEdge) - 565px),148px)}
+    body.mode-jiangshi #chatOverlay{top:calc(100% + 21px);max-width:min(30vw,360px);font-size:12px}
+    body.mode-jiangshi #chatOverlay p{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    body.mode-jiangshi #chatOverlay p:not(:nth-last-child(-n+3)){display:none}
+    body.touchMode.mode-jiangshi:has(#touchLocation:not([hidden])) #chatOverlay{top:calc(100% + 52px)}
+    body.mode-jiangshi #status-hud{z-index:2}
+    body.touchMode.mode-jiangshi #touchLocation{top:calc(var(--panelTop) + 18px);max-width:28vw}
+    body.touchMode.mode-jiangshi #status-hud{max-width:32vw;overflow:hidden}
+    /* 挥剑靠右，跳跃靠下，两颗道具键沿左上弧线排列。手动拖动后沿用玩家位置。 */
+    body.touchMode.mode-jiangshi #sword-touch-btn{
+      right:var(--js-right);bottom:calc(var(--js-bottom) + 20px);z-index:5;
+      width:var(--js-sword);height:var(--js-sword);font-size:36px;padding:0;
+      box-shadow:0 0 0 4px #34102055,0 4px 16px #24101a59,inset 0 2px 6px #fff4
+    }
+    body.touchMode.mode-jiangshi:not(.walking) #sword-touch-btn{display:none}
+    body.touchMode.mode-jiangshi #touchJump{
+      width:var(--js-jump);bottom:var(--js-bottom);right:calc(var(--js-right) + var(--js-sword) + 14px);
+      font-size:12px
+    }
+    body.touchMode.mode-jiangshi #touchJump svg{width:25px;height:25px}
+    body.touchMode.mode-jiangshi #fc-touch-dock{
+      --fc-touch-size:var(--js-item)!important;flex-direction:row;gap:12px
+    }
+    body.touchMode.mode-jiangshi #fc-touch-dock:not(.prop-dock-custom){
+      width:calc(2 * var(--js-item) + 12px);justify-content:space-between;
+      right:calc(var(--js-right) + var(--js-sword) + 14px)!important;
+      bottom:calc(var(--js-bottom) + var(--js-jump) + 14px)!important
+    }
+    body.touchMode.mode-jiangshi #fc-touch-dock:not(.prop-dock-custom) #gas-touch{margin-left:auto}
+    body.touchMode.mode-jiangshi #fc-touch-dock:not(.prop-dock-custom) #firecracker-touch{
+      translate:calc(var(--js-item) - var(--js-jump)) 26px
+    }
+
+    /* 桌面端上方两排分别放校园工具和战斗工具，底部给组队、性能留独立位置。 */
+    body.mode-jiangshi.walking:not(.touchMode) :is(#walkHeader,#walkExit,#campusLive,#walkPanel){scale:1}
+    body.mode-jiangshi.walking:not(.touchMode) :is(#walkHeader,#walkExit){
+      top:12px;height:46px;padding:4px 8px;gap:5px;width:auto
+    }
+    body.mode-jiangshi.walking:not(.touchMode) #walkHeader{left:14px;max-width:39vw}
+    body.mode-jiangshi.walking:not(.touchMode) :is(.wHelp,.wMark,#walkHeader small){display:none}
+    body.mode-jiangshi.walking:not(.touchMode) #stairPick{max-width:20vw;font-size:13px;margin:0}
+    body.mode-jiangshi.walking:not(.touchMode) #wNow strong{font-size:13px}
+    body.mode-jiangshi.walking:not(.touchMode) #walkState{max-width:14vw}
+    body.mode-jiangshi.walking:not(.touchMode) #walkExit{left:auto;right:14px}
+    body.mode-jiangshi.walking:not(.touchMode) #walkExit :is(button,select){padding:6px 9px;font-size:13px}
+    body.mode-jiangshi.walking:not(.touchMode) #campusLive{left:14px;top:70px}
+    body.mode-jiangshi.walking:not(.touchMode) #campusLive .bar{max-width:calc(100vw - 232px)}
+    body.mode-jiangshi.walking:not(.touchMode) #tourBox.map-only:not(.map-expanded){top:120px!important;right:14px!important}
+    body.mode-jiangshi.walking:not(.touchMode) #tourBox.map-only:not(.map-expanded) #tourMap{width:min(190px,24vh,16vw)!important}
+    body.mode-jiangshi.walking:not(.touchMode) #team-fab{left:14px;bottom:48px;padding:8px 15px;z-index:4}
+    body.mode-jiangshi.walking:not(.touchMode) #meter{left:14px;top:auto;bottom:8px}
+    body.mode-jiangshi.walking:not(.touchMode) #downloadAssets{left:104px;bottom:9px}
+    body.mode-jiangshi.walking:not(.touchMode) #walkPanel{
+      left:50%!important;max-width:calc(100vw - 290px);bottom:44px;padding:6px;flex-flow:row wrap;justify-content:center
+    }
+    body.mode-jiangshi.walking:not(.touchMode):has(#tourBox.map-only) #walkPanel{display:flex}
+    body.mode-jiangshi.walking:not(.touchMode) #characterActions{position:static}
+    body.mode-jiangshi.walking:not(.touchMode) #campus-hp{top:146px!important;left:50%!important}
+  }
+  @media (orientation:landscape) and (max-width:900px){
+    body.mode-jiangshi.walking:not(.touchMode) #campusLive .bar button{padding-inline:6px;gap:4px}
+    body.mode-jiangshi.walking:not(.touchMode) #walkExit :is(button,select){padding-inline:5px;font-size:12px}
+    body.mode-jiangshi.walking:not(.touchMode) #warp{max-width:90px}
+    body.mode-jiangshi.walking:not(.touchMode) #credit{font-size:10px}
+  }
+  @media (orientation:landscape) and (max-width:720px){
+    body.touchMode.mode-jiangshi #touchBar :is(#touchMore,#touchNav){font-size:0;gap:0;min-width:42px}
+    body.touchMode.mode-jiangshi #touchNav span{font-size:16px}
+    body.touchMode.mode-jiangshi #jsHud{font-size:12px;padding:0 9px;gap:6px}
+    body.touchMode.mode-jiangshi #jsHud span+span{padding-left:6px}
+    body.touchMode.mode-jiangshi #status-hud span:nth-child(n+4){display:none}
+    body.touchMode.mode-jiangshi #campus-hp{
+      top:calc(var(--panelTop) + 24px)!important;left:50%!important
+    }
+    body.touchMode.mode-jiangshi #campus-hp .hp-track{width:17vw}
+    body.touchMode.mode-jiangshi #chatOverlay{font-size:11px}
+    body.touchMode.mode-jiangshi #chatOverlay p:not(:last-child){display:none}
+  }
+  @media (orientation:landscape) and (max-width:500px){
+    body.touchMode.mode-jiangshi #touchBar button{padding:0 5px;min-width:35px}
+    body.touchMode.mode-jiangshi #jsHud svg{display:none}
+  }
+  @media (orientation:landscape) and (min-width:1260px){
+    body.mode-jiangshi.walking:not(.touchMode) #campus-hp{top:50px!important;left:calc(50% - 76px)!important}
   }
   #jiangshi{padding:2px 0}
   #jiangshi .js-tab-title{font-weight:800;font-size:15px;color:#173e42;margin:2px 0 8px}
@@ -723,13 +860,30 @@
     style.id = "jsHudStyle";
     style.textContent = CSS;
     document.head.appendChild(style);
-    const el = document.createElement("div");
+    const el = document.createElement("button");
     el.id = "jsHud";
+    el.type = "button";
+    el.title = "查看姜诗击败榜";
+    el.setAttribute("aria-controls", "jiangshi");
     el.innerHTML =
-      '<div class="js-title">🧟 姜诗模式</div>' +
-      '<div class="js-line"><span>剩余姜诗 <b id="jsAlive">0</b></span><span>我击败 <b id="jsMyKills">0</b></span></div>' +
-      '<div class="js-tip">鞭炮 / 未名气体 / 挥剑可击败姜诗得积分</div>' +
-      '<div class="js-board" id="jsBoard"></div>';
+      '<span>剩余 <b id="jsAlive">0</b></span><span>我击败 <b id="jsMyKills">0</b></span>' +
+      '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true">' +
+      '<path d="M2 17V9h5v8m0 0V3h6v14m0 0v-5h5v5H2Z"/></svg>';
+    // 复用「我的奶娃」内的榜单和面板关闭逻辑，避免两份榜单覆盖其他菜单。
+    el.addEventListener("pointerdown", (event) => event.stopPropagation());
+    el.addEventListener("click", () => {
+      if (!injectJiangshiTab()) return;
+      const card = document.getElementById("liveCard");
+      if (!card.hidden && !document.getElementById("jiangshi").hidden) {
+        document.getElementById("closeLive").click();
+        return;
+      }
+      if (card.hidden) {
+        const touch = document.body.classList.contains("touchMode");
+        document.getElementById(touch ? "touchAvatarTop" : "lookBtn")?.click();
+      }
+      document.getElementById("jsTabBtn").click();
+    });
     document.body.appendChild(el);
   }
 
@@ -755,20 +909,8 @@
     }
     const aliveEl = document.getElementById("jsAlive");
     const meEl = document.getElementById("jsMyKills");
-    const boardEl = document.getElementById("jsBoard");
-    if (aliveEl && meEl && boardEl) {
-      aliveEl.textContent = aliveText;
-      meEl.textContent = String(myKills);
-      if (kills.length) {
-        boardEl.classList.add("show");
-        boardEl.innerHTML = kills.slice(0, 5).map((row, i) =>
-          '<div class="js-row"><span>' + (i + 1) + ". " + escapeHtml(String(row[0] || "")) +
-          "</span><span>" + (Number(row[1]) || 0) + " 击败</span></div>"
-        ).join("");
-      } else {
-        boardEl.classList.remove("show");
-      }
-    }
+    if (aliveEl) aliveEl.textContent = aliveText;
+    if (meEl) meEl.textContent = String(myKills);
     const tabAlive = document.getElementById("jsTabAlive");
     const tabMe = document.getElementById("jsTabMyKills");
     const tabBoard = document.getElementById("jsTabBoard");
