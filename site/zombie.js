@@ -802,11 +802,21 @@
     body.mode-jiangshi.walking:not(.touchMode) #characterActions{position:static}
     body.mode-jiangshi.walking:not(.touchMode) #campus-hp{top:146px!important;left:50%!important}
   }
+  @media (orientation:landscape) and (max-width:960px){
+    body.mode-jiangshi.walking:not(.touchMode):has(#liveCard:not([hidden])) #campus-hp{left:calc(50% + 100px)!important}
+  }
   @media (orientation:landscape) and (max-width:900px){
     body.mode-jiangshi.walking:not(.touchMode) #campusLive .bar button{padding-inline:6px;gap:4px}
     body.mode-jiangshi.walking:not(.touchMode) #walkExit :is(button,select){padding-inline:5px;font-size:12px}
     body.mode-jiangshi.walking:not(.touchMode) #warp{max-width:90px}
     body.mode-jiangshi.walking:not(.touchMode) #credit{font-size:10px}
+  }
+  @media (orientation:landscape) and (max-width:800px){
+    body.touchMode.mode-jiangshi #campus-hp{
+      top:calc(var(--panelTop) + 24px)!important;left:50%!important
+    }
+    body.touchMode.mode-jiangshi #campus-hp .hp-track{width:17vw}
+    body.touchMode.mode-jiangshi:has(:is(#liveCard,#touchMenu):not([hidden])) #campus-hp{visibility:hidden}
   }
   @media (orientation:landscape) and (max-width:720px){
     body.touchMode.mode-jiangshi #touchBar :is(#touchMore,#touchNav){font-size:0;gap:0;min-width:42px}
@@ -814,10 +824,6 @@
     body.touchMode.mode-jiangshi #jsHud{font-size:12px;padding:0 9px;gap:6px}
     body.touchMode.mode-jiangshi #jsHud span+span{padding-left:6px}
     body.touchMode.mode-jiangshi #status-hud span:nth-child(n+4){display:none}
-    body.touchMode.mode-jiangshi #campus-hp{
-      top:calc(var(--panelTop) + 24px)!important;left:50%!important
-    }
-    body.touchMode.mode-jiangshi #campus-hp .hp-track{width:17vw}
     body.touchMode.mode-jiangshi #chatOverlay{font-size:11px}
     body.touchMode.mode-jiangshi #chatOverlay p:not(:last-child){display:none}
   }

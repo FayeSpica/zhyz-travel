@@ -223,6 +223,10 @@
   #fc-touch-dock.prop-dock-custom{left:var(--dock-x)!important;top:var(--dock-y)!important;right:auto!important;bottom:auto!important}
   #fc-touch-dock.prop-dock-dragging .fc-launch{transform:none!important;opacity:.92}
   #fc-touch-dock.prop-dock-dragging{filter:drop-shadow(0 0 10px #ffe28a);}
+  body.touchMode #touchMenu .touchTitle #touchFullscreen{
+    margin:0 8px 0 auto;padding-inline:12px;background:#087366;color:white
+  }
+  #touchFullscreenHint{margin:8px 0;padding:8px 10px;border-radius:9px;background:#eef6f5;font-size:13px;line-height:1.6}
   #touchPropsMenu{margin:10px 0 0;padding:9px 11px;border-radius:11px;background:#eef6f5;border:1px solid #d3e4e1;color:#163a41;font-size:13px}
   #touchPropsMenu summary{cursor:pointer;font-weight:700;list-style:none;display:flex;align-items:center;justify-content:space-between;user-select:none;white-space:nowrap}
   #touchPropsMenu summary::-webkit-details-marker{display:none}
@@ -248,10 +252,68 @@
     document.head.appendChild(style);
   }
 
+  // 在用户点击的同一事件内请求整个页面全屏，让画布、触控键和弹窗一起显示。
+  function addFullscreenToggle(menu) {
+    const close = menu.querySelector("#touchClose");
+    if (!close || navigator.standalone || matchMedia("(display-mode: standalone)").matches) return;
+    const root = document.documentElement;
+    const button = document.createElement("button");
+    button.id = "touchFullscreen";
+    button.type = "button";
+    button.innerHTML = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path/></svg><span></span>';
+    close.before(button);
+    const hint = document.createElement("p");
+    hint.id = "touchFullscreenHint";
+    hint.setAttribute("role", "status");
+    hint.hidden = true;
+    close.parentElement.after(hint);
+
+    const active = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+    function refresh() {
+      const full = active();
+      button.querySelector("span").textContent = full ? "退出全屏" : "全屏";
+      button.querySelector("path").setAttribute("d", full
+        ? "M3 9h6V3m6 0v6h6M3 15h6v6m6 0v-6h6"
+        : "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6");
+      hint.hidden = true;
+    }
+    function explain() {
+      const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+        (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+      hint.textContent = active() ? "请使用浏览器的退出全屏按钮或返回手势。"
+        : ios ? "当前浏览器无法直接全屏。请用 Safari 打开，点「分享」→「添加到主屏幕」，再从主屏幕启动。"
+        : "浏览器未允许全屏。请在系统浏览器中打开游戏，再点「全屏」。";
+      hint.hidden = false;
+    }
+    button.addEventListener("click", async () => {
+      try {
+        if (active()) {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen;
+          await exit.call(document);
+        } else if (root.requestFullscreen && document.fullscreenEnabled !== false) {
+          await root.requestFullscreen({ navigationUI: "hide" });
+        } else if (root.webkitRequestFullscreen && document.webkitFullscreenEnabled !== false) {
+          await root.webkitRequestFullscreen();
+        } else explain();
+      } catch (_) { explain(); }
+    });
+    function changed() {
+      refresh();
+      if (active() && !menu.hidden) close.click();
+    }
+    for (const prefix of ["", "webkit"]) {
+      document.addEventListener(prefix + "fullscreenchange", changed);
+      document.addEventListener(prefix + "fullscreenerror", explain);
+    }
+    document.getElementById("touchMore")?.addEventListener("click", refresh);
+    refresh();
+  }
+
   function injectMenu() {
     const menu = document.getElementById("touchMenu");
     if (!menu || document.getElementById("touchPropsMenu")) return false;
     ensureStyle();
+    addFullscreenToggle(menu);
     const details = document.createElement("details");
     details.id = "touchPropsMenu";
     let inner = "<summary>🎒 道具显示</summary><div class=\"tp-list\">";
