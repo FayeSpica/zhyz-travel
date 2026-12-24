@@ -159,6 +159,12 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.s["shots"])
         self.assertEqual(z["hp"], z["max_hp"] - df.GUNS[0][2])
 
+    async def test_start_immediately_after_build(self):
+        await self.cmd("df_build", [-106.4, 0.08, -183.6], 0, 0)
+        self.assertGreater(self.p.mode_stats["action"], self.now)
+        await self.m.handle_command(self.h, self.r, self.p, ["df_start"])
+        self.assertEqual(self.s["phase"], "fight")
+
     async def test_free_placement(self):
         self.h._send_text = AsyncMock()
         outdoor = [-106.4, 0.08, -183.6]
@@ -458,3 +464,231 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.s["phase"], "break")
             self.assertEqual(self.s["hp"], 95 if wave % 5 == 0 else 80)
         self.assertGreater(self.s["serial"], 8000)
+
+    async def test_buy_and_swap_preserves_magazines(self):
+        stats = self.p.mode_stats
+        self.assertFalse(df.status(self.r)["unlimited"])
+        self.h._send_text = AsyncMock()
+        await self.cmd("df_buy", 0, 6)
+        self.assertEqual(self.s["cash"], 0)
+        self.assertEqual(
+            json.loads(self.h._send_text.call_args.args[1]), ["df_loadout", [6, 1, 2, 3, 4], [0, 1, 2, 6]]
+        )
+        await self.cmd("df_buy", 1, 5)
+        self.assertEqual(json.loads(self.h._send_text.call_args.args[1]), ["df_error", "补给不足"])
+        self.assertEqual(stats["gun"], 6)
+        self.assertNotIn(5, stats["owned"])
+        put(self.p, df.ROAD[-2])
+        ray = sight(self.p, df.ROAD[-1])
+        await self.cmd("df_fire", *ray)
+        await self.cmd("df_reload")
+        await self.cmd("df_buy", 0, 0)
+        self.assertNotIn("loading", stats)
+        await self.advance(df.RELOAD[6] + 0.1)
+        await self.cmd("df_gun", 6)  # Owned but no longer equipped.
+        self.assertEqual(stats["gun"], 0)
+        await self.cmd("df_buy", 1, 6)
+        await self.cmd("df_buy", 2, 6)
+        self.assertEqual(stats["loadout"], [0, 2, 6, 3, 4])
+        self.assertEqual(stats["owned"], [0, 1, 2, 6])
+        self.assertEqual(stats["ammo"][6], df.CAPACITY[6] - 1)
+        self.assertEqual(stats["gun"], 6)
+        self.assertEqual(self.s["cash"], 0)
+
+    async def test_buy_validation(self):
+        stats = self.p.mode_stats
+        for args in (
+            (),
+            (1,),
+            (0, 5, 0),
+            (-1, 5),
+            (3, 5),
+            (False, 5),
+            ("1", 5),
+            (1, -1),
+            (1, 10),
+            (1, True),
+            (1, "5"),
+            (1, 5.0),
+            (1, df.SWORD),
+            (1, df.GRENADE),
+        ):
+            with self.subTest(args=args):
+                await self.cmd("df_buy", *args)
+                self.assertEqual(stats["loadout"], [0, 1, 2, 3, 4])
+                self.assertEqual(stats["owned"], [0, 1, 2])
+                self.assertEqual(self.s["cash"], 150)
+        await self.cmd("df_gun", 5)
+        self.s["phase"] = "lost"
+        await self.cmd("df_buy", 0, 5)
+        self.assertEqual(stats["gun"], 0)
+        self.assertEqual(self.s["cash"], 150)
+
+    async def test_unlimited_supply_keeps_placement_and_upgrade_limits(self):
+        self.r.unlimited = True
+        self.s["phase"] = "lost"
+        await self.cmd("df_reset")
+        self.s = self.r.mode_state
+        self.assertTrue(df.status(self.r)["unlimited"])
+        self.s["cash"] = 0
+        point = [-106.4, 0.08, -183.6]
+        await self.cmd("df_build", point, 4, 0)
+        await self.cmd("df_build", point, 5, 0)
+        await self.cmd("df_build", 0, 4, 1)
+        await self.cmd("df_build", 0, 4, 1)
+        self.assertEqual(df.status(self.r)["towers"], [[0, 4, 2, point]])
+        await self.cmd("df_build", 0, 4, 2)
+        await self.cmd("df_build", 0, 4, 3)
+        self.assertEqual(df.status(self.r)["towers"], [[0, 4, 3, point]])
+        for x in range(-121, -90, 4):
+            for z in range(-225, -197, 4):
+                await self.cmd("df_build", [x, 2.18, z], 14, 0)
+        self.assertEqual(len(self.s["towers"]), df.MAX_TOWERS)
+        self.assertEqual(self.s["cash"], 0)
+
+    def targets(self, *positions):
+        # Fixed (x, z) in combat metres. First target leads on the route.
+        self.r.zombies.clear()
+        self.s.update(phase="fight", wave=1, scale=1, left=len(positions))
+        for i, (x, z) in enumerate(positions):
+            df.spawn(self.r)
+            self.r.zombies[-1].update(
+                type="infected", lane=0, d=100 - i, x=x * df.UNIT, y=0, z=z * df.UNIT, hp=1000, max_hp=1000
+            )
+        return self.r.zombies
+
+    async def test_specialist_guns(self):
+        put(self.p, [0, 0, 0])
+        self.s.update(unlimited=True, cash=0)
+        stats = self.p.mode_stats
+        # Each case gives gun, ray length, positions and expected damage in spawn order.
+        cases = [
+            (5, 180, [(0, 12), (0, 10)], [0, 26]),
+            (5, 180, [(0, 100)], [0]),
+            (6, 180, [(0, 100), (0, 105)], [285, 0]),
+            (7, 180, [(0, 17)], [21]),
+            (7, 180, [(0, 19)], [12]),
+            (7, 180, [(0, 42)], [0]),
+            (8, 180, [(0, 8), (2, 8), (6, 8)], [52, 31, 0]),
+            (8, 180, [(2, 57)], [0]),  # No explosion at the end of a miss.
+            (8, 56 * df.UNIT, [(2, 57)], [31]),  # Wall impact.
+            (9, 180, [(0, 18), (0, 10), (0, 14), (0, 16), (0, 12)], [0, 230, 230, 230, 230]),
+            (9, 11 * df.UNIT, [(0, 10), (0, 14)], [230, 0]),
+        ]
+        for gun, limit, positions, expected in cases:
+            with self.subTest(gun=gun, positions=positions, limit=limit):
+                self.now += 2
+                mobs = self.targets(*positions)
+                await self.cmd("df_buy", 0, gun)
+                self.h.broadcast_fun = AsyncMock()
+                before = stats["ammo"][gun]
+                for _ in range(2):  # A second click within cooldown is ignored.
+                    await self.cmd("df_fire", 0, 1.2, 0, 0, 0, 1, limit)
+                self.assertEqual(stats["ammo"][gun], before - 1)
+                self.assertEqual([1000 - z["hp"] for z in mobs], expected)
+                shot = self.h.broadcast_fun.call_args.args[0]
+                self.assertEqual(shot[:3], ["df_shot", self.p.id, gun + 10])
+                if gun == 9 and len(positions) == 5:
+                    self.assertAlmostEqual(shot[4][2] / df.UNIT, 16, delta=0.5)
+        self.assertEqual(self.s["cash"], 0)
+
+    def arm_tower(self, kind, pos=(0, 0, 0)):
+        self.s["towers"] = {0: {"kind": kind, "pos": pos, "level": 1, "ready": 0}}
+
+    async def test_tower_targeting(self):
+        # Route leader is first. Targets are deliberately not sorted by proximity to the tower.
+        for kind, positions, roles, affected in [
+            (0, [(0, 18), (0, 4)], {}, [0]),
+            (1, [(0, 4), (0, 7), (0, 20)], {1: "scout"}, [0, 1]),
+            (2, [(0, 8), (0, 13), (0, 15)], {}, [0, 1]),
+            (3, [(0, 5), (0, 35)], {1: "scout"}, [1]),
+            (4, [(0, 5), (0, 45), (0, 25)], {}, [1]),
+            (5, [(0, 6), (2, 8), (7, 1), (0, -8), (0, 16)], {}, [0, 1]),
+            (6, [(0, 2), (0, 16), (0, 9), (0, 20)], {}, [0, 1, 2]),
+            (6, [(0, 2), (0, 18)], {}, [0]),
+            (7, [(0, 8), (0, 9), (0, 17), (0, 19)], {}, [1, 2]),
+            (12, [(0, 4), (0, 9)], {1: "brute"}, [1]),
+            (12, [(0, 4), (0, 9)], {1: "brood"}, [1]),
+            (12, [(0, 4)], {}, [0]),
+            (13, [(0, 20), (0, 8), (0, 24), (0, 2)], {}, [0, 1, 2]),
+            (14, [(0, 2), (0, 3), (0, 5)], {0: "scout"}, [1]),
+        ]:
+            with self.subTest(tower=kind, roles=roles, positions=positions):
+                mobs = self.targets(*positions)
+                for i, role in roles.items():
+                    mobs[i]["type"] = role
+                if kind == 4:
+                    mobs[1].update(hp=1500, max_hp=1500)
+                self.arm_tower(kind)
+                self.h.broadcast_fun = AsyncMock()
+                await df.fire_towers(self.h, self.r, self.s)
+                await df.fire_towers(self.h, self.r, self.s)  # Cooldown.
+                power = df.TOWERS[kind][3]
+                if kind == 12 and roles:
+                    power *= 2.5
+                self.assertEqual(
+                    [m["max_hp"] - m["hp"] for m in mobs],
+                    [power if i in affected else 0 for i in range(len(mobs))],
+                )
+                if kind == 1:
+                    self.assertEqual([m["slow"] > 0 for m in mobs], [True, False, False])
+                shots = [c.args[0] for c in self.h.broadcast_fun.call_args_list if c.args[0][0] == "df_shot"]
+                self.assertEqual(len(shots), 1)
+                self.assertEqual(shots[0][1], -1)
+                self.assertEqual(shots[0][4], df.position(mobs[affected[0]]))
+                if kind in (6, 13) and len(affected) == 3:
+                    order = (2, 1) if kind == 6 else (1, 2)
+                    self.assertEqual(shots[0][7], [df.position(mobs[i]) for i in order])
+
+    async def test_tower_heat_and_target_lock(self):
+        for kind in (8, 9):
+            with self.subTest(tower=kind):
+                first, second = self.targets((0, 6), (0, 7))
+                self.arm_tower(kind)
+                _, _, delay, power = df.TOWERS[kind]
+                await df.fire_towers(self.h, self.r, self.s)
+                self.assertEqual(first["hp"], 1000 - power)
+                self.s["clock"] += delay
+                await df.fire_towers(self.h, self.r, self.s)
+                self.assertLess(first["hp"], 1000 - 2 * power)
+                first["z"] = 100
+                self.s["clock"] += delay
+                await df.fire_towers(self.h, self.r, self.s)
+                if kind == 8:  # Heat carries over, but a target lock must be rebuilt.
+                    self.assertLess(second["hp"], 1000 - power)
+                else:
+                    self.assertEqual(second["hp"], 1000 - power)
+                second["z"] = 100
+                self.s["clock"] += delay
+                await df.fire_towers(self.h, self.r, self.s)
+                before = second["hp"]
+                second["z"] = 7
+                self.s["clock"] += 1
+                await df.fire_towers(self.h, self.r, self.s)
+                self.assertEqual(before - second["hp"], power)
+
+    async def test_jam_freezes_movement_temporarily(self):
+        mob, boss = self.targets((0, 3), (0, 4))
+        boss.update(type="brood", boss=True)
+        self.arm_tower(10)
+        await df.fire_towers(self.h, self.r, self.s)
+        await self.advance(0.4)
+        self.assertEqual(mob["d"], 100)
+        self.assertGreater(boss["d"], 99)
+        await self.advance(0.2)
+        self.assertGreater(mob["d"], 100)
+
+    async def test_poison_interval_expiry_and_kill_credit(self):
+        main, weak, far = self.targets((0, 4), (0, 6), (0, 14))
+        power = df.TOWERS[11][3]
+        weak["hp"] = power * 2
+        self.arm_tower(11)
+        await df.fire_towers(self.h, self.r, self.s)
+        main["z"] = far["z"] = 100  # Leave range before the next volley.
+        for clock, hits in [(0.49, 1), (0.5, 2), (0.99, 2), (1, 3), (1.5, 4), (2, 5), (2.51, 5)]:
+            self.s["clock"] = clock
+            await df.fire_towers(self.h, self.r, self.s)
+            self.assertEqual(main["hp"], 1000 - power * hits)
+        self.assertTrue(weak["dead"])
+        self.assertEqual(self.s["kills"], 1)
+        self.assertEqual(far["hp"], 1000)

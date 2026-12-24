@@ -20,6 +20,7 @@ window.__initRenderQuality = function (renderer, redraw) {
       reset();
     }
   }
+  let siegeActive = false;
   let ratio = 0, width = 0, height = 0, dpr = 0;
 
   function apply() {
@@ -28,9 +29,13 @@ window.__initRenderQuality = function (renderer, redraw) {
     dpr = devicePixelRatio || 1;
     const base = Math.min(dpr, touch ? 1.25 : 1.65);
     // 为大屏设置像素预算，避免窗口拖到 Retina 屏幕后继续沿用旧 DPR。
-    const budget = level === 1 ? 2400000 : 1550000;
+    siegeActive = !!window.__defense?.active;
+    const combat = siegeActive && level >= 2;
+    const budget = combat ? (level === 3 ? 660000 : 1100000) : level === 1 ? 2400000 : 1550000;
+    const cap = combat && level === 3 ? .82 : level === 1 ? 1.22 : 1;
+    document.body?.classList.toggle("siege-low", combat);
     const next = !level ? base : Math.min(base, Math.max(.75, Math.min(
-      level === 1 ? 1.22 : 1, Math.sqrt(budget / Math.max(1, width * height))
+      cap, Math.sqrt(budget / Math.max(1, width * height))
     )));
     if (next !== ratio) {
       ratio = next;
@@ -66,17 +71,18 @@ window.__initRenderQuality = function (renderer, redraw) {
     // 仅在持续严重掉帧时缩短步行远景。全景、剖视、自由飞行和战斗判定保持原样。
     view(camera, fog, walking, night, tier) {
       const near = walking && tier === 3;
-      const far = near ? 165 : 4500;
+      // Keep the longest sight line (110 m plus the camera offset) visible.
+      const far = near ? 165 : walking && siegeActive && tier === 2 ? 215 : 4500;
       if (camera.far !== far) {
         camera.far = far;
         camera.updateProjectionMatrix();
       }
       const siege = walking && window.__defense?.active;
-      fog.density = siege ? .013 : near ? .0105 : night ? .00345 : .0025;
+      fog.density = siege ? .013 - .006 * (window.__defenseADS?.amount || 0) : near ? .0105 : night ? .00345 : .0025;
       if (siege) fog.color.setHex(night ? 0x192535 : 0x637987);
     },
     frame(active, section) {
-      if (width !== innerWidth || height !== innerHeight || dpr !== devicePixelRatio) {
+      if (siegeActive !== !!window.__defense?.active || width !== innerWidth || height !== innerHeight || dpr !== devicePixelRatio) {
         reset();
         apply();
       }

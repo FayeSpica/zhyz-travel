@@ -113,7 +113,35 @@
     [[.181,.056,.64,.32], [2.401,.034,.77,.35,.078], [0,.056,1.06,.26,.08]], // 拉栓
     [[.254,.038,.77,.27], [1.54,.185,.89,.50,.021]], // 拔环投掷
     [[2.401,.018,1.22,.26]], // 空仓
-    [[.253,.049,.53,.22], [2.401,.023,.86,.21,.052]] // 切换武器
+    [[.253,.049,.53,.22], [2.401,.023,.86,.21,.052]], // 切换武器
+    null, null, null, null, // 11–14 reserved. Rifle effects have separate IDs on the wire.
+    [[.181,.094,.83,.60], [1.291,.122,1.22,.54,.004], [0,.041,1.21,.24,.047]], // 步枪
+    [[0,.119,.75,.72], [1.29,.54,.92,.76,.006], [.321,.39,.86,.48,.031],
+      [.253,.052,.54,.31,.44], [2.401,.033,.73,.30,.56]], // 狙击 · 回响和拉栓
+    [[0,.071,1.21,.58], [.321,.098,1.78,.46,.004]], // 冲锋枪 · 短点射
+    [[.85,.36,1.84,.47], [.181,.133,1.18,.55], [1.59,.129,.88,.44,.036]], // 等离子
+    [[.181,.137,.78,.57], [.32,.55,1.29,.62,.014], [1.291,.36,.74,.49,.032],
+      [1.585,.16,.69,.54,.007]] // 电磁轨道
+  ];
+
+  // Tower IDs overlap gun effect IDs. Use a separate cue sheet. The first two
+  // layers carry the identifying sound even when distant details are culled.
+  const towers = [
+    [[0,.095,.87,.61], [.321,.148,1.48,.52,.004], [.181,.09,.81,.42,.064]], // 双联
+    [[.18,.138,.68,.52], [1.57,.174,.54,.63,.018], [.256,.055,1.18,.33,.146]], // 冰冻
+    [[1.29,.44,1.06,.66], [.32,.31,.81,.52,.021], [.253,.059,.55,.34]], // 高爆
+    [[.85,.424,.99,.48], [.18,.085,.77,.59], [1.56,.176,.83,.52,.024]], // 防空导弹
+    [[.18,.135,1.19,.56], [.32,.412,1.11,.61,.006], [1.29,.32,.81,.48,.042]], // 轨道炮
+    [[1.29,.293,.92,.55], [1.577,.155,.62,.73], [.88,.292,1.08,.32,.018]], // 喷火
+    [[.181,.104,1.06,.72], [.253,.06,.78,.52,.067], [0,.084,1.26,.43,.13]], // 连锁电弧
+    [[.32,.34,.67,.58], [2.401,.047,.57,.51], [.854,.247,1.53,.30,.049]], // 迫击炮
+    [[0,.067,1.16,.56], [.32,.109,1.64,.50,.003], [0,.073,.98,.47,.071]], // 加特林
+    [[.18,.137,1.35,.68], [.873,.199,1.85,.36,.012]], // 激光
+    [[.85,.425,.79,.47], [.181,.129,.55,.49], [1.56,.181,.49,.46,.04]], // 干扰脉冲
+    [[1.59,.146,.42,.76], [.254,.06,.64,.48], [.85,.387,1.19,.34,.017]], // 气雾
+    [[1.29,.483,.89,.65], [.32,.383,.72,.51,.023], [0,.099,.59,.52]], // 重炮
+    [[.85,.38,1.28,.47], [.18,.117,.93,.59], [.18,.117,1.11,.49,.143]], // 齐射
+    [[2.401,.087,.82,.71], [.253,.059,.63,.52,.011], [0,.078,.69,.47,.123]] // 地刺
   ];
 
   // One shared mix per device. The distant low-pass is shared by all towers and teammates.
@@ -130,16 +158,39 @@
     distant.frequency.value = 3400;
     distant.Q.value = .4;
     out.gain.value = .78;
-    distant.connect(local);
+    const field = ctx.createGain();
+    field.gain.value = 1;
+    distant.connect(field);
+    field.connect(local);
     local.connect(out).connect(ctx.destination);
     distantAt = 0;
-    return mix = {ctx, local, distant, last:[]};
+    return mix = {ctx, local, distant, field, last:[], towerLast:[], farTowerAt:0, towerVoices:0};
+  }
+
+  const maxVoices = 16;
+  function tower(kind, distance) {
+    if (!bank || document.hidden || !towers[kind] || !Number.isFinite(distance) || distance < 0 || distance >= 68) return;
+    const ctx = getContext();
+    if (!ctx) return;
+    const bus = gunMix(ctx), now = ctx.currentTime;
+    const far = distance > 18;
+    if (far && now < bus.farTowerAt) return;
+    // Leave space for a close volley even if a distant tower fires first.
+    const count = Math.min((far ? 3 : 6) - bus.towerVoices, maxVoices - 5 - voices.size);
+    // A distant shot must not suppress the same type right beside the player.
+    const key = kind + (far ? towers.length : 0);
+    if (count < 2 || now - bus.towerLast[key] < .115) return;
+    if (far) bus.farTowerAt = now + .105;
+    bus.towerLast[key] = now;
+    // Up to 5 m use full weapon level. Roll off gently, then fade to silence.
+    const gain = Math.min(1, (68 - distance) / 16) / (1 + Math.max(0, distance - 5) / 11);
+    layers(bus, towers[kind], gain, Math.min(count, far ? 2 : 3), far ? bus.distant : bus.field, true);
   }
 
   function gun(kind, volume = 1) {
     if (!Number.isFinite(volume) || volume < .025 || document.hidden || !shots[kind]) return;
     if (!bank) {
-      if (volume === 1 && kind < 3) play("hit");
+      if (volume === 1 && (kind < 3 || kind >= 15)) play("hit");
       return;
     }
     const ctx = getContext();
@@ -153,11 +204,28 @@
       if (now - bus.last[kind] < gap) return;
       bus.last[kind] = now;
     }
-    // Small, non-sequential variation on the firing transient only.
-    const variation = kind < 4 ? .98 + Math.random() * .04 : 1;
+    const playerShot = !remote && (kind < 3 || kind >= 15);
+    const limit = Math.min(remote ? 2 : 5, maxVoices - voices.size - (playerShot ? 0 : 5));
+    if (limit <= 0) return;
+    if (playerShot && bus.field.gain.cancelScheduledValues) {
+      // Briefly make room for the player's attack, including over ringing cannon tails.
+      const gain = bus.field.gain;
+      const current = gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(current, now);
+      gain.linearRampToValueAtTime(.56, now + .004);
+      gain.setValueAtTime(.56, now + .058);
+      gain.linearRampToValueAtTime(1, now + .16);
+    }
+    layers(bus, shots[kind], volume, limit, remote ? bus.distant : bus.local, false, kind < 4 || kind >= 15);
+  }
+
+  function layers(bus, cue, volume, limit, output, turret, vary = true) {
+    const ctx = bus.ctx, now = ctx.currentTime;
+    const variation = vary ? .98 + Math.random() * .04 : 1;
     let count = 0;
-    for (const [offset, length, rate, level, delay = 0] of shots[kind]) {
-      if (voices.size >= 16 || (remote && count >= 2)) break;
+    for (const [offset, length, rate, level, delay = 0] of cue) {
+      if (count >= limit) break;
       const clip = offset >= 1.54 ? buffer : bank;
       if (!clip) continue;
       const speed = rate * variation;
@@ -170,9 +238,14 @@
       gain.gain.linearRampToValueAtTime(peak, start + .001);
       gain.gain.setValueAtTime(peak, end - Math.min(.028, (end - start) * .35));
       gain.gain.linearRampToValueAtTime(0, end);
-      source.connect(gain).connect(remote ? bus.distant : bus.local);
+      source.connect(gain).connect(output);
       voices.add(source);
-      source.onended = () => { voices.delete(source); source.disconnect(); gain.disconnect(); };
+      if (turret) bus.towerVoices++;
+      source.onended = () => {
+        if (voices.delete(source) && turret) bus.towerVoices--;
+        source.disconnect();
+        gain.disconnect();
+      };
       source.start(start, offset, length);
       count++;
     }
@@ -184,6 +257,7 @@
     active.clear();
     for (const source of voices) source.stop();
     voices.clear();
+    if (mix) mix.towerVoices = 0;
   });
-  window.__campusActionAudio = { getContext, preload, play, loadGuns, gun };
+  window.__campusActionAudio = { getContext, preload, play, loadGuns, gun, tower };
 })();

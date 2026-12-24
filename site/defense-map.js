@@ -4,7 +4,13 @@
   "use strict";
   const ink="#0a1b29", pale="#e5fcff";
   const routes=["#ffac52","#c397ff","#46d9ff"], names=["南","东","西"];
-  const towers=["#ffda7a","#58f4dc","#ff7761"];
+  const roadNames=["中轴","东道","外环","田径场","转盘","教学区"];
+  const groups=["动能","控制","爆破","防空","能量","区域"];
+  const colors=["#ffda7a","#58f4dc","#ff7761","#7fc2ff","#c9a2ff","#d5f77e"];
+  const towerGroup=[0,1,2,3,0,5,4,2,0,4,1,5,0,2,5];
+  const towerColor=kind=>colors[towerGroup[kind]]||pale;
+  // Repaint only labels crossed by routes at their native campus coordinates.
+  const landmarks=[["厚德楼",-104,231],["生活区",-114,69],["教学区",-91,-97]];
   const W=240,H=400;
   let cache;
 
@@ -41,10 +47,10 @@
     type(ctx,names[i]+(small?"":"门"),x+(small?0:6),y+.6,small?24:11.4,active?ink:c);
   }
   function crystal(ctx,at,small){
-    const [x,y]=at,r=small?16:11,py=y-(small?46:36);
-    path(ctx,[[x,y],[x,py]]);line(ctx,ink,4);line(ctx,"#65f6ff",1.6);
-    dot(ctx,x,y,small?5:3,"#c2ffff",ink,1);
-    ctx.save();ctx.translate(x,py);ctx.scale(r,r);
+    const [x,y]=at,r=small?13:9,px=x+51,py=y-32;
+    path(ctx,[[x,y],[x+13,y-2],[px,py]]);line(ctx,ink,3);line(ctx,"#65f6ff",1.2);
+    dot(ctx,x,y,small?4:2.4,"#c2ffff",ink,1);
+    ctx.save();ctx.translate(px,py);ctx.scale(r,r);
     dot(ctx,0,0,1.16,ink,"#57e6ff",.109);
     path(ctx,[[0,-.99],[.69,-.19],[.47,.47],[0,1],[-.46,.47],[-.69,-.19]],true);
     fill(ctx,"#2477ec");line(ctx,"#b9ffff",.081);
@@ -53,7 +59,7 @@
     path(ctx,[[0,-.99],[.24,.03],[0,.95],[-.23,.03]],true);fill(ctx,pale);
     path(ctx,[[-.219,.03],[0,.95],[-.47,.45]],true);fill(ctx,"#64beff");
     ctx.restore();
-    if(!small)type(ctx,"水晶",x+26,py,11,pale);
+    if(!small)type(ctx,"水晶",px+24,py,10.5,pale);
   }
 
   function chevron(ctx,x,y,angle,size,color){
@@ -61,17 +67,26 @@
     path(ctx,[[.9,0],[-.58,-.81],[-.21,0],[-.58,.81]],true);
     line(ctx,ink,.47);fill(ctx,color);ctx.restore();
   }
-  function lane(ctx,points,color,small){
-    const width=small?7.4:4.4;
+  function lane(ctx,points,color,small,active,preview){
+    const width=small?4.7:3;
     ctx.beginPath();ctx.moveTo(...points[0]);
     for(let i=1;i<points.length-1;i++){
       const [x,y]=points[i],a=points[i-1],b=points[i+1];
-      const r=Math.min(5,Math.hypot(x-a[0],y-a[1])*.36,Math.hypot(x-b[0],y-b[1])*.36);
+      const r=Math.min(2,Math.hypot(x-a[0],y-a[1])*.36,Math.hypot(x-b[0],y-b[1])*.36);
       ctx.arcTo(x,y,...b,r);
     }
     ctx.lineTo(...points.at(-1));
-    line(ctx,ink,width+3);line(ctx,color,width);
-    line(ctx,"#ffffff4a",width*.26);
+    if(!active){
+      ctx.save();
+      ctx.setLineDash(preview?[4,4]:[1,4]);
+      ctx.globalAlpha=preview?.59:.24;
+      line(ctx,ink,width*.76);
+      line(ctx,color,width*.42);
+      ctx.restore();
+      return;
+    }
+    line(ctx,ink,width+1.75);line(ctx,color,width);
+    line(ctx,"#ffffff59",width*.26);
     // Arc-length spacing keeps the route legible even on the short eastern branch.
     const segments=[];
     let total=0;
@@ -85,22 +100,28 @@
       const d=total*(i+.5)/count,s=segments.find(v=>v.start+v.len>=d);
       if(!s)continue;
       const u=(d-s.start)/s.len;
-      chevron(ctx,s.x+u*s.dx,s.y+u*s.dy,Math.atan2(s.dy,s.dx),small?7.2:4.65,pale);
+      chevron(ctx,s.x+u*s.dx,s.y+u*s.dy,Math.atan2(s.dy,s.dx),small?5:3.5,pale);
     }
   }
 
   function towerMark(ctx,x,y,k,level,small){
-    const c=towers[k];
+    const c=towerColor(k),group=towerGroup[k];
     if(small){dot(ctx,x,y,4.2,c,ink,1.5);return}
     ctx.save();ctx.translate(x,y);
     path(ctx,[[-5,-3],[0,-6],[5,-3],[5,3],[0,6],[-5,3]],true);
     fill(ctx,ink);line(ctx,c,1.2);
-    if(k===0){
+    if(group===0){
       path(ctx,[[-2,2],[-2,-2.6],[2,-2.6],[2,2],[0,.8]],true);fill(ctx,c);
-    }else if(k===1){
+    }else if(group===1){
       for(let i=0;i<3;i++){
         ctx.rotate(Math.PI/3);path(ctx,[[0,-3.2],[0,3.2]]);line(ctx,c,1.15);
       }
+    }else if(group===3){
+      path(ctx,[[0,-3.6],[3,2.7],[0,1.5],[-3,2.7]],true);fill(ctx,c);
+    }else if(group===4){
+      path(ctx,[[2,-3.9],[-2.8,.6],[0,.4],[-1.6,3.9],[2.8,-.6],[.2,-.6]],true);fill(ctx,c);
+    }else if(group===5){
+      path(ctx,[[-3,2],[0,-2.7],[3,2]],true);line(ctx,c,1.3);
     }else dot(ctx,0,0,1.94,c);
     ctx.restore();
     if(level>1)for(let i=0;i<level;i++)dot(ctx,x+(i-(level-1)/2)*3,y+7,1.11,c,ink,.55);
@@ -109,7 +130,8 @@
   // Fixed callouts should not drift as a wave passes. Keep a small anchor on each
   // footprint and spread the expanded badges around crowded bends in build order.
   function towerLayout(gates,world,x,y,home,merge,paths){
-    const reserved=[[...home,16],[...merge,11],[home[0],home[1]-36,18]];
+    const reserved=[[...home,11],[...merge,9],[home[0]+51,home[1]-32,15]];
+    for(const [,u,v] of landmarks)for(const dx of [-9,0,9])reserved.push([x(u)+dx,y(v),12]);
     for(const road of paths)for(let i=1;i<road.length;i++){
       const [a,b]=road[i-1],dx=road[i][0]-a,dy=road[i][1]-b;
       const steps=Math.ceil(Math.hypot(dx,dy)/10);
@@ -124,6 +146,7 @@
         const angle=i*2.4,r=i?Math.sqrt(i)*8+7:0;
         const u=px+Math.cos(angle)*r,v=py+Math.sin(angle)*r;
         if(u<7||v<8||u>W-7||v>H-9)continue;
+        if(v<159&&u>128||v<220&&u>145)continue;
         if(gates.some(g=>Math.abs(u-g.x)<g.w/2+6&&Math.abs(v-g.y)<g.h/2+7))continue;
         if(reserved.some(([a,b,d])=>(u-a)**2+(v-b)**2<d*d))continue;
         tx=u;ty=v;break;
@@ -134,72 +157,97 @@
     return result;
   }
 
-  function build(src,x,y,config,small){
+  function legend(ctx,active,next) {
+    // All annotations live in the open space east of the original campus boundary.
+    type(ctx,"守晶战术图",145,19,13,pale);
+    plate(ctx,145,38,104,16,3);fill(ctx,"#0a1726df");line(ctx,"#79b4c95e",.7);
+    path(ctx,[[214,43],[219,59],[214,55],[209,59]],true);fill(ctx,pale);
+    type(ctx,"N",214,35,9,pale);
+    plate(ctx,182,121,102,68,5);fill(ctx,"#0c202ee6");line(ctx,"#abcbd647",.8);
+    for(let i=0;i<3;i++){
+      const y=99+i*15;
+      const words=active.filter(id=>id%3===i).map(id=>roadNames[id]).join(" / ");
+      type(ctx,names[i],143,y,10,routes[i]);
+      type(ctx,words,189,y,9.4,pale);
+    }
+    if(active.length===roadNames.length){
+      type(ctx,"六路来袭",182,144,9,"#ffcf85");
+    }else{
+      ctx.save();
+      ctx.setLineDash([3,3]);path(ctx,[[138,144],[155,144]]);line(ctx,pale,1.2);
+      ctx.restore();
+      type(ctx,next.some(id=>!active.includes(id))?"下波新增路线":"其他路线",193,144,8.6,"#aec6d7");
+    }
+    plate(ctx,192,188,82,58,5);fill(ctx,"#0c202ee6");line(ctx,"#abcbd647",.8);
+    groups.forEach((name,i)=>{
+      const x=161+(i%2)*39,y=172+Math.floor(i/2)*16;
+      towerMark(ctx,x,y,towerGroup.indexOf(i),1,false);
+      type(ctx,name,x+17,y,8.7,pale);
+    });
+  }
+
+  function build(src,x,y,config,small,active,next,key){
     const layer=document.createElement("canvas");
     layer.width=src.width;layer.height=src.height;
     const ctx=layer.getContext("2d");
     ctx.setTransform(src.width/W,0,0,src.height/H,0,0);
     ctx.lineCap=ctx.lineJoin="round";
-    // Reuse the exact roads, buildings and campus boundary already painted by the map.
-    // Composite once per layout instead of redrawing shadows or recolouring pixels per tick.
+    // Keep the native paths, block labels and running track at their exact map coordinates.
+    // The navy backing fills transparent margins only.
     ctx.drawImage(src,0,0,W,H);
-    ctx.globalCompositeOperation="source-atop";ctx.fillStyle="#143244d7";ctx.fillRect(0,0,W,H);
     ctx.globalCompositeOperation="destination-over";
-    ctx.fillStyle="#0e1e2f";ctx.fillRect(0,0,W,H);
-    ctx.globalCompositeOperation="source-over";
     const wash=ctx.createLinearGradient(0,0,W,H);
-    wash.addColorStop(0,"#23435929");wash.addColorStop(1,"#18374742");
+    wash.addColorStop(0,"#102a3ee8");wash.addColorStop(1,"#183747c4");
     ctx.fillStyle=wash;ctx.fillRect(0,0,W,H);
-    ctx.beginPath();
-    for(let i=0;i<W;i+=20){ctx.moveTo(i,0);ctx.lineTo(i,H)}
-    for(let i=0;i<H;i+=20){ctx.moveTo(0,i);ctx.lineTo(W,i)}
-    line(ctx,"#bceaff16",.52);
-    ctx.strokeStyle="#aacbda69";ctx.lineWidth=1;ctx.strokeRect(.7,.7,W-1.4,H-1.4);
-    if(!small){
-      // Reserve the top-right corner for the map close button.
-      type(ctx,"守晶战术图",132,22,13,pale);
-      plate(ctx,132,42,96,17,3);fill(ctx,"#0a1726df");line(ctx,"#79b4c95e",.7);
-      path(ctx,[[203,76],[209,93],[203,89],[197,93]],true);fill(ctx,pale);
-      type(ctx,"N",203,67,10,pale);
-      plate(ctx,181,160,86,73,6);fill(ctx,"#0c202ee6");line(ctx,"#abcbd647",.8);
-      ["双联机炮","低温力场","爆破炮台"].forEach((name,k)=>{
-        towerMark(ctx,152,139+21*k,k,1,false);
-        type(ctx,name,189,139+21*k,10.5,pale);
-      });
-    }
+    ctx.globalCompositeOperation="source-over";
+    if(!small)legend(ctx,active,next);
     const points=config.roads.map(road=>road.map(p=>[x(p[0]),y(-p[2])]));
     const home=points[0].at(-1),merge=points[0].at(-3);
-    const labels=small?[[121,374],[146,94],[23,342]]:[[119,374],[145,94],[27,339]];
-    const gates=points.map((road,i)=>{
-      // The south and west lanes join just before the arch, preserve the final bend.
-      lane(ctx,road.slice(0,-2),routes[i],small);
+    const labels=small?[[107,374],[139,84],[22,337]]:[[105,384],[163,70],[27,335]];
+    const alternate=points.map((_,id)=>id).filter(id=>!active.includes(id));
+    for(const id of [...alternate,...active]){
+      if(!points[id]||(!active.includes(id)&&!next.includes(id)&&small))continue;
+      lane(ctx,points[id].slice(0,-2),routes[id%3],small,active.includes(id),next.includes(id));
+    }
+    // Each approach begins at one of the same three gates. Avoid duplicate labels.
+    const gates=points.slice(0,3).map((road,i)=>{
       const [px,py]=road[0],[gx,gy]=labels[i];
       path(ctx,[[px,py],[gx,gy]]);line(ctx,ink,3);line(ctx,routes[i],1.69);
-      dot(ctx,px,py,small?6:4,ink,routes[i],small?2.5:1.7);
-      const gate={x:gx,y:gy,w:small?36:48,h:small?34:21};
+      dot(ctx,px,py,small?4:3,ink,routes[i],small?2.5:1.7);
+      const gate={x:gx,y:gy,w:small?30:43,h:small?29:19};
       badge(ctx,gate,i,small,false);
       return gate;
     });
-    path(ctx,[merge,home]);line(ctx,ink,6);line(ctx,pale,2.7);
-    dot(ctx,...merge,small?6.3:4.3,ink,pale,small?2.6:1.5);
+    path(ctx,points[0].slice(-3));line(ctx,ink,4.5);line(ctx,pale,2.2);
+    dot(ctx,...merge,small?4:3,ink,pale,small?1.9:1.3);
     crystal(ctx,home,small);
-    return {layer,gates,small,home,merge,paths:points,roads:config.roads};
+    ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.font="bold 9px Microsoft YaHei UI";
+    ctx.strokeStyle="#d5e4d5";ctx.lineWidth=2;ctx.fillStyle="#314f4c";
+    for(const [title,u,v] of landmarks){
+      ctx.strokeText(title,x(u),y(v));
+      ctx.fillText(title,x(u),y(v));
+    }
+    return {layer,gates,small,home,merge,paths:points,roads:config.roads,key};
   }
 
   window.drawDefenseMap=function(ctx,players,x,y,config,state){
     if(!config?.roads?.length)return;
     const small=!document.getElementById("tourBox")?.classList.contains("map-expanded");
-    if(!cache||cache.roads!==config.roads||cache.small!==small||cache.layer.width!==ctx.canvas.width){
-      cache=build(ctx.canvas,x,y,config,small);
+    const active=state?.routes||[0,1,2],next=state?.nextRoutes||[];
+    const key=active.join(",")+"|"+next.join(",");
+    if(!cache||cache.key!==key||cache.roads!==config.roads||cache.small!==small||cache.layer.width!==ctx.canvas.width){
+      cache=build(ctx.canvas,x,y,config,small,active,next,key);
     }
     ctx.save();ctx.lineCap=ctx.lineJoin="round";
     ctx.drawImage(cache.layer,0,0,W,H);
-    const lane=state?.lane;
-    if(cache.gates[lane])badge(ctx,cache.gates[lane],lane,small,true);
+    const lane=state?.lane==null?null:state.lane%3;
+
     if(!small){
       const alert=cache.gates[lane]&&Number.isFinite(state.distance);
-      const label=alert?names[lane]+"门来袭 · "+state.distance+" m":"三路布防";
-      type(ctx,label,132,42,9.8,alert?routes[lane]:pale);
+      const wave=(state?.wave||0)+(["ready","break"].includes(state?.phase)?1:0);
+      const label=alert?names[lane]+"门来袭 · "+state.distance+" m":"第 "+Math.max(1,wave)+" 波 · "+active.length+" 路";
+      type(ctx,label,145,38,9.8,alert?routes[lane]:pale);
     }
     const world=state?.towers;
     if(world?.length){
@@ -211,11 +259,15 @@
           cache.markers=towerLayout(cache.gates,world,x,y,cache.home,cache.merge,cache.paths);
         }
         for(const {kind,px,py,tx,ty} of cache.markers)if(px!==tx||py!==ty){
-          path(ctx,[[px,py],[tx,ty]]);line(ctx,ink,2);line(ctx,towers[kind],.82);
-          dot(ctx,px,py,1.86,towers[kind],ink,.77);
+          path(ctx,[[px,py],[tx,ty]]);line(ctx,ink,2);line(ctx,towerColor(kind),.82);
+          dot(ctx,px,py,1.86,towerColor(kind),ink,.77);
         }
         for(const {kind,level,tx,ty} of cache.markers) towerMark(ctx,tx,ty,kind,level,false);
       }
+    }
+    // Gate names remain readable when a tower is built next to a map callout.
+    for(const [i,gate] of cache.gates.entries()){
+      if(i===lane || (small && world?.length))badge(ctx,gate,i,small,i===lane);
     }
     ctx.restore();
   };

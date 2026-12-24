@@ -6,8 +6,8 @@
       KeyW:"前进", KeyS:"后退", KeyA:"左移", KeyD:"右移", Space:"跳跃", ShiftLeft:"加速 / 空中冲刺"
     }],
     ["战斗与守晶", {
-      KeyQ:"切换道具", KeyJ:"使用武器", KeyB:"布防 / 道具瞄准", KeyF:"前线 / 自由飞行", KeyH:"回防",
-      Digit1:"水瓶重机枪", Digit2:"墨水霰弹枪", Digit3:"汽水榴弹炮", Digit4:"青霜剑", Digit5:"手雷"
+      KeyQ:"切换道具", KeyJ:"使用武器", KeyB:"商店 / 道具瞄准", KeyF:"前线 / 自由飞行", KeyH:"回防", KeyG:"立即开波",
+      Digit1:"主武器 1", Digit2:"主武器 2", Digit3:"主武器 3", Digit4:"青霜剑", Digit5:"手雷"
     }],
     ["视角与工具", {
       KeyL:"鼠标视角", KeyC:"第一 / 三人称", KeyV:"镜头前后", KeyR:"换弹 / 重来", KeyN:"昼夜", KeyP:"性能监视"
@@ -23,6 +23,12 @@
   let bindings = {...defaults};
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
+    // Older profiles may already use G for another action. Keep their bindings and
+    // put "start wave" on the first free default, normally G.
+    if (saved && !saved.KeyG) {
+      const used = new Set(Object.values(saved));
+      saved.KeyG = ["KeyG", ...keys].find(k => !used.has(k));
+    }
     if (saved && keys.every(k => typeof saved[k] === "string" && allowed(saved[k])) &&
         new Set(keys.map(k => saved[k])).size === keys.length) {
       for (const k of keys) bindings[k] = saved[k];
@@ -178,7 +184,7 @@
     }
     if (down) {
       if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
-          e.target?.closest?.("input,textarea,select,[contenteditable=true],dialog") ||
+          e.target?.closest?.("input,textarea,select,[contenteditable=true],dialog:not(#dfShop)") ||
           window.__campusModeOpen || !document.body.classList.contains("walking")) return;
       const key = normalized(physical);
       if (!allowed(key)) return;

@@ -4916,6 +4916,7 @@ class CampusHub:
             room = Room(rid, name or f"守晶小队 {rid}", DefenseMode.id, system=False,
                         owner_id=player.id, owner_name=player.name)
             room.max_players = DEFENSE_CAPACITY
+            room.unlimited = True  # Playtest economy for newly created defense rooms.
             room.empty_since = now
             self.rooms[rid] = room
             player.last_room_create = now

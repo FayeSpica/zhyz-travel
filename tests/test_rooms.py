@@ -132,3 +132,20 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         await self.read_until(first, "pong")
         self.hub._expire_defense_rooms_locked(time.monotonic() + app.ROOM_IDLE_DESTROY_S + 1)
         self.assertEqual(set(await self.rooms()), {0, 1, b})
+
+    async def test_default_supply_and_personal_loadouts(self):
+        host, guest = await self.connect(), await self.connect()
+        rid = await self.create(host)
+        state = await self.join(host, rid)
+        self.assertTrue(state["unlimited"])
+        await host.send_json(["df_buy", 0, 9])
+        self.assertEqual(
+            (await self.read_until(host, "df_loadout"))[-1], ["df_loadout", [9, 1, 2, 3, 4], [0, 1, 2, 9]]
+        )
+        joined = await self.join(guest, rid)
+        self.assertTrue(joined["unlimited"])
+        self.assertEqual(joined["cash"], state["cash"])
+        await guest.send_json(["df_buy", 2, 5])
+        self.assertEqual(
+            (await self.read_until(guest, "df_loadout"))[-1], ["df_loadout", [0, 1, 5, 3, 4], [0, 1, 2, 5]]
+        )
