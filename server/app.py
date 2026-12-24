@@ -152,6 +152,13 @@ BLAST_MAX_PUSH_M = 3.0
 BLAST_PUSH_DURATION_S = 0.45
 BLAST_KNOCKBACK_COOLDOWN_S = 1.0
 BASKETBALL_COOLDOWN_S = 1.0
+# 近战挥剑：扇形范围（前方半角 70°、距离 3 米），对姜诗 40 伤害，对其他玩家 20 伤害
+SWORD_COOLDOWN_S = 0.45
+SWORD_RANGE_M = 3.0
+SWORD_COS = 0.34
+SWORD_DAMAGE_ZOMBIE = 40
+SWORD_DAMAGE_NPC = 25
+SWORD_DAMAGE_PLAYER = 20
 # 毒气尾迹：开启后按移动距离/时间采样毒气点，单点存在 4.2 秒。
 GAS_TTL_S = 4.2
 GAS_MIN_DIST_M = 0.5
@@ -564,6 +571,7 @@ class Player:
     last_fire: float = 0.0
     last_rocket: float = 0.0
     last_basketball: float = 0.0
+    last_sword: float = 0.0
     last_knockback: float = 0.0
     spray_start: list[float] | None = None
     spray_target: list[float] | None = None
@@ -3554,6 +3562,26 @@ class CampusHub:
             await self._send_text(player.ws, compact_json(["team_error", "disabled"]))
             return
 
+        if command == "sword":
+            async with self.lock:
+                now = time.monotonic()
+                if now - player.last_sword < SWORD_COOLDOWN_S:
+                    return
+                pos = player.position()
+                if pos is None:
+                    return
+                player.last_sword = now
+                yaw_rad = player.yaw / 1000.0
+                fx = math.sin(yaw_rad)
+                fz = math.cos(yaw_rad)
+                await self.broadcast_fun(
+                    ["sword", player.id, player.name, player.yaw],
+                    exclude=player.ws,
+                    room_id=player.room_id,
+                )
+                await self._apply_sword_hits_locked(player, pos, fx, fz)
+            return
+
         if command == "gas":
             if len(data) < 2 or not isinstance(data[1], bool):
                 return
@@ -4070,6 +4098,63 @@ class CampusHub:
                 for recipient in self._joined_players(self, player.room_id):
                     await self._send_text(recipient.ws, payload)
             return
+
+    def _in_sword_cone(self, pos: list[float], fx: float, fz: float, tx: float, ty: float, tz: float,
+                       radius: float = 0.45) -> bool:
+        dx = tx - pos[0]
+        dz = tz - pos[2]
+        dist = math.hypot(dx, dz)
+        if dist > SWORD_RANGE_M + radius:
+            return False
+        if abs(ty - pos[1]) > 2.6:
+            return False
+        if dist < 0.6:
+            return True
+        return (dx * fx + dz * fz) / dist >= SWORD_COS
+
+    async def _apply_sword_hits_locked(self, player: Player, pos: list[float], fx: float, fz: float) -> None:
+        """挥剑命中判定：同房间前方扇形的姜诗 / NPC / 其他玩家。"""
+        rid = player.room_id
+        room = self.rooms.get(rid) or self._room0
+        hit_any = False
+        # 姜诗（姜诗模式）
+        for z in list(room.zombies):
+            if z.get("dead") or z.get("hidden"):
+                continue
+            if not self._in_sword_cone(pos, fx, fz, z["x"], z["y"] + 0.7, z["z"]):
+                continue
+            hit_any = True
+            await self._apply_zombie_damage_locked(room, z, SWORD_DAMAGE_ZOMBIE, player.name)
+        # 散步 NPC（自由漫游）
+        if rid == ROOM_DEFAULT_ID:
+            for n in list(self.npcs):
+                if n.get("dead"):
+                    continue
+                if not self._in_sword_cone(pos, fx, fz, n["x"], n["y"] + 0.8, n["z"]):
+                    continue
+                hit_any = True
+                await self._apply_npc_damage_locked(n, SWORD_DAMAGE_NPC, player.name)
+        # 其他玩家（同队豁免）
+        for target in self._joined_players(self, rid):
+            if target is player or target.hp <= 0:
+                continue
+            tpos = target.position()
+            if tpos is None:
+                continue
+            if not self._in_sword_cone(pos, fx, fz, tpos[0], tpos[1] + 0.8, tpos[2], 0.35):
+                continue
+            if player.team_id and target.team_id == player.team_id:
+                continue
+            hit_any = True
+            payload = compact_json([
+                "sword_hit", player.id, player.name, target.id, target.name, SWORD_DAMAGE_PLAYER,
+            ])
+            for q in self._joined_players(self, rid):
+                await self._send_text(q.ws, payload)
+            # 被砍的玩家立刻把仇恨/受击反馈同步到服务端血量
+            log("sword hit %s -> %s", player.name, target.name)
+        if hit_any:
+            log("sword %s hit in room %s", player.name, rid)
 
     async def _explode_later(self, thrower_id: int, target: list[float], duration: float) -> None:
         """鞭炮飞行结束后在爆炸点触发范围击退，向受影响玩家发送 knockback（不影响投掷者自己）。"""
