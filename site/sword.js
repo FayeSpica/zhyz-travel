@@ -1090,6 +1090,7 @@
 
   function aimStrike(root, now) {
     window.__campusSwordTurn = null;
+    window.__campusTouchCamera?.onStrike();
     const previous = now - comboAt <= COMBO_RESET_MS ? lastTarget : null;
     const target = window.__campusSwordTarget?.(root, previous);
     lastTarget = target?.id ?? null;
@@ -1100,7 +1101,7 @@
     const camera = window.__campusMobKit.camera;
     const start = camera.rotation.y, pitch = camera.rotation.x;
     const error = angleDelta(target.yaw, start + Math.PI);
-    const nudge = Math.abs(error) > Math.PI / 2 ? 0 : limitTurn(error * 0.32, 12);
+    const nudge = window.__campusTouchCamera?.manual || Math.abs(error) > Math.PI / 2 ? 0 : limitTurn(error * 0.32, 12);
     let expected = start;
     // 步行动画本身负责平滑转身。只在起手阶段给出目标方向，镜头仅水平微调。
     window.__campusSwordTurn = (view, time, reset, facing) => {

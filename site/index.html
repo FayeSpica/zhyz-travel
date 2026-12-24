@@ -320,6 +320,61 @@ body.touchMode{
 #touchBar #unread{color:#ffdd76}
 #touchBar #unread:empty{display:none}
 #touchBar #touchReturn{background:#157366}
+#touchLook{
+ position:fixed;z-index:5;display:grid;place-items:center;width:46px;height:46px;padding:0;color:white;
+ border-radius:50%;background:#122f4178;border:1.5px solid #ffffffad;box-shadow:0 2px 8px #052c3838;
+ touch-action:none;
+ top:calc(var(--panelTop) + clamp(42px,15vh,105px))
+}
+#touchLook svg{pointer-events:none}
+#touchLook.observing{background:#075e5ce6;border-color:#b6ffea;box-shadow:0 0 0 4px #54e9cf57}
+body:not(.walking) #touchLook,body:is(.fc-aiming,.bb-aiming) #touchLook,
+body:has(#touchMenu:not([hidden]),#liveCard:not([hidden]),#tourBox.map-expanded) #touchLook{display:none}
+/* 自由漫游的道具比姜诗模式多，窄屏用两排，留出观察和跳跃区域。 */
+body.touchMode.walking:not(.mode-jiangshi) #tourBox.map-only:not(.map-expanded):not([hidden]){
+ display:block;top:var(--panelTop)!important
+}
+body.touchMode.walking:not(.mode-jiangshi) #tourBox.map-only:not(.map-expanded) #tourMap{
+ width:var(--free-map)!important
+}
+body.touchMode.walking:not(.mode-jiangshi) #sword-touch-btn{z-index:5}
+@media(orientation:portrait){
+ body.touchMode{--free-map:clamp(66px,13vh,108px)}
+ #touchLook{right:calc(var(--rightEdge) + 12px);top:calc(var(--panelTop) + var(--free-map) * 5 / 3 + 14px)}
+ body.mode-jiangshi #touchLook{top:calc(var(--panelTop) + var(--js-map-width) * 5 / 3 + 14px)}
+ body.touchMode.walking:not(.mode-jiangshi) #fc-touch-dock:not(.prop-dock-custom){
+   left:var(--leftEdge)!important;right:auto!important;bottom:calc(var(--bottomEdge) + var(--stick) + 44px)!important;
+   --fc-touch-size:clamp(42px,12vw,54px)!important;display:grid;grid-template-columns:repeat(4,auto)
+ }
+ body.touchMode.walking:not(.mode-jiangshi) #campus-hp{
+   left:min(50%,calc(100vw - var(--rightEdge) - var(--free-map) - 94px))!important
+ }
+}
+@media(orientation:portrait) and (min-width:481px){
+ body.touchMode.walking:not(.mode-jiangshi) #sword-touch-btn{bottom:calc(var(--bottomEdge) + 164px)}
+}
+@media(orientation:landscape){
+ body.touchMode{--free-map:min(120px,23vh)}
+ body.touchMode.walking:not(.mode-jiangshi) #touchLook{
+   right:calc(var(--rightEdge) + var(--free-map) + 14px)
+ }
+ body.touchMode.walking:not(.mode-jiangshi) #sword-touch-btn{
+   right:var(--rightEdge);bottom:calc(var(--bottomEdge) + 42px);width:62px;height:62px
+ }
+ body.touchMode.walking:not(.mode-jiangshi) #touchJump{
+   right:calc(var(--rightEdge) + 76px);bottom:calc(var(--bottomEdge) + 18px);width:clamp(62px,17vh,80px);font-size:12px
+ }
+ body.touchMode.walking:not(.mode-jiangshi) #fc-touch-dock.fc-touch-dock-stack:not(.prop-dock-custom){
+   --fc-touch-size:clamp(40px,8vw,46px)!important;display:grid;grid-template-columns:repeat(4,auto);
+   left:50%;translate:-50% 0;right:auto!important;bottom:calc(var(--bottomEdge) + 12px)!important
+ }
+}
+@media(orientation:landscape){
+ body.mode-jiangshi #touchLook{
+   right:calc(var(--js-right) + var(--js-sword) + 24px);
+   top:min(calc(var(--panelTop) + 14vh),calc(100dvh - var(--js-bottom) - var(--js-jump) - var(--js-item) - 74px))
+ }
+}
 #touchStick,#touchJump,#touchAltitude{position:fixed;z-index:4;color:#fff}
 #touchStick{
  left:calc(var(--leftEdge) + clamp(12px,3vw,38px));bottom:calc(var(--bottomEdge) + clamp(9px,4vh,29px));
@@ -533,6 +588,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
 <div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
+<script defer src="touch-camera.js"></script>
 <script src="/deploy-config.js"></script>
 <script src="/action-audio.js"></script>
 <script>
