@@ -1257,13 +1257,21 @@
     btn.type = "button";
     btn.className = "fc-launch";
     btn.textContent = "挥剑";
-    btn.title = "挥剑攻击前方（快捷键 J，可三连击）";
+    btn.title = "挥剑攻击前方（电脑横屏单击左键或按 J，可三连击）";
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       attack();
     });
     liveBar.appendChild(btn);
   }
+
+  window.__campusSwordClick = function () {
+    if (innerWidth <= innerHeight || document.body.classList.contains("touchMode")) return;
+    if (document.getElementById("cover") || window.__campusWorld?.isCarMode?.()) return;
+    // 第一人称水枪会把按键透传给转镜头逻辑，交给当前道具处理。
+    if (document.body.matches(".fc-aiming,.bb-aiming") || window.__rocket?.isPlacing?.()) return;
+    attack();
+  };
 
   window.addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
