@@ -8,7 +8,9 @@
   window.__campusSword = true;
 
   const SWING_MS = 330;
-  const COOLDOWN_MS = 420;
+  const COOLDOWN_MS = 450;
+  const CUT_START_MS = SWING_MS * 0.24;
+  const HALF_CONE = Math.PI / 3;
   const COMBO_RESET_MS = 900;
   const FLIP_MS = 430;
   const FLIP_CENTER_H = 0.56; // 角色本地坐标系中的身体中心高度
@@ -18,6 +20,7 @@
 
   let net = null;
   let lastAttackAt = 0;
+  let lastStrike = null;
   let swingStart = 0;
   let comboIdx = 0;
   let comboAt = -99999;
@@ -265,9 +268,9 @@
   // 三连击变招：劈 / 撩 / 横扫
   const COMBOS = [
     {
-      prep: { x: -0.28, y: 0.92, z: -0.3 },
+      prep: { x: -0.28, y: 0.92, z: 0.25 },
       end: { x: 0.08, y: -0.52, z: 0.85 },
-      tilt: -0.34, scale: 1.0, half: 0.95,
+      tilt: -0.34, scale: 1.0, half: 0.94,
       twistPrep: -0.3, twistEnd: 0.34, lunge: 0.16,
       color: 0x6fe8ff, color2: 0x2aa8ff,
     },
@@ -281,8 +284,8 @@
     {
       prep: { x: -0.95, y: 0.14, z: 0.28 },
       end: { x: 0.95, y: 0.06, z: 0.3 },
-      tilt: 0.0, scale: 1.07, half: 1.25,
-      twistPrep: -0.7, twistEnd: Math.PI * 2, spin: true, lunge: 0.22,
+      tilt: 0.0, scale: 1.07, half: HALF_CONE,
+      twistPrep: -0.48, twistEnd: 0.48, finisher: true, lunge: 0.22,
       color: 0xcaa8ff, color2: 0x8a55ff,
     },
   ];
@@ -354,7 +357,7 @@
           const t = (p - 0.6) / 0.4;
           const ease = t * t * (3 - 2 * t);
           dir = lerpDir(combo.end, IDLE_DIR, ease);
-          twist = combo.spin ? combo.twistEnd : combo.twistEnd * (1 - ease);
+          twist = combo.twistEnd * (1 - ease);
           lunge = combo.lunge * (1 - ease);
           glow = 1 - ease;
         }
@@ -531,7 +534,7 @@
 
   function spawnWindArc(root, yaw) {
     const kit = window.__campusMobKit;
-    if (!kit || !root || !document.body.classList.contains('mode-jiangshi')) return;
+    if (!kit || !root) return;
     const tint = rgbOf(0x32ffdb);
     const positions = [], colors = [], indices = [];
     const radius = 0.68, span = 5.8, width = 0.19;
@@ -616,13 +619,13 @@
   const blades = new Map();
   function buildBlade(K, combo) {
     const pos = [], uv = [], idx = [];
-    const steps = combo.spin ? 80 : 48;
-    const span = combo.spin ? Math.PI * 1.86 : combo.half * 2.35;
+    const steps = combo.finisher ? 80 : 48;
+    const span = combo.half * 2;
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
       const a = (u - 0.5) * span;
       for (const r of [1.35, 2.95]) {
-        pos.push(Math.sin(a) * r, combo.spin ? 0.48 * (u - 0.5) : 0, Math.cos(a) * r);
+        pos.push(Math.sin(a) * r, combo.finisher ? 0.48 * (u - 0.5) : 0, Math.cos(a) * r);
       }
       uv.push(u, 0, u, 1);
       const b = i * 2;
@@ -652,13 +655,14 @@
     const blade = blades.get(combo);
     const { pivot, flash } = blade;
     root.getWorldPosition(pivot.position);
+    lastStrike = { x: pivot.position.x, y: pivot.position.y, z: pivot.position.z, yaw };
     pivot.position.y += 1.12;
     pivot.rotation.set(0, yaw, combo.tilt, "YXZ");
     pivot.visible = flash.visible = false;
     K.scene.add(pivot);
     K.scene.add(flash);
-    addEffect({ kind: "blade", blade, combo, born: swingStart + SWING_MS * 0.24,
-      dur: combo.spin ? 330 : 285 });
+    addEffect({ kind: "blade", blade, combo, born: swingStart + CUT_START_MS,
+      dur: combo.finisher ? 330 : 285 });
   }
 
   function updateBlade(e, p) {
@@ -671,7 +675,7 @@
     const end = Math.ceil(steps * sweep);
     arc.geometry.setDrawRange(start * 6, (end - start) * 6);
     pivot.visible = true;
-    arc.rotation.y = (sweep - 0.85) * (combo.spin ? 1.6 : 0.42) + fade * 0.32;
+    // 用索引范围推进剑锋，保持整段弧面在服务端判定扇区内。
     const radius = combo.scale * (0.56 + 0.28 * sweep + 0.10 * fade);
     arc.scale.set(radius, 1, radius);
     arc.material.opacity = Math.min(1, cut * 5) * (1 - fade ** 1.5);
@@ -679,7 +683,7 @@
     flash.visible = cut < 1;
     if (flash.visible) {
       const angle = (sweep - 0.5) * span;
-      flash.position.set(Math.sin(angle) * 2.4, combo.spin ? 0.48 * (sweep - 0.5) : 0, Math.cos(angle) * 2.4);
+      flash.position.set(Math.sin(angle) * 2.4, combo.finisher ? 0.48 * (sweep - 0.5) : 0, Math.cos(angle) * 2.4);
       arc.localToWorld(flash.position);
       const camera = window.__campusMobKit.camera;
       if (camera) flash.quaternion.copy(camera.quaternion);
@@ -781,15 +785,12 @@
     return true;
   }
 
-  function spawnHitBurst() {
+  function spawnHitBurst(strike) {
     const K = window.__campusMobKit;
-    const root = ownRoot();
-    if (!K || !root) return;
-    const v = new K.Vector3();
-    try { root.getWorldPosition(v); } catch (e) {}
-    const yaw = root.rotation.y || 0;
+    if (!K || !strike) return;
+    const { yaw } = strike;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const cx = v.x + fx * 1.85, cy = v.y + 0.95, cz = v.z + fz * 1.85;
+    const cx = strike.x + fx * 1.85, cy = strike.y + 0.95, cz = strike.z + fz * 1.85;
     const camQ = K.camera && K.camera.quaternion;
     // 命中星芒 + 冲击波环
     const star = billboardPlane(starTex(), 0xfff6c2, 0.7);
@@ -803,7 +804,7 @@
     K.scene.add(ring);
     addEffect({ kind: "ring", mesh: ring, born: performance.now(), dur: 340, size0: 0.8, size1: 3.6 });
     // 火花
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 12; i++) {
       const sp = new K.Mesh(quadGeo(0.09, 0.3), new K.Basic({
         color: i % 3 === 0 ? 0xfff3b0 : (i % 3 === 1 ? 0x8fe8ff : 0xffffff),
         side: K.DoubleSide, transparent: true, opacity: 1, depthWrite: false, blending: 2,
@@ -812,11 +813,11 @@
       sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
       sp.renderOrder = 22;
       K.scene.add(sp);
-      const ang = Math.random() * Math.PI * 2;
-      const spd = 2.4 + Math.random() * 3.4;
+      const ang = yaw + (Math.random() * 2 - 1) * HALF_CONE;
+      const spd = 1.6 + Math.random() * 2.4;
       addEffect({
         kind: "particle", mesh: sp, born: performance.now(), dur: 380,
-        vx: Math.cos(ang) * spd, vy: 0.8 + Math.random() * 2.4, vz: Math.sin(ang) * spd,
+        vx: Math.sin(ang) * spd, vy: 0.8 + Math.random() * 2.4, vz: Math.cos(ang) * spd,
         rx: (Math.random() - 0.5) * 14, rz: (Math.random() - 0.5) * 14, fadePow: 1.2,
       });
     }
@@ -945,11 +946,11 @@
     return audioCtx;
   }
 
-  function playWhoosh(pitch) {
+  function playWhoosh(pitch, delay = 0, volume = 1) {
     try {
       const ctx = ensureAudio();
       if (!ctx) return;
-      const t0 = ctx.currentTime;
+      const t0 = ctx.currentTime + delay;
       const k = pitch || 1;
       // 剑风：锯齿波快速下滑 + 高频三角波“咻”
       const o1 = ctx.createOscillator();
@@ -958,7 +959,7 @@
       o1.frequency.setValueAtTime(900 * k, t0);
       o1.frequency.exponentialRampToValueAtTime(170 * k, t0 + 0.17);
       g1.gain.setValueAtTime(0.0001, t0);
-      g1.gain.exponentialRampToValueAtTime(0.07, t0 + 0.02);
+      g1.gain.exponentialRampToValueAtTime(0.07 * volume, t0 + 0.02);
       g1.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
       o1.connect(g1).connect(ctx.destination);
       o1.start(t0); o1.stop(t0 + 0.2);
@@ -968,7 +969,7 @@
       o2.frequency.setValueAtTime(2400 * k, t0 + 0.02);
       o2.frequency.exponentialRampToValueAtTime(1200 * k, t0 + 0.12);
       g2.gain.setValueAtTime(0.0001, t0 + 0.02);
-      g2.gain.exponentialRampToValueAtTime(0.035, t0 + 0.04);
+      g2.gain.exponentialRampToValueAtTime(0.035 * volume, t0 + 0.04);
       g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
       o2.connect(g2).connect(ctx.destination);
       o2.start(t0 + 0.02); o2.stop(t0 + 0.15);
@@ -980,7 +981,7 @@
       const ctx = ensureAudio();
       if (!ctx) return;
       const t0 = ctx.currentTime;
-      for (const [freq, gainVal, dur] of [[1300, 0.06, 0.16], [1970, 0.04, 0.12], [320, 0.05, 0.08]]) {
+      for (const [freq, gainVal, dur] of [[1300, 0.075, 0.16], [1970, 0.04, 0.12], [320, 0.095, 0.08]]) {
         const o = ctx.createOscillator();
         const g = ctx.createGain();
         o.type = "square";
@@ -1016,11 +1017,15 @@
     swingStart = now;
     spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
     startTrail(comboIdx);
-    playWhoosh(1 + comboIdx * 0.12);
+    playWhoosh(1 + comboIdx * 0.12, CUT_START_MS / 1000, comboIdx === 2 ? 1.35 : 1.15);
     try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
     try {
       const n = ensureNet();
-      if (n) n.send(JSON.stringify(["sword"]));
+      if (n) {
+        // 转身后立刻出剑时，先同步当前朝向，不等下一次移动定时器。
+        window.__campusWorld?.syncMovement?.();
+        n.send(JSON.stringify(["sword"]));
+      }
     } catch (e) {}
     if (window.__campusRequestRender) window.__campusRequestRender();
   }
@@ -1032,8 +1037,6 @@
 
   // ────────── 二段跳：轻功前空翻 ──────────
   window.__campusOnDoubleJump = function (dx, dz) {
-    const mag = Math.hypot(Number(dx) || 0, Number(dz) || 0);
-    if (mag < 0.25) return; // 只有移动/奔跑中的二段跳才翻
     const now = performance.now();
     if (flip && now - flip.start < 280) return;
     flip = { start: now, dur: FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
@@ -1085,9 +1088,16 @@
     }
     if (d[0] === "sword_fx" && d[1] === "hit") {
       // 服务端确认命中：火花爆发 + 微震屏 + 金属声
-      try { spawnHitBurst(); } catch (e) {}
-      try { window.__campusScreenShake?.(0.14); } catch (e) {}
-      playClang();
+      // 低延迟下确认可能早于出剑，命中声与火花等到剑锋展开再播放。
+      const strike = lastStrike;
+      const delay = lastAttackAt + CUT_START_MS + 46 - performance.now();
+      const impact = () => {
+        try { spawnHitBurst(strike); } catch (e) {}
+        try { window.__campusScreenShake?.(0.14); } catch (e) {}
+        playClang();
+      };
+      if (delay > 0) setTimeout(impact, delay);
+      else impact();
       if (window.__campusRequestRender) window.__campusRequestRender();
       return;
     }
@@ -1098,10 +1108,10 @@
     if (!K) return;
     const pivot = new K.Group();
     pivot.position.set(x, y, z);
-    pivot.rotation.y = yaw || 0;
+    pivot.rotation.y = yaw - 0.08;
     const meshes = [];
     for (const L of [
-      { inner: 0.7, outer: 3.0, half: 1.0, color: 0xffd166, op: 0.5 },
+      { inner: 0.7, outer: 3.0, half: HALF_CONE - 0.08, color: 0xffd166, op: 0.5 },
       { inner: 0.9, outer: 2.8, half: 0.85, color: 0xfff3c2, op: 0.75 },
     ]) {
       const m = new K.Mesh(slashArcGeo(L.inner, L.outer, L.half, 20), new K.Basic({
@@ -1113,7 +1123,7 @@
       meshes.push({ mesh: m, op: L.op });
     }
     K.scene.add(pivot);
-    addEffect({ kind: "slash", pivot: pivot, meshes: meshes, sparks: [], baseYaw: yaw || 0, born: performance.now(), dur: 300, sweep: 0.35 });
+    addEffect({ kind: "slash", pivot: pivot, meshes: meshes, sparks: [], baseYaw: yaw - 0.08, born: performance.now(), dur: 300, sweep: 0.16 });
   }
 
   // ────────── UI：按钮 + 快捷键 ──────────

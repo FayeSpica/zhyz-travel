@@ -154,10 +154,10 @@ BLAST_MAX_PUSH_M = 3.0
 BLAST_PUSH_DURATION_S = 0.45
 BLAST_KNOCKBACK_COOLDOWN_S = 1.0
 BASKETBALL_COOLDOWN_S = 1.0
-# 近战挥剑：扇形范围（前方半角 70°、距离 3 米），对姜诗 40 伤害，对其他玩家 20 伤害
+# 近战挥剑：扇形范围（前方半角 60°、距离 3 米），对姜诗 40 伤害，对其他玩家 20 伤害
 SWORD_COOLDOWN_S = 0.45
 SWORD_RANGE_M = 3.0
-SWORD_COS = 0.34
+SWORD_COS = 0.5
 SWORD_DAMAGE_ZOMBIE = 40
 SWORD_DAMAGE_NPC = 25
 SWORD_DAMAGE_PLAYER = 20
@@ -4307,9 +4307,9 @@ class CampusHub:
             return False
         if abs(ty - pos[1]) > 2.6:
             return False
-        if dist < 0.6:
-            return True
-        return (dx * fx + dz * fz) / dist >= SWORD_COS
+        # 贴身也要在前方，重叠、侧面和背后的目标均不命中。
+        forward = dx * fx + dz * fz
+        return forward > 0 and forward >= dist * (SWORD_COS - 1e-12)
 
     async def _apply_sword_hits_locked(self, player: Player, pos: list[float], fx: float, fz: float) -> None:
         """挥剑命中判定：同房间前方扇形的姜诗 / NPC / 其他玩家。"""
