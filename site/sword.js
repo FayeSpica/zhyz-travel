@@ -663,7 +663,7 @@
     return mesh;
   }
 
-  function spawnWindArc(root, yaw) {
+  function spawnWindArc(root, yaw, wall) {
     const kit = window.__campusMobKit;
     if (!kit || !root) return;
     const tint = rgbOf(0x32ffdb);
@@ -703,9 +703,17 @@
       born: performance.now(), dur: FLIP_MS, turn: 6.8 });
     const ring = billboardPlane(ringTex(), 0x69ffea, 0.4);
     root.getWorldPosition(ring.position);
-    ring.rotation.x = -Math.PI / 2;
+    if (wall) {
+      // 沿碰撞法线把脚下的气环贴到墙面，稍微离开墙壁以免闪烁。
+      ring.position.x -= Math.sin(yaw) * 0.22;
+      ring.position.z -= Math.cos(yaw) * 0.22;
+      ring.position.y += 0.32;
+      ring.rotation.y = yaw;
+    } else {
+      ring.rotation.x = -Math.PI / 2;
+    }
     kit.scene.add(ring);
-    addEffect({ kind: 'ring', mesh: ring, born: performance.now(), dur: 360, size0: 0.4, size1: 3.6 });
+    addEffect({ kind: 'ring', mesh: ring, born: performance.now(), dur: 360, size0: 0.4, size1: wall ? 2.25 : 3.6 });
   }
 
   // 横向为挥砍进度，纵向为半径。将锋线、薄雾与碎光烘在同一张透明贴图上。
@@ -1117,12 +1125,15 @@
   };
 
   // ────────── 二段跳：轻功前空翻 ──────────
-  window.__campusOnDoubleJump = function (dx, dz) {
+  window.__campusOnDoubleJump = function (dx, dz, wall = false) {
     const now = performance.now();
-    if (flip && now - flip.start < 280) return;
-    flip = { start: now, dur: FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
+    // 二段跳紧接蹬墙时保留正在进行的空翻，避免骨骼瞬间跳回起始姿势。
+    if (!flip || now - flip.start >= flip.dur) {
+      if (flip) restoreFlipLegs(flip);
+      flip = { start: now, dur: wall ? 360 : FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
+    }
     window.__campusActionAudio?.play("flight");
-    spawnWindArc(ownRoot(), Math.atan2(dx, dz));
+    spawnWindArc(ownRoot(), Math.atan2(dx, dz), wall);
     try { spawnSpeedLine(); } catch (e) {}
   };
 

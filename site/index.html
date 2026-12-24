@@ -348,6 +348,7 @@ body.touchMode{
  background:linear-gradient(155deg,#ffe68c,#ffcb44);color:#393113;
  box-shadow:0 0 0 5px #172c3c4a,0 5px 18px #001d3444
 }
+#touchJump.wall-ready, #jump.wall-ready{background:#8fffe2!important;color:#073e3c!important;box-shadow:0 0 0 4px #1a867a99,0 0 18px #39ffd5}
 #touchJump svg{width:30px;height:30px;stroke-width:2.3}
 #touchJump:active,#touchAltitude button:active{scale:.93;background:#f7bb23}
 #touchAltitude{display:grid;gap:12px}
@@ -513,9 +514,9 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 <button id="navigate">从当前位置步行</button>
 <div id="tourDistance"></div><div id="tourNote">步行途中可按 Shift 加速</div></aside>
 <div id="walkPanel">
-<div id="characterActions"><button id="perspective" title="切换至第一人称 (C)">第一人称</button><button id="turnCamera" title="切换人物正反面 (V)">转镜</button><button id="jump" title="空格跳跃，移动中在空中再按一次触发轻功">跳跃</button><button id="restart" title="回到传送点 (R)">重来</button></div>
+<div id="characterActions"><button id="perspective" title="切换至第一人称 (C)">第一人称</button><button id="turnCamera" title="切换人物正反面 (V)">转镜</button><button id="jump" title="空格跳跃，移动中空中再按触发轻功，碰墙再按蹬墙">跳跃</button><button id="restart" title="回到传送点 (R)">重来</button></div>
 <div class="wRow"><button id="demoWalk">上楼进教室</button><button id="fastWalk" aria-pressed="false">加速</button><button id="stopWalk" hidden>暂停</button><button id="goUp">↑ 上一层</button><button id="goDown">↓ 下一层</button><span class="wVertical"></span><button id="toRoom">进教室</button><select id="bayChoice" aria-label="选择本层房间"></select><button id="toWash">洗手区</button><button id="returnStair">回梯口</button></div>
-<div class="wHelp">WASD 移动　·　Shift 加速　·　空格跳跃，移动中二段跳施展轻功　·　拖动环视　·　滚轮缩放　·　C 切换人称　·　V 转镜　·　R 重来　·　Q 切换道具</div>
+<div class="wHelp">WASD 移动　·　Shift 加速　·　空格跳跃，移动中二段跳施展轻功，碰墙再跳　·　拖动环视　·　滚轮缩放　·　C 切换人称　·　V 转镜　·　R 重来　·　Q 切换道具</div>
 </div>
 <div id="slice"><strong>教学楼剖视</strong><select id="wing" aria-label="教学楼"></select><select id="level" aria-label="楼层"></select><button id="back">返回全校</button></div>
 <div id="sliceHelp">点选房间到达门口　·　拖动旋转　·　滚轮缩放　·　房间划分为估算</div>
@@ -530,7 +531,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 <p id="perfNote">保持原分辨率和完整植被。移动镜头时统计帧率。</p></aside>
 <div id="cover" data-model="/local-assets/campus-29745ccb16c05480.glb" data-bytes="133112868"><div class="loading"><div class="loadTop">珠海一中<span>梅华西路校本部</span></div>
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
-<div role="status" id="loadState">正在下载地图包与汽车模型…</div><button id="retry" hidden>重新加载</button></div></div>
+<div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
 <script src="/deploy-config.js"></script>
 <script src="/action-audio.js"></script>
@@ -575,7 +576,13 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   var local = isLocalOrLanHost(location.hostname);
   var actionPath = "/audio/action-c93247f6d3a11eb3.wav";
   var actionRemote = !local && OSS_URLS["/local-assets/action-c93247f6d3a11eb3.wav"];
-  window.__campusActionReady = window.__campusActionAudio?.preload(actionRemote, actionPath);
+  // 仅在确认进入后启动下载，切换选项和 URL 预选房间都不会触发加载。
+  window.__campusEntry = new Promise(function(resolve) {
+    window.addEventListener("campus-enter", resolve, {once:true});
+  });
+  window.__campusActionReady = window.__campusEntry.then(function(){
+    return window.__campusActionAudio?.preload(actionRemote, actionPath);
+  });
   var cover = document.getElementById("cover");
   var carMeta = document.querySelector('meta[name="car-model"]');
   if (!local) {
@@ -588,7 +595,9 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   window.__campusIceUrl = (!local && iceRemote) ? iceRemote : "/local-assets/ice-shield.glb";
   // ── 大资源预加载清单（>1MB 的模型/音频必须在此注册，启动时统一下载）──
   // 新增大资源步骤：1) 放 site/large/ 2) app.py 加路由 3) 此处加预取 4) tour.js boot 加 await
-  window.__campusIcePrefetch = fetch(window.__campusIceUrl, {cache:"force-cache"}).then(function(r){
+  window.__campusIcePrefetch = window.__campusEntry.then(function(){
+    return fetch(window.__campusIceUrl, {cache:"force-cache"});
+  }).then(function(r){
     if(!r.ok) throw Error("ice GLB HTTP "+r.status); return r.arrayBuffer();
   }).then(function(buf){ window.__campusIceBuffer = buf; return buf; }).catch(function(e){ console.warn("ice prefetch failed",e); return null; });
   var tourRemote = OSS_URLS["/" + TOUR_FILE];
@@ -849,6 +858,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   document.getElementById("modeEnter").addEventListener("click", function(){
     modal.hidden=true; setOpen(false);
     switchRoom(selected);
+    window.dispatchEvent(new Event("campus-enter"));
   });
   paint();
 })();
