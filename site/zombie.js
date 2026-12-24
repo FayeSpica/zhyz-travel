@@ -7,6 +7,16 @@
 
   const mobs = new Map(); // id -> { group, body, ..., pace, attackUntil, dead, deadAt }
 
+  // 紫色小鬼先画，玩家圆点和自己的方向箭头留在上层。
+  const marker = document.getElementById("mobMarker");
+  window.__campusDrawMobs = function (ctx, players, mapX, mapY) {
+    if (!marker?.naturalWidth || currentMode !== "jiangshi") return;
+    for (const p of players) {
+      if (p[6] !== "zombie" || mobs.get(p[4])?.dead) continue;
+      ctx.drawImage(marker, mapX(p[0]) - 10, mapY(-p[2]) - 10, 20, 20);
+    }
+  };
+
   // ────────── 程序化几何体（不额外下载资源） ──────────
   function makeGeo(positions, indices) {
     const K = window.__campusMobKit;
@@ -19,14 +29,15 @@
   function sphereGeo(r, ws, hs) {
     ws = ws || 12;
     hs = hs || 8;
-    const pos = [];
+    const pos = [], uv = [];
     const idx = [];
     for (let y = 0; y <= hs; y++) {
       const v = (y / hs) * Math.PI;
       const sy = Math.cos(v) * r;
       const sr = Math.sin(v) * r;
       for (let x = 0; x <= ws; x++) {
-        const u = (x / ws) * Math.PI * 2;
+        const u = (1.5 - 2 * x / ws) * Math.PI;
+        uv.push(x / ws, 1 - y / hs);
         pos.push(Math.cos(u) * sr, sy, Math.sin(u) * sr);
       }
     }
@@ -37,7 +48,9 @@
         idx.push(a, b, a + 1, b, b + 1, a + 1);
       }
     }
-    return makeGeo(pos, idx);
+    const geo = makeGeo(pos, idx);
+    geo.setAttribute("uv", new window.__campusMobKit.F32(uv, 2));
+    return geo;
   }
 
   function cylGeo(rTop, rBot, h, seg, y0) {
@@ -153,273 +166,247 @@
   }
 
   // ────────── 小姜诗模型 ──────────
-  const COLORS = {
-    skin: 0xd3e9d8,
-    robe: 0x2b3a67,
-    trim: 0x6b4d9e,
-    black: 0x1b1b1b,
-    gold: 0xe8b64c,
-    hat: 0x1d1f2a,
-    red: 0xe0453a,
-    pink: 0xf7a8b8,
-    mouth: 0x6b3b3b,
+  // 每个品种只建一次原型，实例共享几何、材质和表情贴图。
+  const prototypes = new Map();
+  const TYPE_LOOKS = {
+    normal: { scale: 1, wide: 1, robe: 0x394589, trim: 0x9482ef, gem: 0xff5257, badge: "姜" },
+    hopper: { scale: 0.85, wide: 0.97, robe: 0x704498, trim: 0xff839a, gem: 0xffbc40, badge: "跳",
+              ribbons: 2, ribbonColor: 0xff6476, ribbonLen: 0.48 },
+    tank: { scale: 1.23, wide: 1.16, robe: 0x652f52, trim: 0xe65c56, gem: 0x54ecc6, badge: "胖" },
+    runner: { scale: 0.94, wide: 0.88, robe: 0x14617d, trim: 0x42ddcf, gem: 0xff7143, badge: "风",
+              ribbons: 2, ribbonColor: 0x49dfcc, ribbonLen: 0.7 },
   };
 
-  // 僵尸类型外观差异（与服务端 ZOMBIE_TYPES 对应）：每种类型有独立造型元素
-  const TYPE_LOOKS = {
-    // 小姜诗：经典清朝小僵尸——官帽红顶珠、藏青官服、小辫子、前伸双臂
-    normal: { scale: 1.0, wide: 1.0, robe: 0x2b3a67, trim: 0x6b4d9e, knob: 0xe0453a, badge: "姜" },
-    // 跳跳姜诗：矮小 + 歪戴小帽 + 两条红色飘带
-    hopper: { scale: 0.86, wide: 0.94, robe: 0x34507a, trim: 0x8a6bd1, knob: 0xffb703, badge: "跳",
-              hatTilt: 0.22, hatScale: 0.84, armLen: 0.24,
-              ribbons: 2, ribbonColor: 0xf05a3a, ribbonLen: 0.44 },
-    // 胖姜诗：大肚子 + 粗眉 + 大官帽绿顶珠 + 手持木槌
-    tank: { scale: 1.3, wide: 1.26, robe: 0x3a2f5c, trim: 0x9b59b6, knob: 0x2ecc71, badge: "胖",
-            belly: true, brows: true, hatScale: 1.16, mallet: true, braid: true, braidWidth: 1.4,
-            talismanScale: 1.12 },
-    // 疾风姜诗：瘦高 + 青色官服 + 长青色飘带 + 腰间小葫芦 + 细长眼
-    runner: { scale: 0.95, wide: 0.72, robe: 0x1f5566, trim: 0x3fb6c9, knob: 0xff7043, badge: "风",
-              hatScale: 0.8, armLen: 0.42, ribbons: 2, ribbonColor: 0x3fb6c9, ribbonLen: 0.68,
-              slimEyes: true, gourd: true, braid: false },
-  };
+  // 整张脸绘在球面上，换表情仅切换共享材质。正面 +Z 对应贴图中心。
+  function faceMaterial(type, state) {
+    const K = window.__campusMobKit;
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 256;
+    const c = canvas.getContext("2d");
+    const skin = c.createRadialGradient(250, 130, 20, 256, 125, 112);
+    skin.addColorStop(0, "#effff1");
+    skin.addColorStop(0.63, "#b2e5db");
+    skin.addColorStop(1, "#79aabc");
+    c.fillStyle = skin;
+    c.fillRect(0, 0, 512, 256);
+    const ink = "#30223e";
+    function dot(x, y, w, h, color) {
+      c.fillStyle = color;
+      c.beginPath();
+      c.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+    function line(x, y, u, v, w) {
+      c.strokeStyle = ink;
+      c.lineCap = "round";
+      c.lineWidth = w;
+      c.beginPath();
+      c.moveTo(x, y);
+      c.lineTo(u, v);
+      c.stroke();
+    }
+    const hurt = state === "hurt", chase = state === "chase";
+    for (const side of [-1, 1]) {
+      c.save();
+      c.translate(256, 0);
+      c.scale(side, 1);
+      dot(54, 149, 15, 7, "#fc9da1");
+      dot(50, 147, 4, 1.7, "#ffe3ca");
+      if (hurt) {
+        line(44, 119, 26, 130, 6);
+        line(44, 138, 26, 130, 6);
+      } else {
+        dot(34, 128, 13.5, 18, ink);
+        dot(34, 132, 10.5, 12, chase ? "#fb7443" : "#615187");
+        dot(34, 126, 9, 12, ink);
+        dot(34, 140, 6.5, 2.8, chase ? "#ffd652" : "#bfa6ff");
+        dot(34 - 4 * side, 119, 5.3, 5.6, "#fff");
+        dot(34 + 6 * side, 131, 2.5, 2.5, "#fff");
+        line(24, chase ? 109 : 101, 44, chase ? 99 : 97, type === "tank" ? 8 : 4.5);
+      }
+      c.restore();
+    }
+    dot(256, 152, hurt ? 8 : 14, hurt ? 11 : 10, ink);
+    dot(256, 157, hurt ? 5 : 8, 4, "#ff8794");
+    if (!hurt) for (const x of [248, 264]) {
+      c.fillStyle = "#fff";
+      c.beginPath();
+      c.moveTo(x - 4, 144);
+      c.lineTo(x + 4, 144);
+      c.lineTo(x, 153);
+      c.fill();
+    }
+    const map = new K.CanvasTex(canvas);
+    map.colorSpace = K.SRGB;
+    return new K.Basic({map, side: K.DoubleSide});
+  }
+
+  // 用顶点色烘焙柔和的亮面与下缘阴影，每个独立活动部位仅一次绘制。
+  function assemble(parent, draw) {
+    const K = window.__campusMobKit;
+    const positions = [], indices = [], colors = [];
+    const material = new K.Basic({vertexColors: true, side: K.DoubleSide});
+    function add(geo, color, x, y, z) {
+      const offset = positions.length / 3;
+      const pos = geo.attributes.position.array;
+      const tint = material.color.setHex(color);
+      geo.computeBoundingBox();
+      const box = geo.boundingBox;
+      for (let i = 0; i < pos.length; i += 3) {
+        const u = (pos[i] - box.min.x) / (box.max.x - box.min.x);
+        const v = (pos[i+1] - box.min.y) / (box.max.y - box.min.y);
+        const k = 0.52 + v * 0.38 + 0.26 * Math.max(0, 1 - Math.abs(u - 0.34) * 2);
+        positions.push(pos[i] + x, pos[i+1] + y, pos[i+2] + z);
+        colors.push(tint.r * k, tint.g * k, tint.b * k);
+      }
+      for (const i of geo.index.array) indices.push(offset + i);
+    }
+    const oval = (color, x, y, z, rx, ry, rz, angle = 0) =>
+      add(sphereGeo(1, 12, 8).scale(rx, ry, rz).rotateZ(angle), color, x, y, z);
+    const band = (color, top, bottom, y, height) =>
+      add(cylGeo(top, bottom, height, 20), color, 0, y, 0);
+    draw(oval, band, add);
+    const geo = makeGeo(positions, indices);
+    geo.setAttribute("color", new K.F32(colors, 3));
+    material.color.setHex(0xffffff);
+    parent.add(new K.Mesh(geo, material));
+  }
+
+  function makePrototype(type, look) {
+    const K = window.__campusMobKit;
+    const body = new K.Group();
+    function joint(parent, name, x, y, z) {
+      const part = new K.Group();
+      part.name = name;
+      part.position.set(x, y, z);
+      parent.add(part);
+      return part;
+    }
+    const gold = 0xffcb65, ink = 0x262244, skin = 0xbdebdc;
+    const tank = type === "tank", hopper = type === "hopper", runner = type === "runner";
+    assemble(body, (oval, band) => {
+      for (const side of [-1, 1]) {
+        oval(0xffdfa2, side * 0.153, 0.052, 0.06, 0.118, 0.048, 0.176);
+        oval(ink, side * 0.153, 0.104, 0.06, 0.118, 0.09, 0.176);
+      }
+      band(look.robe, 0.245, 0.365, 0.15, 0.52);
+      band(look.trim, 0.351, 0.37, 0.15, 0.07);
+      band(gold, 0.355, 0.36, 0.209, 0.016);
+      if (tank) oval(look.robe, 0, 0.415, 0.05, 0.34, 0.272, 0.34);
+      band(ink, 0.32, 0.33, 0.323, 0.05);
+      band(look.trim, 0.285, 0.256, 0.604, 0.09);
+      band(gold, 0.27, 0.267, 0.611, 0.016);
+      if (runner) {
+        oval(gold, 0.353, 0.32, 0.07, 0.092, 0.1, 0.092);
+        oval(gold, 0.353, 0.43, 0.07, 0.066, 0.067, 0.066);
+      }
+    });
+    const badge = new K.Mesh(quadGeo(0.205, 0.205), new K.Basic({
+      map: badgeTexture(look.badge), alphaTest: 0.45, side: K.DoubleSide
+    }));
+    badge.position.set(0, 0.465, tank ? 0.394 : 0.31);
+    badge.rotation.x = -0.21;
+    body.add(badge);
+    for (const side of [-1, 1]) {
+      const arm = joint(body, side < 0 ? "left" : "right", side * 0.28, 0.566, 0.095);
+      const end = runner ? 0.39 : 0.32;
+      assemble(arm, (oval, band, add) => {
+        oval(look.robe, 0, 0, 0.12, 0.112, 0.113, end * 0.63);
+        add(cylGeo(0.124, 0.115, 0.105).rotateX(Math.PI / 2), look.trim, 0, 0, end - 0.1);
+        add(cylGeo(0.124, 0.124, 0.022).rotateX(Math.PI / 2), gold, 0, 0, end - 0.036);
+        oval(skin, 0, 0, end + 0.046, 0.09, 0.088, 0.101);
+        oval(skin, -side * 0.073, 0.024, end + 0.026, 0.043, 0.045, 0.049);
+        if (tank && side === 1) {
+          add(cylGeo(0.03, 0.03, 0.46), 0x964d32, 0, -0.15, end + 0.07);
+          add(cylGeo(0.117, 0.117, 0.3).rotateZ(-Math.PI / 2), 0xc87841, -0.15, 0.26, end + 0.07);
+          for (const x of [-0.13, 0.1])
+            add(cylGeo(0.12, 0.12, 0.03).rotateZ(-Math.PI / 2), gold, x, 0.26, end + 0.07);
+        }
+      });
+    }
+    const head = joint(body, "head", 0, 0.984, 0);
+    const faces = ["idle", "chase", "hurt"].map(state => faceMaterial(type, state));
+    const face = new K.Mesh(sphereGeo(1, 24, 16).scale(0.401, 0.35, 0.365), faces[0]);
+    face.name = "face";
+    head.add(face);
+    const hat = joint(head, "hat", 0, 0, 0);
+    hat.rotation.z = hopper ? 0.17 : runner ? -0.09 : 0;
+    assemble(hat, (oval, band) => {
+      oval(ink, 0, 0.018, -0.074, 0.414, 0.363, 0.339);
+      for (const side of [-1, 1]) {
+        oval(skin, side * 0.393, -0.046, 0, 0.065, 0.08, 0.065);
+        oval(gold, side * 0.417, -0.117, 0, 0.033, 0.045, 0.033);
+        if (hopper) oval(look.trim, side * 0.218, 0.415, -0.04, 0.066, 0.175, 0.06, -side * 0.44);
+        if (runner) oval(look.trim, side * 0.374, 0.259, 0, 0.142, 0.048, 0.06, side * 0.55);
+      }
+      if (!runner) for (let i = 0; i < 5; i++)
+        oval(i === 4 ? look.trim : ink, 0, -0.23 - i * 0.092, -0.328, 0.072, 0.081, 0.072);
+      oval(look.robe, 0, 0.235, 0, 0.369, 0.189, 0.369);
+      band(ink, 0.395, 0.412, 0.161, 0.103);
+      band(gold, 0.412, 0.421, 0.156, 0.021);
+      band(look.trim, 0.397, 0.402, 0.226, 0.029);
+      band(gold, 0.064, 0.108, 0.407, 0.034);
+      oval(look.gem, 0, 0.48, 0, 0.076, 0.078, 0.076);
+      oval(0xfff5cc, -0.026, 0.512, 0.06, 0.019, 0.018, 0.014);
+    });
+    const talisman = new K.Mesh(quadGeo(0.114, 0.205), new K.Basic({
+      map: talismanTexture(), side: K.DoubleSide
+    }));
+    talisman.name = "paper";
+    talisman.position.set(0, 0.131, 0.421);
+    talisman.rotation.x = -0.14;
+    hat.add(talisman);
+    if (look.ribbons) {
+      const geo = quadGeo(0.088, look.ribbonLen);
+      const mat = new K.Basic({color: look.ribbonColor, side: K.DoubleSide});
+      for (let i = 0; i < look.ribbons; i++) {
+        const pivot = joint(body, "ribbon" + i, i ? 0.18 : -0.18, 0.65, -0.25);
+        const strip = new K.Mesh(geo, mat);
+        strip.position.y = -look.ribbonLen / 2;
+        strip.rotation.y = i ? 0.4 : -0.4;
+        pivot.add(strip);
+      }
+    }
+    return {body, faces};
+  }
 
   function buildZombie(type) {
     const K = window.__campusMobKit;
-    const look = TYPE_LOOKS[type] || TYPE_LOOKS.normal;
-    const baseScale = { x: look.scale * look.wide, y: look.scale, z: look.scale * look.wide };
-    const mat = (color, extra) =>
-      new K.Basic(Object.assign({ color: color, side: K.DoubleSide }, extra || {}));
-    const mesh = (geo, material) => new K.Mesh(geo, material);
-
+    const look = TYPE_LOOKS[type];
+    if (!prototypes.has(type)) prototypes.set(type, makePrototype(type, look));
+    const template = prototypes.get(type);
+    const body = template.body.clone();
+    body.scale.set(look.scale * look.wide, look.scale, look.scale * look.wide);
     const group = new K.Group();
-    const body = new K.Group();
-    body.scale.set(baseScale.x, baseScale.y, baseScale.z);
     group.add(body);
-
-    // 小圆脚
-    const footGeo = sphereGeo(0.09, 10, 6);
-    const footMat = mat(0x22252f);
-    const footL = mesh(footGeo, footMat);
-    footL.position.set(-0.14, 0.07, 0.04);
-    footL.scale.set(1, 0.55, 1.25);
-    const footR = mesh(footGeo, footMat);
-    footR.position.set(0.14, 0.07, 0.04);
-    footR.scale.set(1, 0.55, 1.25);
-    body.add(footL, footR);
-
-    // 官服（上窄下宽）
-    const robeMesh = mesh(cylGeo(0.24, 0.4, 0.58, 14, 0.08), mat(look.robe));
-    body.add(robeMesh);
-    body.add(mesh(cylGeo(0.405, 0.43, 0.075, 14, 0.07), mat(look.trim)));
-    body.add(mesh(cylGeo(0.2, 0.245, 0.07, 14, 0.64), mat(look.trim)));
-
-    // 胖姜诗：圆滚滚的大肚子
-    if (look.belly) {
-      const belly = mesh(sphereGeo(0.31, 14, 10), mat(look.robe));
-      belly.position.set(0, 0.4, 0.16);
-      belly.scale.set(1.0, 0.92, 0.8);
-      body.add(belly);
-      const belt = mesh(cylGeo(0.36, 0.37, 0.06, 14, 0.3), mat(look.trim));
-      body.add(belt);
-    }
-
-    // 胸前补子
-    const badgeZ = look.belly ? 0.47 : 0.33;
-    const badgeY = look.belly ? 0.42 : 0.46;
-    const badgeMesh = mesh(quadGeo(0.21, 0.21), new K.Basic({
-      map: badgeTexture(look.badge), side: K.DoubleSide, transparent: true,
-    }));
-    badgeMesh.position.set(0, badgeY, badgeZ);
-    badgeMesh.rotation.x = -0.12;
-    body.add(badgeMesh);
-
-    // 前伸的双臂
-    const armLen = look.armLen || 0.34;
-    const armGeo = cylGeo(0.065, 0.08, armLen, 10, 0);
-    const handGeo = sphereGeo(0.085, 10, 6);
-    function makeArm(side) {
-      const g = new K.Group();
-      g.position.set(side * 0.25, 0.6, 0.12);
-      const sleeve = mesh(armGeo, mat(look.robe));
-      sleeve.rotation.x = Math.PI / 2;
-      sleeve.position.set(0, 0, -0.02);
-      g.add(sleeve);
-      const cuff = mesh(cylGeo(0.085, 0.085, 0.05, 10, 0), mat(look.trim));
-      cuff.rotation.x = Math.PI / 2;
-      cuff.position.set(0, 0, armLen - 0.03);
-      g.add(cuff);
-      const hand = mesh(handGeo, mat(COLORS.skin));
-      hand.position.set(0, 0, armLen + 0.06);
-      g.add(hand);
-      return g;
-    }
-    const armL = makeArm(-1);
-    const armR = makeArm(1);
-    body.add(armL, armR);
-
-    // 胖姜诗：右手拿木槌
-    if (look.mallet) {
-      const mallet = new K.Group();
-      mallet.position.set(0, 0, armLen + 0.08);
-      const handle = mesh(cylGeo(0.028, 0.028, 0.32, 8, 0), mat(0x8a5a2b));
-      handle.rotation.x = Math.PI / 2;
-      mallet.add(handle);
-      const mhead = mesh(sphereGeo(0.095, 10, 8), mat(0x6d4522));
-      mhead.position.set(0, 0, 0.34);
-      mhead.scale.set(1.15, 1, 0.85);
-      mallet.add(mhead);
-      armR.add(mallet);
-    }
-
-    // 大头
-    const head = new K.Group();
-    head.position.set(0, 0.97, 0);
-    body.add(head);
-    head.add(mesh(sphereGeo(0.27, 16, 12), mat(COLORS.skin)));
-
-    // 豆豆眼（常态黑色 / 追击红色）
-    const eyeGeo = sphereGeo(0.046, 8, 6);
-    const redEyeGeo = sphereGeo(0.052, 8, 6);
-    const blackMat = mat(COLORS.black);
-    const redMat = mat(0xff2a2a);
-    const blackL = mesh(eyeGeo, blackMat);
-    blackL.position.set(-0.1, 0.03, 0.236);
-    const blackR = mesh(eyeGeo, blackMat);
-    blackR.position.set(0.1, 0.03, 0.236);
-    const redL = mesh(redEyeGeo, redMat);
-    redL.position.set(-0.1, 0.03, 0.232);
-    redL.visible = false;
-    const redR = mesh(redEyeGeo, redMat);
-    redR.position.set(0.1, 0.03, 0.232);
-    redR.visible = false;
-    if (look.slimEyes) {
-      for (const e of [blackL, blackR, redL, redR]) e.scale.set(0.72, 0.9, 0.9);
-    }
-    head.add(blackL, blackR, redL, redR);
-
-    // 胖姜诗：粗黑眉毛
-    if (look.brows) {
-      const browGeo = sphereGeo(0.06, 8, 6);
-      const browMat = mat(COLORS.black);
-      const browL = mesh(browGeo, browMat);
-      browL.position.set(-0.095, 0.105, 0.248);
-      browL.scale.set(1.15, 0.28, 0.35);
-      browL.rotation.z = -0.3;
-      const browR = mesh(browGeo, browMat);
-      browR.position.set(0.095, 0.105, 0.248);
-      browR.scale.set(1.15, 0.28, 0.35);
-      browR.rotation.z = 0.3;
-      head.add(browL, browR);
-    }
-
-    // 腮红
-    const blushGeo = sphereGeo(0.055, 8, 6);
-    const blushMat = mat(COLORS.pink);
-    const blushL = mesh(blushGeo, blushMat);
-    blushL.position.set(-0.17, -0.06, 0.19);
-    blushL.scale.set(1, 0.6, 0.45);
-    const blushR = mesh(blushGeo, blushMat);
-    blushR.position.set(0.17, -0.06, 0.19);
-    blushR.scale.set(1, 0.6, 0.45);
-    head.add(blushL, blushR);
-
-    // 小嘴
-    const mouth = mesh(sphereGeo(0.026, 8, 6), mat(COLORS.mouth));
-    mouth.position.set(0, -0.085, 0.25);
-    mouth.scale.set(1.2, 0.8, 0.6);
-    head.add(mouth);
-
-    // 官帽：帽檐 + 帽身 + 顶珠（可整体倾斜/缩放）
-    const hat = new K.Group();
-    hat.scale.setScalar(look.hatScale || 1);
-    if (look.hatTilt) hat.rotation.z = look.hatTilt;
-    head.add(hat);
-    const brim = mesh(cylGeo(0.3, 0.3, 0.05, 16, 0.19), mat(COLORS.hat));
-    hat.add(brim);
-    const crown = mesh(cylGeo(0.19, 0.21, 0.17, 14, 0.24), mat(COLORS.hat));
-    hat.add(crown);
-    const knob = mesh(sphereGeo(0.06, 10, 6), mat(look.knob));
-    knob.position.set(0, 0.43, 0);
-    hat.add(knob);
-
-    // 额头符纸
-    const talisman = mesh(quadGeo(0.16, 0.24), new K.Basic({
-      map: talismanTexture(), side: K.DoubleSide, transparent: true,
-    }));
-    talisman.position.set(0, 0.04, 0.262);
-    talisman.rotation.x = -0.14;
-    if (look.talismanScale) talisman.scale.setScalar(look.talismanScale);
-    head.add(talisman);
-
-    // 小辫子
-    if (look.braid !== false) {
-      const bw = look.braidWidth || 1;
-      const braid = mesh(cylGeo(0.03 * bw, 0.045 * bw, 0.3, 8, -0.3), mat(COLORS.black));
-      braid.position.set(0, -0.05, -0.27);
-      braid.rotation.x = 0.35;
-      head.add(braid);
-    }
-
-    // 飘带（跳跳 / 疾风）
+    group.userData.barHeight = 1.65 * look.scale;
     const ribbons = [];
-    if (look.ribbons) {
-      const ribGeo = quadGeo(0.08, look.ribbonLen || 0.4);
-      const ribMat = mat(look.ribbonColor || 0xe0453a);
-      for (let i = 0; i < look.ribbons; i++) {
-        const side = i === 0 ? -1 : 1;
-        const pivot = new K.Group();
-        pivot.position.set(side * 0.09, 0.72, -0.22);
-        const baseX = 0.78;
-        const baseZ = side * 0.16;
-        pivot.rotation.x = baseX;
-        pivot.rotation.z = baseZ;
-        const strip = mesh(ribGeo, ribMat);
-        strip.position.y = -(look.ribbonLen || 0.4) / 2;
-        strip.rotation.y = side * 0.4;
-        pivot.add(strip);
-        body.add(pivot);
-        ribbons.push({ pivot: pivot, baseX: baseX, baseZ: baseZ, phase: i * 1.7 + 0.5 });
-      }
+    for (let i = 0; i < look.ribbons; i++) {
+      ribbons.push({pivot: body.getObjectByName("ribbon" + i), baseX: 0.88,
+                    baseZ: i ? 0.35 : -0.35, phase: i * 1.7 + 0.5});
     }
-
-    // 疾风姜诗：腰间小葫芦
-    if (look.gourd) {
-      const gourdMat = mat(0xd9b36c);
-      const g1 = mesh(sphereGeo(0.085, 10, 8), gourdMat);
-      g1.position.set(0.34, 0.34, 0.06);
-      const g2 = mesh(sphereGeo(0.06, 10, 8), gourdMat);
-      g2.position.set(0.34, 0.45, 0.06);
-      const stem = mesh(sphereGeo(0.024, 6, 5), mat(0x8a5a2b));
-      stem.position.set(0.34, 0.52, 0.06);
-      body.add(g1, g2, stem);
-    }
-
     return {
-      group: group,
-      body: body,
-      head: head,
-      armL: armL,
-      armR: armR,
-      talisman: talisman,
-      blackL: blackL,
-      blackR: blackR,
-      redL: redL,
-      redR: redR,
-      ribbons: ribbons,
-      papers: [],
-      effects: [],
-      pace: 0,
-      attackUntil: 0,
-      crouchUntil: 0,
-      leapAnimUntil: 0,
-      dashAnimUntil: 0,
-      lastTrailAt: 0,
-      dead: false,
-      deadAt: 0,
-      seed: Math.random() * 6.28,
-      baseScale: baseScale,
+      group, body, ribbons, faces: template.faces, face: body.getObjectByName("face"),
+      head: body.getObjectByName("head"), talisman: body.getObjectByName("paper"),
+      armL: body.getObjectByName("left"), armR: body.getObjectByName("right"),
+      baseScale: body.scale.clone(), hitAt: -Infinity,
+      papers: [], effects: [], pace: 0, attackUntil: 0, crouchUntil: 0, leapAnimUntil: 0,
+      dashAnimUntil: 0, lastTrailAt: 0, dead: false, deadAt: 0, seed: Math.random() * 6.28,
     };
   }
+
+  window.__campusMobImpact = function (id, heavy) {
+    const m = mobs.get(id);
+    if (!m?.group.parent || !m.group.visible) return null;
+    m.hitAt = performance.now();
+    m.recoil = (heavy || m.dead ? 1.4 : 1) * (m.type === "tank" ? 0.58 : 1);
+    const p = m.group.position;
+    const yaw = m.group.rotation.y;
+    const offset = 0.36 * m.baseScale.z;
+    return {x: p.x + Math.sin(yaw) * offset, y: p.y + 0.79 * m.baseScale.y,
+            z: p.z + Math.cos(yaw) * offset};
+  };
 
   // 主程序渲染远程实体时的创建钩子
   window.__campusMobActor = function (id, entry) {
@@ -623,9 +610,8 @@
       m.head.rotation.x = (chase ? -0.06 : Math.sin(t * 1.3 + m.seed) * 0.03);
       // 符纸飘动
       m.talisman.rotation.z = Math.sin(t * 6.5 + m.seed) * 0.09;
-      // 追击时眼睛变红
-      m.blackL.visible = m.blackR.visible = !chase && !m.dead;
-      m.redL.visible = m.redR.visible = chase && !m.dead;
+      const hitAge = Math.max(0, ts - m.hitAt);
+      m.face.material = m.faces[m.dead || hitAge < 173 ? 2 : chase ? 1 : 0];
       let armAmp = chase ? 0.18 : 0.08;
       let armFreq = chase ? 11 : 3.2;
       // 跳跳姜诗：蓄力下蹲
@@ -682,9 +668,20 @@
           rb.pivot.rotation.z = rb.baseZ + Math.sin(t * 6 + rb.phase) * 0.12;
         }
       }
+      if (hitAge < 245) {
+        const k = hitAge / 245;
+        const recoil = Math.sin(Math.PI * Math.sqrt(k)) * (1 - k) * m.recoil;
+        m.body.rotation.x = -0.27 * recoil;
+        m.head.rotation.x -= 0.19 * recoil;
+        m.body.rotation.z += Math.sin(m.seed) * 0.14 * recoil;
+        m.armL.rotation.x -= 0.5 * recoil;
+        m.armR.rotation.x -= 0.5 * recoil;
+        sy *= 1 - 0.14 * recoil;
+        sx *= 1 + 0.10 * recoil;
+      }
       // 死亡：压扁缩小
       if (m.dead) {
-        const p = Math.min(1, (ts - m.deadAt) / 650);
+        const p = Math.max(0, Math.min(1, (ts - m.deadAt - 155) / 610));
         const sc = 1 - p * 0.45;
         m.body.scale.set(bs.x * sc, bs.y * Math.max(0.22, 1 - p * 0.72), bs.z * sc);
       } else {
@@ -706,6 +703,7 @@
     background:linear-gradient(120deg,#35244ef5,#211a36ed);color:#f0e6ff;box-shadow:0 3px 12px #14112640;
     font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
   body.mode-jiangshi.walking #jsHud{display:flex}
+  body.mode-jiangshi.walking #campus-hp{opacity:1!important}
   #jsHud b{color:#ffda79;font-size:15px}
   #jsHud span+span{border-left:1px solid #ffffff38;padding-left:10px}
   #jsHud svg{width:16px;height:16px;color:#ffda79}

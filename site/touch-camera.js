@@ -8,14 +8,20 @@ window.__createTouchCamera = function (hud, axis, input, render) {
   eye.innerHTML = '<svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12Q6 5 12 5T22 12Q18 19 12 19T2 12Z"/><circle cx="12" cy="12" r="3.5"/></svg>';
   hud.appendChild(eye);
   document.getElementById("touchInfo").textContent =
-    "左手推动摇杆，滑动空白处转向，双指缩放。按住眼睛滑动可边跑边看，松开回到原视角。持续前跑时镜头会慢慢跟上。";
+    "左手推动摇杆，滑动空白处转向，双指缩放。按住眼睛滑动可边跑边看，松开回到原视角。停止滑屏后，镜头会慢慢回到人物身后。";
 
   const rotation = input.rotation;
   const clamp = (x, min, max) => Math.max(min, Math.min(x, max));
   const wrap = x => Math.atan2(Math.sin(x), Math.cos(x));
   let eyeId = null, x, y, sensitivity;
   let peek = 0, tilt = 0, returning = 0, fromYaw, fromPitch;
-  let follow = 0, runSince = 0, resumeAt = 0, manual = false;
+  let follow = 0, resumeAt = 0, manual = false, wakeTimer = 0;
+  // 静止时场景按需绘制。到点只唤醒一帧，回正期间再连续绘制。
+  function deferFollow() {
+    clearTimeout(wakeTimer);
+    resumeAt = performance.now() + 1200;
+    wakeTimer = setTimeout(render, 1210);
+  }
   let spread = 0;
   const view = {
     yaw: 0, pitch: 0, distance: 1, moving: false,
@@ -23,14 +29,16 @@ window.__createTouchCamera = function (hud, axis, input, render) {
     get observing() { return eyeId !== null || !!returning; },
     get manual() { return manual || view.observing; },
     reset, pan, update,
-    onStrike() { resumeAt = performance.now() + 1200; }
+    onStrike: deferFollow
   };
 
   function reset() {
     eyeId = null;
     eye.classList.remove("observing");
     manual = false;
-    peek = tilt = returning = follow = spread = runSince = 0;
+    clearTimeout(wakeTimer);
+    peek = tilt = returning = follow = spread = 0;
+    resumeAt = performance.now() + 1200;
     view.moving = false;
     view.distance = 1;
     view.yaw = view.pitch = 0;
@@ -46,7 +54,8 @@ window.__createTouchCamera = function (hud, axis, input, render) {
       window.__campusSwordTurn = null;
     }
     manual = active;
-    resumeAt = performance.now() + 1200;
+    if (active) clearTimeout(wakeTimer);
+    else deferFollow();
   }
 
   eye.addEventListener("pointerdown", e => {
@@ -76,7 +85,7 @@ window.__createTouchCamera = function (hud, axis, input, render) {
     fromYaw = peek;
     fromPitch = tilt;
     returning = performance.now();
-    resumeAt = returning + 1200;
+    deferFollow();
     render();
   }
   for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) eye.addEventListener(event, release);
@@ -95,24 +104,19 @@ window.__createTouchCamera = function (hud, axis, input, render) {
       tilt = fromPitch * weight;
       if (t === 1) returning = 0;
     }
-    const running = axis.power >= 0.8 && axis.z < -0.72 && !guide;
-    if (!running) runSince = 0;
-    else if (!runSince) runSince = now;
     const aiming = document.body.classList.contains("fc-aiming") || document.body.classList.contains("bb-aiming");
-    const canFollow = !view.manual && !aiming && !guide && now >= resumeAt;
-    if (canFollow) {
-      const kick = motor.wallJump && motor.air;
-      const chase = running && now - runSince >= 1200 && !motor.air;
-      if (moved && (kick || chase)) {
-        const target = wrap(heading - Math.PI - rotation.y);
-        // 只追随前跑和蹬墙的实际位移。限速避免正对墙体反弹时瞬间翻转。
-        const speed = kick ? 2.45 : 1.15;
-        const delta = wrap(target - follow);
-        follow += clamp(delta * (1 - Math.exp(-dt * 4)), -speed * dt, speed * dt);
-        if (chase) rotation.x += (0.08 - rotation.x) * (1 - Math.exp(-dt * 1.7));
-      } else if (!motor.air && axis.power && !running) {
-        follow *= Math.exp(-dt * 6);
-      }
+    const kick = motor.wallJump && motor.air && moved;
+    let centering = false;
+    if (!view.manual && !aiming && !guide && now >= resumeAt && (!motor.air || kick)) {
+      // 用角色实际朝向，沿最短弧回正。移动时只改渲染偏移，松开摇杆再合并到输入相机。
+      const delta = wrap(heading - Math.PI - rotation.y - follow);
+      const step = Math.min(dt, 0.05);
+      const limit = (kick ? 2.45 : 1.55) * step;
+      const pitch = 0.08 - rotation.x;
+      follow += Math.abs(delta) < 0.002 ? delta :
+        clamp(delta * (1 - Math.exp(-step * 3.5)), -limit, limit);
+      if (!kick) rotation.x += Math.abs(pitch) < 0.002 ? pitch : pitch * (1 - Math.exp(-step * 2.7));
+      centering = Math.abs(delta) >= 0.002 || (!kick && Math.abs(pitch) >= 0.002);
     }
     if (!axis.power && !motor.air && !view.observing) {
       rotation.y += follow;
@@ -125,7 +129,7 @@ window.__createTouchCamera = function (hud, axis, input, render) {
     view.distance = 1 + spread;
     view.yaw = follow + peek;
     view.pitch = tilt;
-    view.moving = !!returning || spread !== goal;
+    view.moving = centering || !!returning || spread !== goal;
   }
   return view;
 };

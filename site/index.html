@@ -531,7 +531,14 @@ body.touchMode #tourBox.map-only{left:auto!important;right:var(--rightEdge)!impo
 @media(max-width:970px){body:has(#tourBox.map-only:not([hidden])) #campusLive{display:block!important}}
 #mapLegend{display:none;margin-top:8px;padding:6px 10px;border-radius:10px;background:rgba(10,30,40,.78);color:#eaf7ff;font:600 12px/1.4 "Microsoft YaHei UI","PingFang SC",sans-serif;gap:12px;justify-content:center;flex-wrap:wrap;align-items:center;pointer-events:none;box-sizing:border-box}
 #tourBox.map-only.map-expanded #mapLegend{display:flex!important}
+body.touchMode:has(#tourBox.map-expanded) :is(#touchStick,#touchJump,#sword-touch-btn,#fc-touch-dock,#status-hud,#jsHud,#campus-hp,.campus-hp-remote,#touchLocation,#chatOverlay){visibility:hidden!important}
+@media(orientation:landscape) and (max-height:530px){
+ body.touchMode #tourBox.map-only.map-expanded #tourMap{width:calc((100dvh - 56px)*.6)!important;margin:auto!important}
+ body.touchMode #tourBox.map-only.map-expanded #mapLegend{font-size:10px;gap:6px;padding:4px;white-space:nowrap;flex-wrap:nowrap}
+}
 #mapLegend span{display:inline-flex;align-items:center;gap:5px}
+body.mode-jiangshi #mapLegend .coin-key,body:not(.mode-jiangshi) #mapLegend .mob-key{display:none}
+#mapLegend #mobMarker{width:16px;height:16px}
 #mapLegend .lg-self{color:#4ea1ff;font-style:normal;text-shadow:0 0 2px #fff}
 #mapLegend .lg-other{width:10px;height:10px;border-radius:50%;background:#ff7a45;border:1.5px solid #fff;box-sizing:border-box;display:inline-block}
 #mapLegend .lg-coin{width:10px;height:10px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff6c2,#f5b308 70%,#b96d00);border:1px solid #6d4300;box-sizing:border-box;display:inline-block}
@@ -541,7 +548,7 @@ body.touchMode #tourBox.map-only{left:auto!important;right:var(--rightEdge)!impo
 #tourBox.map-only #mapCloseBtn{display:none!important}
 #tourBox.map-only.map-expanded{left:50%!important;right:auto!important;top:50%!important;transform:translate(-50%,-50%);z-index:11!important;max-width:none!important;max-height:none!important;pointer-events:none!important}
 #tourBox.map-only.map-expanded #tourMap{width:min(92vw,54vh)!important;max-width:none!important;opacity:.92;cursor:default;box-shadow:0 14px 48px rgba(4,18,28,.42);pointer-events:auto!important}
-body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!important;top:50%!important;max-width:none!important}
+body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direction:column;align-items:center;gap:0;left:50%!important;right:auto!important;top:50%!important;max-width:none!important}
 #tourBox.map-only.map-expanded #mapCloseBtn{display:flex!important;position:absolute;top:8px;right:8px;z-index:2;width:34px;height:34px;align-items:center;justify-content:center;padding:0;border:1px solid rgba(255,255,255,.65);border-radius:50%;background:rgba(14,38,48,.82);color:#fff;font:700 20px/1 Arial,sans-serif;cursor:pointer;pointer-events:auto!important;box-shadow:0 2px 10px rgba(0,0,0,.35);touch-action:manipulation}
 #tourBox.map-only.map-expanded #mapCloseBtn:hover{background:rgba(22,62,76,.95)}
 </style></head><body data-start="frog" data-live="2">
@@ -690,7 +697,8 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   mapLegend.innerHTML =
     '<span><i class="lg-self">▲</i>当前位置</span>' +
     '<span><i class="lg-other"></i>其他玩家</span>' +
-    '<span><i class="lg-coin"></i>金币</span>';
+    '<span class="coin-key"><i class="lg-coin"></i>金币</span>' +
+    '<span class="mob-key"><img id="mobMarker" alt="" src="mob-marker.svg">姜诗</span>';
   box.appendChild(mapLegend);
 
   let expanded = false;
@@ -698,6 +706,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
     expanded = Boolean(next);
     box.classList.toggle("map-expanded", expanded);
     backdrop.classList.toggle("show", expanded);
+    if (expanded) window.__campusMapRefresh?.();
     map.title = expanded ? "点击空白处或 × 收起地图" : "点击放大地图";
   }
   // 拦截地图点击，避免触发主程序的选点导航；只负责展开地图。
@@ -817,15 +826,18 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 </script>
 <div id="modeSelectModal" role="dialog" aria-modal="true" aria-labelledby="modeTitle" hidden>
   <div class="mode-card">
-    <h2 id="modeTitle">选择模式</h2>
-    <p class="mode-sub">选择要进入的玩法空间，再点「进入游戏」</p>
+    <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
+    <section class="mode-news" aria-label="本次更新">
+      <b>本次更新</b>
+      <span>四种姜诗换新装，地图上用紫色小鬼标记。连点挥剑更流畅，命中会显示伤害。手机停止滑屏后，镜头自动回正。</span>
+    </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
       <span class="mode-desc">经典校园漫游：鞭炮、水枪、篮球、火箭、金币、散步 NPC、组队与基地回血</span>
     </button>
     <button class="mode-opt" type="button" data-room="1">
       <span class="mode-opt-head"><b>姜诗模式</b><em class="mode-new-tag">NEW</em><em class="mode-beta-tag">试玩版</em><span class="mode-online" data-online="1"></span></span>
-      <span class="mode-desc">地图随机刷新小姜诗（僵尸），会自动追踪扑击；用道具击败它们赢取积分，可组队抵御</span>
+      <span class="mode-desc">挥剑抵挡追来的小姜诗，击败它们赢取积分。支持组队。</span>
     </button>
     <button class="mode-create" type="button" disabled aria-disabled="true" title="自定义房间功能暂未开放">
       <b>＋ 创建房间</b>
@@ -839,7 +851,11 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 #modeSelectModal[hidden]{display:none!important}
 #modeSelectModal .mode-card{width:min(94vw,480px);max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:10px;background:#fbfdfc;color:#1c3a42;border-radius:16px;padding:20px 22px;box-shadow:0 20px 70px rgba(0,0,0,.5);box-sizing:border-box}
 #modeSelectModal h2{margin:0;font-size:20px;letter-spacing:1px;color:#0b4f5e}
-#modeSelectModal .mode-sub{margin:0 0 4px;font-size:13px;color:#5b7a80}
+#modeSelectModal header{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#modeVersion{font:600 12px/1.5 system-ui;color:#396661;font-variant-numeric:tabular-nums}
+#modeSelectModal .mode-news{display:flex;align-items:baseline;gap:10px;padding:10px 12px;border-radius:10px;background:#f0ecfa;color:#50416a;font-size:12px;line-height:1.6}
+#modeSelectModal .mode-news b{white-space:nowrap;color:#7140be}
+#modeSelectModal .mode-card>*{flex-shrink:0}
 #modeSelectModal .mode-opt{display:flex;flex-direction:column;gap:5px;text-align:left;width:100%;padding:12px 14px;border-radius:12px;border:2px solid #d5e5e2;background:#f2f8f7;cursor:pointer;white-space:normal;line-height:1.45;transition:border-color .15s,background .15s}
 #modeSelectModal .mode-opt:hover{background:#e9f4f2}
 #modeSelectModal .mode-opt.selected{border-color:#00685e;background:#e3f3ef;box-shadow:0 0 0 2px rgba(0,104,94,.18)}
@@ -854,11 +870,29 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
 #modeSelectModal .mode-create span{font-size:11.5px}
 #modeSelectModal #modeEnter{align-self:stretch;border:0;border-radius:10px;padding:12px 16px;background:#00685e;color:#fff;font:700 16px/1.2 inherit;cursor:pointer}
 #modeSelectModal #modeEnter:hover{background:#0a7f72}
+@media(max-width:390px){
+ #modeSelectModal .mode-card{padding:14px}
+ #modeSelectModal .mode-opt-head{font-size:14px;gap:5px}
+ #modeSelectModal .mode-opt{padding:10px}
+ #modeSelectModal .mode-new-tag{display:none}
+}
+@media(orientation:landscape) and (max-height:540px){
+ #modeSelectModal .mode-card{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:min(96vw,700px);padding:12px 16px;gap:8px;max-height:96dvh}
+ #modeSelectModal header,#modeSelectModal .mode-news{grid-column:1/-1}
+ #modeSelectModal .mode-news{padding:6px 10px}
+ #modeSelectModal .mode-opt{padding:8px;gap:2px}
+ #modeSelectModal .mode-opt-head{font-size:14px;gap:4px}
+ #modeSelectModal .mode-desc{font-size:12px}
+ #modeSelectModal .mode-create{padding:4px}
+ #modeSelectModal .mode-new-tag{display:none}
+}
 </style>
 <script>
 (function(){
   var modal=document.getElementById("modeSelectModal");
   if(!modal)return;
+  var deploy=window.__DEPLOY_CONFIG__||{};
+  document.getElementById("modeVersion").textContent=(deploy.env==="test"?"测试服 · ":"")+"版本 "+(deploy.version||"开发版");
   var selected=0;
   try{ if(new URLSearchParams(location.search).get("room")==="1") selected=1; }catch(e){}
   var open=false;

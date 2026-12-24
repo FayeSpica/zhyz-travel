@@ -9,6 +9,8 @@
 
   const RECOVER_MS = 560;
   const COOLDOWN_MS = 450;
+  const MOB_COOLDOWN_MS = 400;
+  const BUFFER_MS = 165;
   const HALF_CONE = Math.PI / 3;
   const COMBO_RESET_MS = 900;
   const FLIP_MS = 430;
@@ -18,7 +20,20 @@
   };
 
   let net = null;
-  let lastAttackAt = 0;
+  let lastAttackAt = -Infinity;
+  let bufferTimer = 0, strikeId = 0;
+  const recentStrikes = new Map();
+  function pauseOffset(now, strike) {
+    return strike?.pause ? Math.min(strike.pause, Math.max(0, now - strike.pauseAt)) : 0;
+  }
+  function clearInput() {
+    clearTimeout(bufferTimer);
+    recentStrikes.clear();
+    comboAt = -99999;
+    lastTarget = null;
+  }
+  window.addEventListener("blur", clearInput);
+  document.addEventListener("visibilitychange", clearInput);
   let lastStrike = null;
   let swingStart = 0;
   let comboIdx = 0;
@@ -440,7 +455,7 @@
 
   function swingPose(now) {
     const move = COMBOS[comboIdx];
-    const ms = Math.max(0, now - swingStart);
+    const ms = Math.max(0, now - swingStart - pauseOffset(now, lastStrike));
     // 腿先蹬、腰再转、肩带腕，剑锋最后通过中线。
     for (let i = 0; i < pose.length; i++) {
       const lead = i >= 9 ? 27 : i < 3 ? 18 : i < 7 ? 9 : 0;
@@ -794,13 +809,18 @@
     const blade = blades.get(combo);
     const { pivot, flash } = blade;
     root.getWorldPosition(pivot.position);
-    lastStrike = { x: pivot.position.x, y: pivot.position.y, z: pivot.position.z, yaw };
+    strikeId = strikeId % 65535 + 1;
+    lastStrike = { x: pivot.position.x, y: pivot.position.y, z: pivot.position.z, yaw,
+      combo: comboIdx, target: lastTarget, room: window.__campusRoomId, time: swingStart,
+      contactAt: swingStart + combo.windup + combo.cut * 0.5 };
+    if (recentStrikes.size >= 4) recentStrikes.delete(recentStrikes.keys().next().value);
+    recentStrikes.set(strikeId, lastStrike);
     pivot.position.y += 1.12;
     pivot.rotation.set(0, yaw, combo.tilt, "YXZ");
     pivot.visible = flash.visible = false;
     K.scene.add(pivot);
     K.scene.add(flash);
-    addEffect({ kind: "blade", blade, combo, born: swingStart + combo.windup,
+    addEffect({ kind: "blade", blade, combo, strike: lastStrike, born: swingStart + combo.windup,
       dur: combo.finisher ? 330 : 285 });
   }
 
@@ -925,42 +945,104 @@
     return true;
   }
 
-  function spawnHitBurst(strike) {
+  // 同一剑只画一个主爆点。光芯和碎金两张面片常驻复用，无逐粒子 Mesh。
+  let burst = null;
+  function spawnHitBurst(strike, point, heavy) {
     const K = window.__campusMobKit;
     if (!K || !strike) return;
-    const { yaw } = strike;
-    const fx = Math.sin(yaw), fz = Math.cos(yaw);
-    const cx = strike.x + fx * 1.85, cy = strike.y + 0.95, cz = strike.z + fz * 1.85;
-    const camQ = K.camera && K.camera.quaternion;
-    // 命中星芒 + 冲击波环
-    const star = billboardPlane(starTex(), 0xfff6c2, 0.7);
-    star.position.set(cx, cy, cz);
-    if (camQ && star.quaternion) star.quaternion.copy(camQ);
-    K.scene.add(star);
-    addEffect({ kind: "star", mesh: star, born: performance.now(), dur: 240, size0: 0.7, size1: 3.4, rot: 0.4 });
-    const ring = billboardPlane(ringTex(), 0xaef4ff, 0.8);
-    ring.position.set(cx, cy, cz);
-    if (camQ && ring.quaternion) ring.quaternion.copy(camQ);
-    K.scene.add(ring);
-    addEffect({ kind: "ring", mesh: ring, born: performance.now(), dur: 340, size0: 0.8, size1: 3.6 });
-    // 火花
-    for (let i = 0; i < 12; i++) {
-      const sp = new K.Mesh(quadGeo(0.09, 0.3), new K.Basic({
-        color: i % 3 === 0 ? 0xfff3b0 : (i % 3 === 1 ? 0x8fe8ff : 0xffffff),
-        side: K.DoubleSide, transparent: true, opacity: 1, depthWrite: false, blending: 2,
-      }));
-      sp.position.set(cx + (Math.random() - 0.5) * 0.5, cy + (Math.random() - 0.5) * 0.6, cz + (Math.random() - 0.5) * 0.5);
-      sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-      sp.renderOrder = 22;
-      K.scene.add(sp);
-      const ang = yaw + (Math.random() * 2 - 1) * HALF_CONE;
-      const spd = 1.6 + Math.random() * 2.4;
-      addEffect({
-        kind: "particle", mesh: sp, born: performance.now(), dur: 380,
-        vx: Math.sin(ang) * spd, vy: 0.8 + Math.random() * 2.4, vz: Math.cos(ang) * spd,
-        rx: (Math.random() - 0.5) * 14, rz: (Math.random() - 0.5) * 14, fadePow: 1.2,
+    if (!burst) {
+      const sparks = makeTex("sparks", 256, 256, ctx => {
+        ctx.translate(128, 128);
+        for (let i = 0; i < 14; i++) {
+          ctx.rotate(Math.PI / 7);
+          ctx.fillStyle = i % 2 ? "#ffbd51" : "#fff7cd";
+          const radius = 76 + (i * 23) % 49;
+          ctx.beginPath();
+          ctx.moveTo(radius * 0.38, 0);
+          ctx.lineTo(radius * 0.77, 3.5);
+          ctx.lineTo(radius, 0);
+          ctx.lineTo(radius * 0.77, -3.5);
+          ctx.fill();
+        }
       });
+      const pivot = new K.Group();
+      const core = billboardPlane(starTex(), 0xfff2c4, 1);
+      const rays = billboardPlane(sparks, 0xffffff, 1);
+      core.material.forceSinglePass = rays.material.forceSinglePass = true;
+      pivot.add(core, rays);
+      burst = { kind: "impact", pivot, core, rays };
     }
+    const { pivot, core, rays } = burst;
+    if (!pivot.parent) {
+      K.scene.add(pivot);
+      addEffect(burst);
+    }
+    burst.born = performance.now();
+    burst.dur = heavy ? 270 : 210;
+    burst.size = heavy ? 2.25 : 1.58;
+    core.material.opacity = rays.material.opacity = 1;
+    core.scale.setScalar(0.65);
+    rays.scale.setScalar(0.35);
+    rays.rotation.z = strike.combo * 0.65;
+    if (point) pivot.position.set(point.x, point.y, point.z);
+    else pivot.position.set(strike.x + Math.sin(strike.yaw) * 1.85, strike.y + 0.95,
+                            strike.z + Math.cos(strike.yaw) * 1.85);
+    pivot.quaternion.copy(K.camera.quaternion);
+  }
+
+  const damageLabels = [];
+  let labelIndex = 0;
+  function showDamage(point, heavy) {
+    const screen = window.__campusWorld.project(point.x, point.y + 0.42, point.z);
+    if (!screen?.visible) return;
+    let label = damageLabels[labelIndex];
+    if (!label) {
+      label = document.createElement("b");
+      label.className = "sword-damage";
+      document.body.appendChild(label);
+      damageLabels.push(label);
+    }
+    labelIndex = (labelIndex + 1) % 6;
+    label.style.left = screen.x + "px";
+    label.style.top = screen.y + "px";
+    label.style.color = heavy ? "#ffdb59" : "#fff6df";
+    label.textContent = "−" + point.damage + (point.kill ? " 击败" : "");
+    label.motion?.cancel();
+    const x = labelIndex % 2 ? 18 : -42;
+    label.motion = label.animate([
+      { opacity: 1, transform: "translate(-50%,0) scale(.72)" },
+      { opacity: 1, transform: `translate(${x}px,-18px) scale(${heavy ? 1.4 : 1.15})`, offset: 0.22 },
+      { opacity: 0, transform: `translate(${x}px,-58px) scale(.94)` }
+    ], { duration: 550, easing: "ease-out" });
+  }
+
+  function impact(strike, contacts) {
+    if (document.hidden || window.__campusModeOpen || strike.room !== window.__campusRoomId || performance.now() - strike.time > 850) return;
+    let primary = null, count = 0;
+    for (const [id, damage, remaining] of contacts) {
+      const point = window.__campusMobImpact?.(id, strike.combo === 2);
+      if (!point) continue;
+      point.damage = damage;
+      point.kill = remaining === 0;
+      if (!primary || id === strike.target) primary = point;
+      if (++count <= 3) showDamage(point, point.kill || strike.combo === 2);
+    }
+    const heavy = strike.combo === 2 || primary?.kill;
+    if (primary && strike === lastStrike && performance.now() < strike.contactAt + 65) {
+      // 只让剑和剑光短暂停在接触帧，不阻塞移动、相机和输入。
+      strike.pauseAt = performance.now();
+      strike.pause = heavy ? 54 : 32;
+    }
+    if (primary || !contacts.length) spawnHitBurst(strike, primary, heavy);
+    window.__campusActionAudio?.play("hit");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      const dx = (strike.combo === 1 ? -1 : 1) * (heavy ? 3 : 1.6);
+      document.getElementById("stage")?.animate([
+        {transform:"translate(0,0)"}, {transform:`translate(${dx}px,-1px)`},
+        {transform:`translate(${-dx * 0.42}px,1px)`}, {transform:"translate(0,0)"}
+      ], heavy ? 135 : 95);
+    }
+    window.__campusRequestRender?.();
   }
 
   function spawnSpeedLine() {
@@ -1002,11 +1084,13 @@
   function updateEffects(now, dt) {
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
-      const p = (now - e.born) / e.dur;
+      const p = (now - e.born - pauseOffset(now, e.strike)) / e.dur;
       if (p < 0) continue;
       if (p >= 1) {
         try {
-          if (e.kind === "blade") {
+          if (e.kind === "impact") {
+            e.pivot.removeFromParent();
+          } else if (e.kind === "blade") {
             e.blade.pivot.removeFromParent();
             e.blade.flash.removeFromParent();
           } else if (e.kind === "slash") {
@@ -1050,12 +1134,13 @@
         e.mesh.material.opacity = Math.min(1, p * 6, (1 - p) * 2.2);
       } else if (e.kind === "blade") {
         updateBlade(e, p);
-      } else if (e.kind === "star") {
-        const ease = 1 - Math.pow(1 - p, 3);
-        const s = e.size0 + (e.size1 - e.size0) * ease;
-        e.mesh.scale.set(s, s, 1);
-        e.mesh.rotation.z += (e.rot || 0) * dt * 4;
-        e.mesh.material.opacity = Math.pow(1 - p, 1.4);
+      } else if (e.kind === "impact") {
+        const ease = 1 - (1 - p) ** 3;
+        e.pivot.quaternion.copy(window.__campusMobKit.camera.quaternion);
+        e.core.scale.setScalar(e.size * (0.38 + ease * 0.35));
+        e.rays.scale.setScalar(e.size * (0.26 + ease));
+        e.core.material.opacity = Math.max(0, 1 - p * 1.9);
+        e.rays.material.opacity = 1 - p * p;
       } else if (e.kind === "ring") {
         const s = e.size0 + (e.size1 - e.size0) * (1 - Math.pow(1 - p, 2));
         e.mesh.scale.set(s, s, 1);
@@ -1121,9 +1206,22 @@
 
   function attack() {
     if (window.__campusDisclaimerOpen && window.__campusDisclaimerOpen()) return;
-    if (window.__campusModeOpen) return;
+    if (inputBlocked()) return;
     const now = performance.now();
-    if (now - lastAttackAt < COOLDOWN_MS) return;
+    const fighting = window.__campusRoom?.modeId === "jiangshi";
+    const remaining = lastAttackAt + (fighting ? MOB_COOLDOWN_MS : COOLDOWN_MS) - now;
+    if (remaining > 0) {
+      if (fighting && remaining <= BUFFER_MS) {
+        // 冷却末段只预存一剑。定时触发，不等低帧率设备的下一帧。
+        clearTimeout(bufferTimer);
+        const ready = now + remaining;
+        bufferTimer = setTimeout(() => {
+          if (performance.now() < ready + 150 && window.__campusRoomId === window.__campusRoom?.id) attack();
+        }, Math.ceil(remaining));
+      }
+      return;
+    }
+    clearTimeout(bufferTimer);
     const root = ownRoot();
     if (!root) return;
     const strikeYaw = aimStrike(root, now);
@@ -1137,13 +1235,13 @@
     spawnSlashFx(strikeYaw, COMBOS[comboIdx]);
     startTrail(comboIdx);
     window.__campusActionAudio?.play("cut" + comboIdx, COMBOS[comboIdx].windup / 1000);
-    try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
+
     try {
       const n = ensureNet();
       if (n) {
         // 转身后立刻出剑时，先同步当前朝向，不等下一次移动定时器。
         window.__campusWorld?.syncMovement?.(strikeYaw);
-        n.send(JSON.stringify(["sword"]));
+        n.send(JSON.stringify(["sword", strikeId]));
       }
     } catch (e) {}
     if (window.__campusRequestRender) window.__campusRequestRender();
@@ -1192,6 +1290,7 @@
     let d;
     try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (!Array.isArray(d)) return;
+    if (d[0] === "room_info") clearInput();
     if (d[0] === "sword") {
       const pid = Number(d[1]) || 0;
       const name = String(d[2] || "");
@@ -1218,18 +1317,12 @@
       return;
     }
     if (d[0] === "sword_fx" && d[1] === "hit") {
-      // 服务端确认命中：火花爆发 + 微震屏 + 金属声
-      // 低延迟下确认可能早于出剑，命中声与火花等到剑锋展开再播放。
-      const strike = lastStrike;
-      const delay = lastAttackAt + COMBOS[comboIdx].windup + COMBOS[comboIdx].cut * 0.5 - performance.now();
-      const impact = () => {
-        try { spawnHitBurst(strike); } catch (e) {}
-        try { window.__campusScreenShake?.(0.14); } catch (e) {}
-        window.__campusActionAudio?.play("hit");
-      };
-      if (delay > 0) setTimeout(impact, delay);
-      else impact();
-      if (window.__campusRequestRender) window.__campusRequestRender();
+      const strike = d[4] ? recentStrikes.get(d[4]) : lastStrike;
+      if (!strike) return;
+      recentStrikes.delete(d[4]);
+      const delay = strike.contactAt - performance.now();
+      if (delay > 0) setTimeout(impact, delay, strike, d[3] || []);
+      else impact(strike, d[3] || []);
       return;
     }
   }
@@ -1259,6 +1352,8 @@
 
   // ────────── UI：按钮 + 快捷键 ──────────
   const CSS = `
+  .sword-damage{position:fixed;z-index:3;pointer-events:none;opacity:0;font:900 21px/1 system-ui;
+    white-space:nowrap;text-shadow:0 2px 2px #562019,1px 0 2px #562019,-1px 0 2px #562019}
   #sword-live{color:#7a1f2b;font-weight:700}
   #sword-live::before{content:"⚔ ";}
   #sword-touch-btn{display:none;position:fixed;right:calc(var(--rightEdge,16px) + 4px);
@@ -1321,6 +1416,13 @@
     attack();
   });
 
+  function inputBlocked() {
+    return document.hidden || window.__campusModeOpen || window.__campusHealth?.isDead() ||
+      window.__campusWorld?.isCarMode?.() || document.body.matches(".fc-aiming,.bb-aiming") ||
+      document.querySelector("#touchMenu:not([hidden]),#liveCard:not([hidden]),#tourBox.map-expanded") ||
+      document.activeElement?.matches("input,textarea,[contenteditable=true]");
+  }
+
   // ────────── 主循环 ──────────
   let lastTs = performance.now();
   function tick(now) {
@@ -1334,7 +1436,7 @@
       active = true;
     }
     if (swingStart) {
-      if (now - swingStart >= RECOVER_MS) swingPose(now);
+      if (now - swingStart - pauseOffset(now, lastStrike) >= RECOVER_MS) swingPose(now);
       active = true;
     }
     if (flip || bodyWrap?.rotation.x) {

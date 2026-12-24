@@ -157,6 +157,7 @@ BLAST_KNOCKBACK_COOLDOWN_S = 1.0
 BASKETBALL_COOLDOWN_S = 1.0
 # 近战挥剑：扇形范围（前方半角 60°、距离 3 米），对姜诗 40 伤害，对其他玩家 20 伤害
 SWORD_COOLDOWN_S = 0.45
+JIANGSHI_SWORD_COOLDOWN_S = 0.40
 SWORD_RANGE_M = 3.0
 SWORD_COS = 0.5
 SWORD_DAMAGE_ZOMBIE = 40
@@ -2109,6 +2110,10 @@ class CampusHub:
                     await self.broadcast_fun(["hp", z["id"], z["name"], hp], room_id=room.id)
                 continue
 
+            if z.get("_stagger_until", 0) > now:
+                z["cur_speed"] = 0.0
+                continue
+
             # 目标选择：追击中目标在脱战半径内继续追，否则丢失 3 秒后放弃；空闲时在仇恨半径内找最近玩家
             cur = pbyid.get(z.get("target_id") or 0)
             tgt: Player | None = None
@@ -3214,7 +3219,8 @@ class CampusHub:
             entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in room.npcs)
             # 姜诗等模式实体：第 6 字段 kind="zombie"，客户端在线名单中跳过、渲染为专属模型
             entries.extend(
-                [z["id"], z["name"], z.get("color", 0), 0, "", "zombie", z.get("type", "normal")]
+                [z["id"], z["name"], z.get("color", 0), 0, "", "zombie", z.get("type", "normal"),
+                 z["hp"], z["max_hp"]]
                 for z in room.zombies
                 if not z.get("dead") and not z.get("hidden")
             )
@@ -3792,12 +3798,16 @@ class CampusHub:
         if command == "sword":
             async with self.lock:
                 now = time.monotonic()
-                if now - player.last_sword < SWORD_COOLDOWN_S:
+                # 姜诗连击允许少量网络抖动，提前量计入下次冷却，不能累计加速。
+                jiangshi = room_ctx.mode_id == "jiangshi"
+                interval = JIANGSHI_SWORD_COOLDOWN_S if jiangshi else SWORD_COOLDOWN_S
+                ready = player.last_sword + interval
+                if now < ready - (0.065 if jiangshi else 0) or player.hp <= 0:
                     return
                 pos = player.position()
                 if pos is None:
                     return
-                player.last_sword = now
+                player.last_sword = max(now, ready)
                 yaw_rad = player.yaw / 1000.0
                 fx = math.sin(yaw_rad)
                 fz = math.cos(yaw_rad)
@@ -3806,7 +3816,8 @@ class CampusHub:
                     exclude=player.ws,
                     room_id=player.room_id,
                 )
-                await self._apply_sword_hits_locked(player, pos, fx, fz)
+                strike = data[1] if len(data) > 1 and type(data[1]) is int and 0 < data[1] <= 65535 else 0
+                await self._apply_sword_hits_locked(player, pos, fx, fz, strike)
             return
 
         if command == "gas":
@@ -4339,11 +4350,13 @@ class CampusHub:
         forward = dx * fx + dz * fz
         return forward > 0 and forward >= dist * (SWORD_COS - 1e-12)
 
-    async def _apply_sword_hits_locked(self, player: Player, pos: list[float], fx: float, fz: float) -> None:
+    async def _apply_sword_hits_locked(self, player: Player, pos: list[float], fx: float, fz: float,
+                                       strike: int = 0) -> None:
         """挥剑命中判定：同房间前方扇形的姜诗 / NPC / 其他玩家。"""
         rid = player.room_id
         room = self.rooms.get(rid) or self._room0
         hit_count = 0
+        contacts = []
         # 姜诗（姜诗模式）
         for z in list(room.zombies):
             if z.get("dead") or z.get("hidden"):
@@ -4351,7 +4364,23 @@ class CampusHub:
             if not self._in_sword_cone(pos, fx, fz, z["x"], z["y"] + 0.7, z["z"]):
                 continue
             hit_count += 1
+            before = z["hp"]
             await self._apply_zombie_damage_locked(room, z, SWORD_DAMAGE_ZOMBIE, player.name)
+            contacts.append([z["id"], before - z["hp"], z["hp"]])
+            # 近身命中打断普通追击，保持下剑可及。重型、蓄力、腾空和冲刺有霸体。
+            now = time.monotonic()
+            if (z.get("dead") or z.get("type") == "tank" or z.get("leap_phase")
+                    or z.get("dash_until", 0) > now or z.get("_stagger_ready", 0) > now):
+                continue
+            z["_stagger_until"] = now + 0.15
+            z["_stagger_ready"] = now + 0.72
+            dx, dz = z["x"] - pos[0], z["z"] - pos[2]
+            dist = math.hypot(dx, dz)
+            push = min(0.38, 2.75 - dist)
+            if push > 0 and dist > 0.001:
+                nx, nz = z["x"] + dx * push / dist, z["z"] + dz * push / dist
+                if _nav_step_ok(z["x"], z["z"], nx, nz):
+                    z["x"], z["z"] = nx, nz
         # 散步 NPC（自由漫游）
         if rid == ROOM_DEFAULT_ID:
             for n in list(self.npcs):
@@ -4382,7 +4411,7 @@ class CampusHub:
             log("sword hit %s -> %s", player.name, target.name)
         if hit_count:
             log("sword %s hit %s target(s) in room %s", player.name, hit_count, rid)
-            await self._send_text(player.ws, compact_json(["sword_fx", "hit", hit_count]))
+            await self._send_text(player.ws, compact_json(["sword_fx", "hit", hit_count, contacts, strike]))
 
     async def _explode_later(self, thrower_id: int, target: list[float], duration: float) -> None:
         """鞭炮飞行结束后在爆炸点触发范围击退，向受影响玩家发送 knockback（不影响投掷者自己）。"""

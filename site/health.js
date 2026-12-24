@@ -120,7 +120,13 @@
         try {
           const d = JSON.parse(ev.data);
           if (Array.isArray(d) && d[0] === "hp") {
-            remoteHp.set(d[1], { name: String(d[2] || ""), hp: Number(d[3]) || 0 });
+            remoteHp.set(d[1], { name: String(d[2] || ""), hp: Number(d[3]) || 0,
+              max: remoteHp.get(d[1])?.max || 100 });
+          } else if (Array.isArray(d) && d[0] === "list") {
+            for (const entry of d[1]) {
+              if (entry[5] === "zombie" && entry[8] > 0)
+                remoteHp.set(entry[0], {name: entry[1], hp: entry[7], max: entry[8]});
+            }
           }
         } catch (e) {}
       };
@@ -170,10 +176,13 @@
         if (id === undefined) continue;
         const info = remoteHp.get(id);
         if (!info) continue;
-        // 其他人 hp<=0 时同步平躺尸体姿态
-        try {
-          const grp = world.getRemoteGroup ? world.getRemoteGroup(id) : null;
-          if (grp && grp.rotation) {
+        const zombie = rp[6] === "zombie";
+        const mob = zombie && world.getRemoteGroup(id);
+        if (zombie && (!mob?.visible || info.hp <= 0)) continue;
+        // 姜诗有独立倒地动作，人物才需要平躺。
+        if (!zombie) {
+          const grp = world.getRemoteGroup?.(id);
+          if (grp?.rotation) {
             const wx = info.hp <= 0 ? -Math.PI / 2 : 0;
             if (Math.abs((grp.rotation.x || 0) - wx) > 0.01) {
               grp.rotation.x = wx;
@@ -181,11 +190,14 @@
               window.setTimeout(() => { try { window.__campusRequestRender && window.__campusRequestRender(); } catch (e) {} }, 60);
             }
           }
-        } catch (e) {}
+        }
         if (mx !== null && Math.abs(rp[1] - my) > 8) continue;
         if (mx !== null && Math.hypot(rp[0] - mx, rp[2] - mz) > 30) continue;
         let screen = null;
-        try { screen = world.project(rp[0], rp[1] + 1.75, rp[2]); } catch (e) {}
+        try {
+          screen = zombie ? world.project(mob.position.x, mob.position.y + mob.userData.barHeight, mob.position.z)
+                          : world.project(rp[0], rp[1] + 1.75, rp[2]);
+        } catch (e) {}
         if (!screen || !screen.visible) continue;
         let el = remoteEls.get(id);
         if (!el) { el = createRemoteBar(); remoteEls.set(id, el); }
@@ -194,7 +206,7 @@
         el.style.opacity = "1";
         const name = rp[5] || info.name || "玩家";
         if (el._name.textContent !== name) el._name.textContent = name;
-        const pct = Math.max(0, Math.min(100, info.hp));
+        const pct = Math.max(0, Math.min(100, info.hp * 100 / info.max));
         if (el._hp !== pct) {
           el._hp = pct;
           el._fill.style.width = pct + "%";
@@ -482,6 +494,7 @@
   window.addEventListener("DOMContentLoaded", ensureDom);
   if (document.readyState !== "loading") ensureDom();
 
+  getNet();
   window.setInterval(getNet, 1000);
   window.setInterval(() => sendHp(true), 3000);
   window.__campusHealth = {
