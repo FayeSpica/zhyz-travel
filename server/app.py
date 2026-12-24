@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
 import os
 import ipaddress
@@ -445,7 +446,123 @@ def _load_npc_points() -> list[tuple[float, float, float]]:
     return pts
 
 
-NPC_POINTS = _load_npc_points() or [(x, y, z) for x, y, z, _hr in NPC_ANCHORS]
+NAV_GRID_FILE = Path(__file__).resolve().with_name("nav_grid.json")
+
+
+def _load_nav_grid() -> dict[str, Any] | None:
+    """加载离线烘焙的室外可行走网格（1m 栅格，已排除建筑内部/墙体/台阶上方；缺失时退化为不限制）。"""
+    try:
+        raw = json.loads(NAV_GRID_FILE.read_text(encoding="utf-8"))
+        cell = float(raw["cell"])
+        min_x = float(raw["minX"])
+        min_z = float(raw["minZ"])
+        cols = int(raw["cols"])
+        rows = int(raw["rows"])
+        bits = base64.b64decode(raw["bits"])
+        walk = bytearray(cols * rows)
+        for byte_i, b in enumerate(bits):
+            if not b:
+                continue
+            base = byte_i * 8
+            for bit in range(8):
+                if b & (1 << bit):
+                    idx = base + bit
+                    if idx < cols * rows:
+                        walk[idx] = 1
+        return {"cell": cell, "minX": min_x, "minZ": min_z, "cols": cols, "rows": rows, "walk": walk}
+    except Exception as exc:
+        log("nav grid load failed: %r", exc)
+        return None
+
+
+_NAV_GRID = _load_nav_grid()
+
+
+def _nav_walkable(x: float, z: float) -> bool:
+    nav = _NAV_GRID
+    if nav is None:
+        return True
+    ci = int((x - nav["minX"]) / nav["cell"])
+    cj = int((z - nav["minZ"]) / nav["cell"])
+    if ci < 0 or ci >= nav["cols"] or cj < 0 or cj >= nav["rows"]:
+        return False
+    return bool(nav["walk"][ci * nav["rows"] + cj])
+
+
+def _nav_step_ok(x0: float, z0: float, x1: float, z1: float) -> bool:
+    """一步移动是否合法：终点与中点都在室外可行走网格内（不穿墙、不上楼梯）。"""
+    if not _nav_walkable(x1, z1):
+        return False
+    if not _nav_walkable((x0 + x1) * 0.5, (z0 + z1) * 0.5):
+        return False
+    return True
+
+
+def _nav_reachable_near(x: float, z: float, radius: int = 1) -> bool:
+    """位置附近（±radius 格）是否有可行走格：用于判断目标玩家是否在室外可达区域。"""
+    nav = _NAV_GRID
+    if nav is None:
+        return True
+    ci = int((x - nav["minX"]) / nav["cell"])
+    cj = int((z - nav["minZ"]) / nav["cell"])
+    rows = nav["rows"]
+    for di in range(-radius, radius + 1):
+        i = ci + di
+        if i < 0 or i >= nav["cols"]:
+            continue
+        base = i * rows
+        for dj in range(-radius, radius + 1):
+            j = cj + dj
+            if 0 <= j < rows and nav["walk"][base + j]:
+                return True
+    return False
+
+
+def _nav_slide_dir(x: float, z: float, dx: float, dz: float, step: float) -> tuple[float, float] | None:
+    """朝 (dx,dz) 走 step 距离；被墙挡住时依次尝试左右偏转绕行，全被挡返回 None。"""
+    if _NAV_GRID is None:
+        d = math.hypot(dx, dz) or 1.0
+        return (x + dx / d * step, z + dz / d * step)
+    if dx or dz:
+        base = math.atan2(dx, dz)
+    else:
+        return None
+    for off in (0.0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.9, -1.9, 2.5, -2.5):
+        ang = base + off
+        nx = x + math.sin(ang) * step
+        nz = z + math.cos(ang) * step
+        if _nav_step_ok(x, z, nx, nz):
+            return nx, nz
+    return None
+
+
+def _nav_line_walkable(x0: float, z0: float, x1: float, z1: float) -> float:
+    """沿 (x0,z0)->(x1,z1) 直线检查可行走性，返回从起点出发最远可连续行走的距离。"""
+    total = math.hypot(x1 - x0, z1 - z0)
+    if total < 1e-4:
+        return 0.0
+    ux = (x1 - x0) / total
+    uz = (z1 - z0) / total
+    step = 0.5
+    d = step
+    last_ok = 0.0
+    while d <= total + 1e-6:
+        dd = min(d, total)
+        if not _nav_step_ok(x0, z0, x0 + ux * dd, z0 + uz * dd):
+            return last_ok
+        last_ok = dd
+        d += step
+    if not _nav_step_ok(x0, z0, x1, z1):
+        return last_ok
+    return total
+
+
+_raw_npc_points = _load_npc_points()
+if _NAV_GRID is not None:
+    _outdoor_points = [p for p in _raw_npc_points if _nav_walkable(p[0], p[2])]
+    if _outdoor_points:
+        _raw_npc_points = _outdoor_points
+NPC_POINTS = _raw_npc_points or [(x, y, z) for x, y, z, _hr in NPC_ANCHORS]
 _ZOMBIE_POINT_CELL = 8.0
 _ZOMBIE_POINT_GRID: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
 for _px, _py, _pz in NPC_POINTS:
@@ -835,6 +952,8 @@ class CampusHub:
             except (TypeError, ValueError):
                 continue
             if not all(math.isfinite(v) for v in (x, y, zz)):
+                continue
+            if not _nav_walkable(x, zz):
                 continue
             tkey = item.get("type")
             if tkey not in ZOMBIE_TYPES:
@@ -1851,6 +1970,9 @@ class CampusHub:
     def _zombie_separate(room: Room) -> None:
         alive = [z for z in room.zombies if not z.get("dead")]
         n = len(alive)
+        if n < 2:
+            return
+        origin = [(z, z["x"], z["z"]) for z in alive]
         for i in range(n):
             a = alive[i]
             for j in range(i + 1, n):
@@ -1869,6 +1991,9 @@ class CampusHub:
                 a["z"] -= uz * push
                 b["x"] += ux * push
                 b["z"] += uz * push
+        for z, ox, oz in origin:
+            if not _nav_step_ok(ox, oz, z["x"], z["z"]):
+                z["x"], z["z"] = ox, oz
 
     async def _jiangshi_tick_locked(self, room: Room, now: float, dt: float) -> bytes:
         cfg = self._zombie_config()
@@ -1901,7 +2026,8 @@ class CampusHub:
         alive_players: dict[int, list[float]] = {}
         for p in players:
             pos = p.position()
-            if pos is not None and p.hp > 0:
+            # 只追击位于室外可行走区域附近的玩家（楼梯/室内等不可达位置不追）
+            if pos is not None and p.hp > 0 and _nav_reachable_near(pos[0], pos[2], 1):
                 alive_players[p.id] = pos
 
         # 未名气体对僵尸持续掉血
@@ -2003,10 +2129,18 @@ class CampusHub:
                     dz2 = tpos[2] - z["z"]
                     d2 = math.hypot(dx2, dz2)
                     if d2 > 1e-4:
-                        leap_d = min(float(ab["leap_dist"]), max(1.5, d2 - 0.6))
+                        ux2, uz2 = dx2 / d2, dz2 / d2
+                        want_d = min(float(ab["leap_dist"]), max(1.5, d2 - 0.6))
+                        avail = _nav_line_walkable(z["x"], z["z"], z["x"] + ux2 * want_d, z["z"] + uz2 * want_d)
+                        leap_d = min(want_d, avail)
+                        if leap_d < 1.2:
+                            # 前方被墙挡住，放弃起跳
+                            z["leap_phase"] = ""
+                            z["next_pounce_at"] = now + 1.5
+                            continue
                         z["leap_fx"], z["leap_fz"] = z["x"], z["z"]
-                        z["leap_tx"] = z["x"] + dx2 / d2 * leap_d
-                        z["leap_tz"] = z["z"] + dz2 / d2 * leap_d
+                        z["leap_tx"] = z["x"] + ux2 * leap_d
+                        z["leap_tz"] = z["z"] + uz2 * leap_d
                         z["yaw"] = math.atan2(dx2, dz2)
                         z["leap_phase"] = "leap"
                         z["leap_start"] = now
@@ -2041,11 +2175,17 @@ class CampusHub:
                 step = dash_spd * dt
                 nx = z["x"] + z.get("dash_x", 0.0) * step
                 nz = z["z"] + z.get("dash_z", 0.0) * step
-                z["x"], z["z"] = nx, nz
-                z["state"] = "chase"
-                z["cur_speed"] = dash_spd
-                wy = nearest_walkable_point(nx, nz)[1]
-                z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                if _nav_step_ok(z["x"], z["z"], nx, nz):
+                    z["x"], z["z"] = nx, nz
+                    z["state"] = "chase"
+                    z["cur_speed"] = dash_spd
+                    wy = nearest_walkable_point(nx, nz)[1]
+                    z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                else:
+                    # 撞墙：提前结束冲刺
+                    z["dash_until"] = 0.0
+                    z["cur_speed"] = 0.0
+                    z["next_dash_at"] = now + 2.0
                 continue
 
             if tgt is not None:
@@ -2096,18 +2236,26 @@ class CampusHub:
                             step = chase_speed * float(ab["dash_speed_mult"]) * dt
                             nx = z["x"] + z["dash_x"] * step
                             nz = z["z"] + z["dash_z"] * step
-                            z["x"], z["z"] = nx, nz
-                            z["cur_speed"] = chase_speed * float(ab["dash_speed_mult"])
-                            wy = nearest_walkable_point(nx, nz)[1]
-                            z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                            if _nav_step_ok(z["x"], z["z"], nx, nz):
+                                z["x"], z["z"] = nx, nz
+                                z["cur_speed"] = chase_speed * float(ab["dash_speed_mult"])
+                                wy = nearest_walkable_point(nx, nz)[1]
+                                z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                            else:
+                                z["dash_until"] = 0.0
+                                z["cur_speed"] = 0.0
+                                z["next_dash_at"] = now + 1.5
                         else:
-                            nx = z["x"] + dx / dist * chase_speed * dt
-                            nz = z["z"] + dz / dist * chase_speed * dt
-                            z["x"], z["z"] = nx, nz
-                            z["yaw"] = math.atan2(dx, dz)
-                            z["cur_speed"] = chase_speed
-                            wy = nearest_walkable_point(nx, nz)[1]
-                            z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                            moved = _nav_slide_dir(z["x"], z["z"], dx, dz, chase_speed * dt)
+                            if moved is not None:
+                                nx, nz = moved
+                                z["yaw"] = math.atan2(nx - z["x"], nz - z["z"])
+                                z["x"], z["z"] = nx, nz
+                                z["cur_speed"] = chase_speed
+                                wy = nearest_walkable_point(nx, nz)[1]
+                                z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                            else:
+                                z["cur_speed"] = 0.0
             else:
                 z["state"] = "idle"
                 dx = z["wx"] - z["x"]
@@ -2122,13 +2270,18 @@ class CampusHub:
                     dist_goal = math.hypot(dx, dz)
                 if dist_goal > 1e-4:
                     step = min(walk_speed * dt, dist_goal)
-                    nx = z["x"] + dx / dist_goal * step
-                    nz = z["z"] + dz / dist_goal * step
-                    z["x"], z["z"] = nx, nz
-                    z["yaw"] = math.atan2(dx, dz)
-                    z["cur_speed"] = walk_speed
-                    wy = nearest_walkable_point(nx, nz)[1]
-                    z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                    moved = _nav_slide_dir(z["x"], z["z"], dx, dz, step)
+                    if moved is None:
+                        # 目的点方向被挡：立刻换一个目的点
+                        z["next_goal_at"] = 0.0
+                        z["cur_speed"] = 0.0
+                    else:
+                        nx, nz = moved
+                        z["yaw"] = math.atan2(nx - z["x"], nz - z["z"])
+                        z["x"], z["z"] = nx, nz
+                        z["cur_speed"] = walk_speed
+                        wy = nearest_walkable_point(nx, nz)[1]
+                        z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
 
         # 蹦跳节奏：追击时跳得快，空闲时慢慢蹦；不同姜诗类型跳跃幅度不同
         for z in room.zombies:
@@ -2183,7 +2336,11 @@ class CampusHub:
         bx, by, bz = best
         ang = _rand_between(0.0, 2.0 * math.pi)
         r = 1.5 * math.sqrt(_rand_between(0.0, 1.0))
-        return (bx + math.cos(ang) * r, by, bz + math.sin(ang) * r)
+        jx = bx + math.cos(ang) * r
+        jz = bz + math.sin(ang) * r
+        if _nav_walkable(jx, jz):
+            return (jx, by, jz)
+        return (bx, by, bz)
 
     def _pick_npc_destination(self, n: dict[str, Any], min_d: float, max_d: float) -> tuple[float, float, float] | None:
         """随机生成目的点：在距离区间内采样，优先选离其他 NPC 较远的位置。"""
@@ -2344,11 +2501,19 @@ class CampusHub:
                 self._npc_set_idle(n, now)
                 return
             step = min(dist, n["walk_speed"] * dt)
-            n["x"] += dx / dist * step
-            n["z"] += dz / dist * step
-            n["yaw"] = math.atan2(dx, dz)
+            moved = _nav_slide_dir(n["x"], n["z"], dx, dz, step)
+            if moved is None:
+                # 被墙/建筑挡住：短停后重新选择可达目的点
+                n["state"] = "idle"
+                n["state_until"] = now + 0.15
+                n["cur_speed"] = 0.0
+                return
+            nx, nz = moved
+            n["yaw"] = math.atan2(nx - n["x"], nz - n["z"])
+            n["x"], n["z"] = nx, nz
             if n["seg_d0"] > 0.05:
-                frac = max(0.0, min(1.0, 1.0 - dist / n["seg_d0"]))
+                dist_after = math.hypot(n["wx"] - nx, n["wz"] - nz)
+                frac = max(0.0, min(1.0, 1.0 - dist_after / n["seg_d0"]))
                 n["y"] = n["seg_y0"] + (n["wy"] - n["seg_y0"]) * frac
             return
         # sprint：沿路点冲刺，起步加速、终点减速，带轻微蛇形
@@ -2393,14 +2558,33 @@ class CampusHub:
         weave = 0.16 * math.sin(now * 2.6 + n["weave_phase"])
         vx = math.sin(heading + weave)
         vz = math.cos(heading + weave)
-        if n["cur_speed"] * dt >= dist:
-            n["x"], n["z"] = n["wx"], n["wz"]
-        else:
-            n["x"] += vx * n["cur_speed"] * dt
-            n["z"] += vz * n["cur_speed"] * dt
+        step = min(dist, n["cur_speed"] * dt)
+        moved = _nav_slide_dir(n["x"], n["z"], vx, vz, step)
+        if moved is None:
+            # 冲刺被墙挡住：换下一个路点，否则原地停下喘气
+            if len(n["waypoints"]) > 1:
+                n["waypoints"].pop(0)
+                wx, wy, wz = n["waypoints"][0]
+                n["wx"], n["wy"], n["wz"] = wx, wy, wz
+                n["seg_y0"] = n["y"]
+                n["seg_d0"] = max(0.01, math.hypot(wx - n["x"], wz - n["z"]))
+                n["cur_speed"] = max(0.6, n["cur_speed"] * 0.5)
+                n["stuck_at"] = now + 1.5
+                n["stuck_x"], n["stuck_z"] = n["x"], n["z"]
+                return
+            n["cur_speed"] = 0.0
+            n["state"] = "tired"
+            n["state_until"] = now + _rand_between(*prof["tired"])
+            n["waypoints"] = []
+            return
+        nx, nz = moved
+        if step >= dist and math.hypot(n["wx"] - nx, n["wz"] - nz) < 0.25:
+            nx, nz = n["wx"], n["wz"]
+        n["x"], n["z"] = nx, nz
         n["yaw"] = math.atan2(vx, vz)
         if n["seg_d0"] > 0.05:
-            frac = max(0.0, min(1.0, 1.0 - dist / n["seg_d0"]))
+            dist_after = math.hypot(n["wx"] - nx, n["wz"] - nz)
+            frac = max(0.0, min(1.0, 1.0 - dist_after / n["seg_d0"]))
             n["y"] = n["seg_y0"] + (n["wy"] - n["seg_y0"]) * frac
 
     def _apply_npc_repulsion(self, dt: float) -> None:
@@ -2446,8 +2630,9 @@ class CampusHub:
                     scale = cap / mag
                     rx *= scale
                     rz *= scale
-                n["x"] += rx
-                n["z"] += rz
+                nx, nz = n["x"] + rx, n["z"] + rz
+                if _nav_step_ok(n["x"], n["z"], nx, nz):
+                    n["x"], n["z"] = nx, nz
 
     @staticmethod
     def _npc_repel_pair(a: dict[str, Any], b: dict[str, Any], r: float, r2: float, max_step: float) -> None:

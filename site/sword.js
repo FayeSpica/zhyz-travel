@@ -12,8 +12,10 @@
   let lastAttackAt = 0;
   let swingStart = 0;
   let swordRoot = null;
+  let swordHand = null;
   let swordGroup = null;
   let swordParts = null;
+  let qHand = null, qRoot = null, qDir = null, qDesired = null, vUp = null, vDir = null;
   const arcs = []; // { mesh, born, dur }
 
   // ────────── 几何体工具 ──────────
@@ -138,11 +140,11 @@
       new K.Basic(Object.assign({ color: color, side: K.DoubleSide }, extra || {}));
     const g = new K.Group();
     // 剑身
-    const blade = new K.Mesh(bladeGeo(0.78, 0.048, 0.013), mat(0xeaf4ff));
+    const blade = new K.Mesh(bladeGeo(0.62, 0.045, 0.012), mat(0xeaf4ff));
     blade.position.y = 0.11;
     g.add(blade);
     // 剑脊高光
-    const ridge = new K.Mesh(bladeGeo(0.76, 0.014, 0.017), mat(0xffffff));
+    const ridge = new K.Mesh(bladeGeo(0.6, 0.013, 0.016), mat(0xffffff));
     ridge.position.y = 0.115;
     g.add(ridge);
     // 护手
@@ -168,6 +170,21 @@
     }
   }
 
+  function findRightHand(root) {
+    if (!root || !root.getObjectByName) return null;
+    try {
+      const h = root.getObjectByName("HandR");
+      if (h) return h;
+    } catch (e) {}
+    let found = null;
+    try {
+      root.traverse((o) => {
+        if (!found && o && typeof o.name === "string" && o.name.indexOf("HandR") === 0) found = o;
+      });
+    } catch (e) {}
+    return found;
+  }
+
   function ensureSword() {
     const root = ownRoot();
     if (!root) return null;
@@ -176,66 +193,100 @@
       if (!swordGroup) return null;
       swordParts = { blade: true };
     }
-    if (swordRoot !== root || swordGroup.parent !== root) {
+    const hand = findRightHand(root);
+    const parent = hand || root;
+    if (swordRoot !== root || swordHand !== hand || swordGroup.parent !== parent) {
       try {
         if (swordGroup.parent) swordGroup.parent.remove(swordGroup);
-        root.add(swordGroup);
+        parent.add(swordGroup);
         swordRoot = root;
+        swordHand = hand;
+        if (hand) {
+          // 握在右手掌心：剑柄中心对齐手部中心，先套用待机朝向
+          swordGroup.position.set(0, -0.012, 0.006);
+          swordGroup.rotation.set(0, 0, 0);
+          setSwordDir(IDLE_DIR);
+        } else {
+          swordGroup.position.set(0.34, 0.86, 0.14);
+          swordGroup.rotation.set(0, 0, 0);
+          setSwordDir(IDLE_DIR);
+        }
       } catch (e) {}
     }
     return swordGroup;
   }
 
-  // 剑的持握位置（主角右手侧）
-  const IDLE_POS = { x: 0.34, y: 0.86, z: 0.14 };
-  const IDLE_ROT = { x: 2.35, y: 0.15, z: -0.24 };
+  // 目标朝向以「主角自身坐标系」表示剑身指向（+y 原始剑身，+z 朝前，-x 为角色右手侧）
+  const IDLE_DIR = { x: -0.56, y: 0.16, z: 0.81 };
+  const UP_DIR = { x: -0.28, y: 0.86, z: -0.36 };
+  const CHOP_DIR = { x: 0.06, y: -0.5, z: 0.86 };
+
+  function lerpDir(a, b, t) {
+    const x = a.x + (b.x - a.x) * t;
+    const y = a.y + (b.y - a.y) * t;
+    const z = a.z + (b.z - a.z) * t;
+    const len = Math.hypot(x, y, z) || 1;
+    return { x: x / len, y: y / len, z: z / len };
+  }
+
+  // 把 root 空间的目标剑身方向换算到右手骨骼的局部朝向
+  function setSwordDir(dir) {
+    const g = swordGroup;
+    if (!g) return;
+    try {
+      if (!qHand) {
+        const root0 = ownRoot();
+        if (!root0) return;
+        qHand = (swordHand || root0).quaternion.clone();
+        qRoot = root0.quaternion.clone();
+        qDesired = root0.quaternion.clone();
+        qDir = root0.quaternion.clone();
+        vUp = new (window.__campusMobKit.Vector3)(0, 1, 0);
+        vDir = new (window.__campusMobKit.Vector3)();
+      }
+      vDir.set(dir.x, dir.y, dir.z).normalize();
+      qDir.setFromUnitVectors(vUp, vDir);
+      if (!swordHand) {
+        g.quaternion.copy(qDir);
+        return;
+      }
+      const root = swordRoot || ownRoot();
+      if (!root) return;
+      qDesired.copy(qDir);
+      swordHand.getWorldQuaternion(qHand);
+      root.getWorldQuaternion(qRoot);
+      qHand.invert().multiply(qRoot).multiply(qDesired);
+      g.quaternion.copy(qHand);
+    } catch (e) {}
+  }
 
   function applySwordPose(now) {
     const g = ensureSword();
     if (!g) return false;
-    let rx = IDLE_ROT.x, ry = IDLE_ROT.y, rz = IDLE_ROT.z;
-    let px = IDLE_POS.x, py = IDLE_POS.y, pz = IDLE_POS.z;
+    let dir = IDLE_DIR;
     if (swingStart) {
       const p = (now - swingStart) / SWING_MS;
       if (p >= 1) {
         swingStart = 0;
+      } else if (p < 0.26) {
+        const t = p / 0.26;
+        const ease = t * t * (3 - 2 * t);
+        dir = lerpDir(IDLE_DIR, UP_DIR, ease);
+      } else if (p < 0.62) {
+        const t = (p - 0.26) / 0.36;
+        const ease = t * t;
+        dir = lerpDir(UP_DIR, CHOP_DIR, ease);
       } else {
-        // 举剑过头 → 向前方挥劈（自上而下）→ 收剑
-        if (p < 0.26) {
-          const t = p / 0.26;
-          const ease = t * t * (3 - 2 * t);
-          ry = 0.15 + (0.02 - 0.15) * ease;
-          rx = 2.35 + (-0.55 - 2.35) * ease;
-          rz = -0.24 + (-0.06 + 0.24) * ease;
-          px = IDLE_POS.x + (0.26 - IDLE_POS.x) * ease;
-          py = IDLE_POS.y + 0.3 * ease;
-          pz = IDLE_POS.z + (-0.04) * ease;
-        } else if (p < 0.62) {
-          const t = (p - 0.26) / 0.36;
-          const ease = t * t;
-          ry = 0.02 + (0.0 - 0.02) * ease;
-          rx = -0.55 + (1.8 + 0.55) * ease;
-          rz = -0.06 + (0.05 + 0.06) * ease;
-          px = 0.26 + (0.12 - 0.26) * ease;
-          py = IDLE_POS.y + 0.3 + (0.74 - (IDLE_POS.y + 0.3)) * ease;
-          pz = IDLE_POS.z - 0.04 + (0.44 - (IDLE_POS.z - 0.04)) * ease;
-        } else {
-          const t = (p - 0.62) / 0.38;
-          const ease = t * t * (3 - 2 * t);
-          ry = 0.0 + (0.15 - 0.0) * ease;
-          rx = 1.8 + (2.35 - 1.8) * ease;
-          rz = 0.05 + (-0.24 - 0.05) * ease;
-          px = 0.12 + (IDLE_POS.x - 0.12) * ease;
-          py = 0.74 + (IDLE_POS.y - 0.74) * ease;
-          pz = 0.44 + (IDLE_POS.z - 0.44) * ease;
-        }
+        const t = (p - 0.62) / 0.38;
+        const ease = t * t * (3 - 2 * t);
+        dir = lerpDir(CHOP_DIR, IDLE_DIR, ease);
       }
+    } else {
+      // 待机轻微呼吸摆动
+      const t = now / 1000;
+      dir = { x: IDLE_DIR.x, y: IDLE_DIR.y + Math.sin(t * 1.6) * 0.02, z: IDLE_DIR.z };
     }
-    // 待机轻微呼吸摆动
-    const t = now / 1000;
-    if (!swingStart) rz += Math.sin(t * 1.6) * 0.025;
-    g.position.set(px, py, pz);
-    g.rotation.set(rx, ry, rz);
+    setSwordDir(dir);
     return true;
   }
 
@@ -451,7 +502,7 @@
       applySwordPose(now);
       updateArcs(now);
       try { window.__campusRequestRender && window.__campusRequestRender(); } catch (e) {}
-    } else if (swordRoot !== ownRoot()) {
+    } else if (swordRoot !== ownRoot() || (swordHand !== findRightHand(ownRoot()))) {
       // 主角模型重建后重新挂剑
       applySwordPose(now);
     }
