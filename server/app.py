@@ -4631,7 +4631,8 @@ class CampusHub:
             "name": room.name,
             "modeId": mode.id,
             "modeName": mode.name,
-            "online": len(self._joined_players(self, room.id)),
+            # 在线数量 = 玩家 + 存活 NPC（不含僵尸/姜诗）
+            "online": len(self._joined_players(self, room.id)) + sum(1 for n in room.npcs if not n.get("dead")),
             "max": room.max_players,
             "system": room.system,
             "visibility": room.visibility,
