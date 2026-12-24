@@ -150,7 +150,7 @@
   }
 
   function select(kind) {
-    if (window.__defense?.active && kind !== "empty") return;
+    if (window.__defense?.active && kind !== "empty" && !(kind === "sword" && window.__defense.sword)) return;
     if (weapon === kind) return;
     cancel();
     clearTimeout(bufferTimer);
@@ -1426,7 +1426,7 @@
   const HOLD_MS = 600, HEAVY = 3;
   let held = null, meter, recoveryUntil = 0;
   function press(source) {
-    if (window.__defense?.active) return;
+    if (window.__defense?.active && !window.__defense.sword) return;
     if (held || inputBlocked() || !ownRoot() || window.__campusDisclaimerOpen?.()) return;
     if (weapon !== "sword") select("sword");
     clearTimeout(bufferTimer);
@@ -1508,12 +1508,12 @@
   }
 
   function attack(heavy = false) {
-    if (window.__defense?.active) return;
+    if (window.__defense?.active && !window.__defense.sword) return;
     if (window.__campusDisclaimerOpen && window.__campusDisclaimerOpen()) return;
     if (inputBlocked()) return;
     if (weapon !== "sword") select("sword");
     const now = performance.now();
-    const fighting = window.__campusRoom?.modeId === "jiangshi";
+    const fighting = window.__campusRoom?.modeId === "jiangshi" || window.__defense?.active;
     const remaining = Math.max(recoveryUntil, lastAttackAt + (fighting ? MOB_COOLDOWN_MS : COOLDOWN_MS)) - now;
     if (remaining > 0) {
       if (fighting && remaining <= BUFFER_MS) {
@@ -1913,7 +1913,7 @@
   });
 
   function inputBlocked() {
-    return document.hidden || window.__campusModeOpen || window.__campusHealth?.isDead() ||
+    return document.hidden || window.__campusModeOpen || window.__defense?.placing || document.querySelector("dialog[open]") || window.__campusHealth?.isDead() ||
       window.__campusWorld?.isCarMode?.() || window.__rocket?.isPlacing?.() || document.body.matches(".fc-aiming,.bb-aiming") ||
       document.querySelector("#name-prompt,#teamPanel:not([hidden]),#touchMenu:not([hidden]),#liveCard:not([hidden]),#tourBox.map-expanded") ||
       document.activeElement?.matches("input,textarea,[contenteditable=true]");

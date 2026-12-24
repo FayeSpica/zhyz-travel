@@ -56,27 +56,40 @@ def lengths(road):
 
 DISTANCES = tuple(map(lengths, ROADS))
 ENDS = tuple(d[-1] for d in DISTANCES)
-# South, shared approach, east and west. Construction is available from anywhere.
-PADS = [
-    (-97, 0.08, 177),
-    (-101, 0.08, 79),
-    (-110, 0.08, -42),
-    (-103, 0.08, -143),
-    (-106, 0.06, -183),
-    (-99.4, 2.15, -201.5),
-    (-108.7, 2.18, -206),
-    (-67, 0.08, -192),
-    (-81, 0.08, -194),
-    (-178, 0.08, 40),
-    (-151, 0.08, -135),
-    (-116, 0.08, -172),
-]
+# Magazine capacity and reload time. The shotgun inserts one shell per interval.
+CAPACITY = (60, 8, 6)
+RELOAD = (2.7, 0.46, 2.15)
+SWORD, GRENADE = 3, 4
 # cooldown, reach, damage
-GUNS = ((0.13, 68, 17), (0.68, 24, 105), (1.24, 76, 146))
+GUNS = ((0.13, 68, 19), (0.68, 24, 115), (1.24, 76, 162), (0.4, 3.45, 95), (3.8, 28, 210))
 TOWERS = ((65, 24, 0.52, 14), (55, 16, 1.2, 4), (90, 21, 1.85, 35))
 WAVES = (9, 13, 17, 21, 26)
 MAX_LIVE = 28
-CONFIG = {"roads": ROADS, "unit": UNIT, "pads": PADS, "guns": GUNS, "towers": TOWERS, "waves": len(WAVES)}
+BOSS_INTERVAL = 5
+
+
+def wave_size(wave):
+    # Grow the opening waves, then alternate lighter and heavier formations.
+    if wave <= len(WAVES):
+        return WAVES[wave - 1]
+    cycle, stage = divmod(wave - 1, BOSS_INTERVAL)
+    return min(48, 23 + 2 * cycle + stage * 2)
+
+
+def start_wave(s, count):
+    wave = s["wave"] + 1
+    s.update(phase="fight", wave=wave, left=wave_size(wave), spawn=0, wait=0, scale=1 + 0.52 * (count - 1))
+
+
+CONFIG = {
+    "roads": ROADS,
+    "unit": UNIT,
+    "capacity": CAPACITY,
+    "reload": RELOAD,
+    "guns": GUNS,
+    "towers": TOWERS,
+    "bossInterval": BOSS_INTERVAL,
+}
 
 
 def remaining(z):
@@ -114,11 +127,11 @@ def fresh(room):
     }
 
 
-def status(room):
+def status(room, include_towers=True):
     s = room.mode_state
     alive = [z for z in room.zombies if not z.get("dead")]
     lead = min(alive, key=remaining, default=None)
-    return {
+    payload = {
         "phase": s["phase"],
         "wave": s["wave"],
         "hp": s["hp"],
@@ -128,8 +141,10 @@ def status(room):
         "wait": math.ceil(s["wait"]),
         "distance": round(remaining(lead) / UNIT) if lead else None,
         "lane": lead["lane"] if lead else None,
-        "towers": [[i, t["kind"], t["level"]] for i, t in s["towers"].items()],
     }
+    if include_towers:
+        payload["towers"] = [[i, t["kind"], t["level"], t["pos"]] for i, t in s["towers"].items()]
+    return payload
 
 
 def spawn(room):
@@ -137,7 +152,8 @@ def spawn(room):
     w = s["wave"]
     s["serial"] += 1
     n = s["serial"]
-    boss = w == len(WAVES) and s["left"] == 1
+    # The ring is larger than an entire wave, so live movement IDs never collide.
+    boss = w % BOSS_INTERVAL == 0 and s["left"] == 1
     formation = ("stalker", "scout", "infected", "sprinter", "herald", "brute", "stalker", "leaper", "scout")
     kind = "brood" if boss else formation[(n - 1) % len(formation)]
     name, scale, speed, damage = {
@@ -150,19 +166,20 @@ def spawn(room):
         "leaper": ("跃行异种", 0.93, 1.15, 10),
         "brute": ("重装感染者", 2.35, 0.8, 22),
     }[kind]
-    hp = round((66 + w * 35) * scale * s["scale"])
+    extra = max(0, w - len(WAVES))
+    hp = round((66 + min(w, len(WAVES)) * 35 + extra * 21) * scale * s["scale"])
     # Release the short eastern flank in the second half. No extra enemies per wave.
-    index = WAVES[w - 1] - s["left"]
+    index = wave_size(w) - s["left"]
     if boss or index < 3:
         lane = 0
-    elif index >= WAVES[w - 1] // 2 and index % 3 == 0:
+    elif index >= wave_size(w) // 2 and index % 3 == 0:
         lane = 1
     else:
         lane = 2 if index % 2 else 0
     (x, y, z), yaw = sample(0, lane)
     room.zombies.append(
         {
-            "id": 64000 + n,
+            "id": 64000 + 1 + (n - 1) % 1534,
             "name": f"{name}·{n}",
             "type": kind,
             "hp": hp,
@@ -174,14 +191,14 @@ def spawn(room):
             "lane": lane,
             "yaw": yaw,
             "jump_start": 0,
-            "speed": speed,
+            "speed": speed * (1 + min(0.25, extra * 0.008)),
             "damage": damage,
             "slow": 0,
             "boss": boss,
         }
     )
     s["left"] -= 1
-    s["spawn"] = 1.55 - w * 0.14
+    s["spawn"] = max(0.52, 1.55 - min(w, 5) * 0.14 - extra * 0.022)
 
 
 async def hit(hub, room, z, damage):
@@ -225,11 +242,85 @@ def ray_hit(z, origin, direction, limit, scatter):
     return entry if entry <= limit else None
 
 
+async def ammo(hub, p):
+    await hub._send_text(p.ws, json.dumps(["df_ammo", p.mode_stats["ammo"]]))
+
+
+async def reload(hub, p, now):
+    stats = p.mode_stats
+    k = stats["gun"]
+    if k >= SWORD or "loading" in stats or stats["ammo"][k] >= CAPACITY[k]:
+        return
+    count = CAPACITY[k] - stats["ammo"][k] if k == 1 else 1
+    stats["loading"] = now + RELOAD[k]
+    await hub.broadcast_fun(["df_reload", p.id, k, round(RELOAD[k] * count * 1000)], room_id=p.room_id)
+
+
+async def finish_reload(hub, p, now):
+    stats = p.mode_stats
+    k = stats["gun"]
+    if now < stats.get("loading", math.inf):
+        return
+    if k == 1:
+        count = 1 + int((now - stats["loading"]) / RELOAD[k])
+        stats["ammo"][k] = min(CAPACITY[k], stats["ammo"][k] + count)
+        stats["loading"] += count * RELOAD[k]
+    else:
+        stats["ammo"][k] = CAPACITY[k]
+    if stats["ammo"][k] >= CAPACITY[k]:
+        del stats["loading"]
+    await ammo(hub, p)
+
+
+async def melee(hub, room, p, data, now):
+    stats = p.mode_stats
+    pos = p.position()
+    if stats["gun"] != SWORD or not pos or p.hp <= 0 or p.car_mode:
+        return
+    if data[0] == "sword_charge":
+        stats["charge"] = max(stats.get("ready", 0), now) if len(data) > 1 and data[1] is True else math.inf
+        return
+    wave = data[0] == "wave"
+    if now < stats.get("ready", 0) - 0.045 or (wave and now < stats.get("wave", 0)):
+        return
+    combo = data[2] if len(data) > 2 and type(data[2]) is int and 0 <= data[2] <= 3 else 0
+    if combo == 3 and now - stats.get("charge", math.inf) < 0.51:
+        combo = 0
+    heavy = combo == 3
+    stats.pop("charge", None)
+    stats["ready"] = now + (0.68 if heavy else 0.4)
+    if wave:
+        stats["wave"] = now + 4
+    event = ["wave", p.id, p.yaw, pos] if wave else ["sword", p.id, p.name, p.yaw, combo]
+    await hub.broadcast_fun(event, room_id=p.room_id, exclude=p.ws)
+    yaw = p.yaw * 0.001
+    contacts = []
+    for z in room.zombies:
+        if z.get("dead") or abs(z["y"] - pos[1]) > 2.5:
+            continue
+        dx, dz = z["x"] - pos[0], z["z"] - pos[2]
+        dist = math.hypot(dx, dz)
+        forward = dx * math.sin(yaw) + dz * math.cos(yaw)
+        reach = (12 if wave else 4.4 if heavy else GUNS[SWORD][1]) * UNIT
+        if dist > reach or forward <= 0 or forward < dist * (0.83 if wave else 0.23 if heavy else 0.34):
+            continue
+        damage = await hit(hub, room, z, 118 if wave else 205 if heavy else GUNS[SWORD][2])
+        if wave and not z["boss"]:
+            z["d"] = max(0, z["d"] - 3.5 * UNIT)
+        contacts.append([z["id"], damage, z["hp"]])
+    if contacts:
+        strike = data[1] if len(data) > 1 and type(data[1]) is int else 0
+        if not wave:
+            await hub._send_text(p.ws, json.dumps(["sword_fx", "hit", len(contacts), contacts, strike]))
+        else:
+            await hub._send_text(p.ws, json.dumps(["df_hits", contacts]))
+
+
 async def shoot(hub, room, player, ray, now):
     s, stats = room.mode_state, player.mode_stats
     pos = player.position()
     if (
-        s["phase"] != "fight"
+        s["phase"] not in ("ready", "break", "fight")
         or not pos
         or player.hp <= 0
         or player.car_mode
@@ -244,9 +335,29 @@ async def shoot(hub, room, player, ray, now):
     if offset > 8 * UNIT or abs(math.hypot(*direction) - 1) > 0.001 or limit < 0:
         return
     k = stats["gun"]
+    if k == SWORD:
+        return
+    if k < GRENADE:
+        await finish_reload(hub, player, now)
+        if not stats["ammo"][k]:
+            await reload(hub, player, now)
+            return
+        if "loading" in stats:
+            if k != 1:
+                return
+            del stats["loading"]
+            await hub.broadcast_fun(["df_reload", player.id, k, 0], room_id=room.id)
+        stats["ammo"][k] -= 1
+    elif now < stats.get("grenade", 0):
+        return
     delay, reach, damage = GUNS[k]
+    wall = limit < reach * UNIT + offset - 0.08
     limit = min(limit, reach * UNIT + offset)
-    stats["ready"] = max(now, stats.get("ready", 0)) + delay
+    if k == GRENADE:
+        stats["grenade"] = now + delay
+        stats["ready"] = now + 0.46
+    else:
+        stats["ready"] = max(now, stats.get("ready", 0)) + delay
     impacts = []
     for m in room.zombies:
         if m.get("dead") or math.dist(pos, position(m)) > reach * UNIT + 1:
@@ -258,14 +369,23 @@ async def shoot(hub, room, player, ray, now):
     depth = impacts[0][0] if impacts and k != 1 else limit
     end = [v + d * depth for v, d in zip(origin, direction)]
     hits = []
-    if k == 2:
+    if k in (2, GRENADE):
         # Ballistic delay, fixed point of impact. Leading a moving target is up to the player.
-        s["shots"].append((s["clock"] + 0.4, end, damage, player.id))
+        if k == GRENADE:
+            end[1] = min(end[1], max(pos[1], 0.08) + 0.26)
+        s["shots"].append((s["clock"] + (0.85 if k == GRENADE else 0.4), end, damage, player.id, k))
+        s["shots"].sort(key=lambda shot: shot[0])
     else:
         for _, m in impacts[: 6 if k == 1 else 1]:
             amount = damage if k == 0 or math.dist(position(m), pos) < 13 * UNIT else 65
             hits.append([m["id"], await hit(hub, room, m, amount)])
-    await hub.broadcast_fun(["df_shot", player.id, k, pos, end, hits], room_id=room.id)
+    await hub.broadcast_fun(
+        ["df_shot", player.id, 6 if k == GRENADE else k, pos, end, hits, wall], room_id=room.id
+    )
+    if k < GRENADE:
+        await ammo(hub, player)
+        if not stats["ammo"][k]:
+            await reload(hub, player, now)
 
 
 async def fire_towers(hub, room, s):
@@ -273,7 +393,7 @@ async def fire_towers(hub, room, s):
     for index, t in s["towers"].items():
         if now < t["ready"]:
             continue
-        pos, k, level = PADS[index], t["kind"], t["level"]
+        pos, k, level = t["pos"], t["kind"], t["level"]
         _, reach, delay, power = TOWERS[k]
         targets = [
             z for z in room.zombies if not z.get("dead") and math.dist(pos, position(z)) <= reach * UNIT
@@ -300,21 +420,21 @@ class Defense:
     allow_coins = allow_npcs = allow_teams = allow_items = False
 
     def info(self, hub, room):
-        return status(room) if room.mode_state else {"phase": "ready"}
+        return status(room, False) if room.mode_state else {"phase": "ready"}
 
     async def on_join(self, hub, room, player):
         if not room.mode_state:
             fresh(room)
-        player.mode_stats = {"gun": 0}
+        player.mode_stats = {"gun": 0, "ammo": list(CAPACITY)}
         guns = {p.id: p.mode_stats.get("gun", 0) for p in hub._joined_players(hub, room.id)}
         await hub._send_text(player.ws, json.dumps(["df_init", CONFIG, status(room), guns]))
         await hub.broadcast_fun(["df_gun", player.id, 0], room_id=room.id)
 
     async def handle_command(self, hub, room, player, data):
         cmd = data[0]
-        if cmd in ("sword", "wave", "sword_charge", "equip", "car"):
+        if cmd in ("equip", "car"):
             return True
-        if not cmd.startswith("df_"):
+        if not cmd.startswith("df_") and cmd not in ("sword", "sword_charge", "wave"):
             return False
         async with hub.lock:
             if not player.joined or player.room_id != room.id:
@@ -323,13 +443,26 @@ class Defense:
             s = room.mode_state
             stats = player.mode_stats
             value = data[1] if len(data) > 1 and type(data[1]) is int else -1
+            if cmd in ("sword", "sword_charge", "wave"):
+                await melee(hub, room, player, data, now)
+                return True
+            if cmd == "df_reload":
+                await reload(hub, player, now)
+                return True
             if cmd == "df_fire":
                 await shoot(hub, room, player, data[1:], now)
                 return True
             if cmd == "df_gun" and 0 <= value < len(GUNS):
-                if stats["gun"] != value and now >= stats.get("switch", 0):
-                    stats.update(gun=value, switch=now + 0.08)
+                if stats["gun"] != value:
+                    await finish_reload(hub, player, now)
+                    stats.pop("loading", None)
+                    stats.pop("charge", None)
+                    stats["gun"] = value
+                    player.weapon = "sword" if value == SWORD else "empty"
+                    await hub.broadcast_fun(["equip", player.id, player.weapon], room_id=room.id)
                     await hub.broadcast_fun([cmd, player.id, value], room_id=room.id)
+                    if value < SWORD and not stats["ammo"][value]:
+                        await reload(hub, player, now)
                 return True
             if cmd == "df_travel" and now >= stats.get("travel", 0):
                 stats["travel"] = now + 3
@@ -345,57 +478,85 @@ class Defense:
                 return True
             stats["action"] = now + 0.16
             if cmd == "df_start" and s["phase"] in ("ready", "break"):
-                s["wave"] += 1
-                s.update(
-                    phase="fight",
-                    left=WAVES[s["wave"] - 1],
-                    spawn=0,
-                    wait=0,
-                    scale=1 + 0.52 * (len(hub._joined_players(hub, room.id)) - 1),
-                )
-            elif cmd == "df_reset" and s["phase"] in ("lost", "won"):
+                start_wave(s, len(hub._joined_players(hub, room.id)))
+            elif cmd == "df_reset" and s["phase"] == "lost":
                 fresh(room)
-            elif (
-                cmd == "df_build"
-                and s["phase"] not in ("lost", "won")
-                and 0 <= value < len(PADS)
-                and len(data) == 4
-                and type(data[2]) is int
-                and 0 <= data[2] < len(TOWERS)
-            ):
-                k = data[2]
-                tower = s["towers"].get(value)
-                level = tower["level"] if tower else 0
-                cost = TOWERS[k][0] + level * 20
-                if data[3] != level or level >= 3 or (tower and tower["kind"] != k) or cost > s["cash"]:
-                    await hub._send_text(player.ws, '["df_error"]')
+            elif cmd == "df_build" and s["phase"] != "lost":
+                error = self.build(s, data)
+                if error:
+                    await hub._send_text(player.ws, json.dumps(["df_error", error]))
                     return True
-                s["cash"] -= cost
-                s["towers"][value] = {"kind": k, "level": level + 1, "ready": 0}
+                await hub._send_text(player.ws, '["df_built"]')
             else:
                 return True
             await hub.broadcast_fun(["df_state", status(room)], room_id=room.id)
         return True
 
+    def build(self, s, data):
+        # A new tower carries a ground point. Upgrades reference a server-assigned id and level.
+        if (
+            len(data) != 4
+            or type(data[2]) is not int
+            or not 0 <= data[2] < len(TOWERS)
+            or type(data[3]) is not int
+        ):
+            return "无效的布防请求"
+        _, site, k, level = data
+        towers = s["towers"]
+        if type(site) is int:
+            old = towers.get(site)
+            if not old or level != old["level"] or level >= 3 or k != old["kind"]:
+                return "队友已调整这座塔"
+            pos = old["pos"]
+        elif isinstance(site, list) and len(site) == 3 and level == 0:
+            if not all(type(v) in (float, int) and -600 < v < 600 for v in site):
+                return "无效坐标"
+            x, y, z = pos = [round(v, 2) for v in site]
+            court = -122 <= x <= -90 and -226 <= z <= -197 and abs(y - 2.18) < 0.35
+            if not court and (abs(y) > 0.55 or not self.walkable(x, z)):
+                return "请选择室外平地或三拱内院"
+            if math.dist(pos, ROAD[-1]) < 4.2 or any(math.dist(pos, t["pos"]) < 3.1 for t in towers.values()):
+                return "请避开水晶和已有防御塔"
+            site = len(towers)
+        else:
+            return "请选择建造位置"
+        cost = TOWERS[k][0] + level * 20
+        if s["cash"] < cost:
+            return "补给不足"
+        s["cash"] -= cost
+        towers[site] = {"pos": pos, "kind": k, "level": level + 1, "ready": 0}
+        return None
+
     async def tick(self, hub, room, now, dt):
-        if not hub._joined_players(hub, room.id):
+        players = hub._joined_players(hub, room.id)
+        if not players:
             return b""
         s = room.mode_state
-        if s["phase"] in ("ready", "won", "lost"):
+        for player in players:
+            if "loading" in player.mode_stats:
+                await finish_reload(hub, player, now)
+        if s["phase"] == "lost":
             return b""
         s["clock"] += dt
         clock = s["clock"]
+        while s["shots"] and s["shots"][0][0] <= clock:
+            _, point, power, owner, kind = s["shots"].pop(0)
+            hits = []
+            if s["phase"] == "fight":
+                for z in room.zombies:
+                    if (
+                        not z.get("dead")
+                        and math.dist(point, position(z)) <= (10 if kind == GRENADE else 8) * UNIT
+                    ):
+                        hits.append([z["id"], await hit(hub, room, z, power)])
+            await hub.broadcast_fun(["df_burst", owner, point, hits], room_id=room.id)
+        if s["phase"] == "ready":
+            return b""
         dirty = False
         if s["phase"] == "break":
             s["wait"] = max(0, s["wait"] - dt)
             if not s["wait"]:
-                s["wave"] += 1
-                s.update(
-                    phase="fight",
-                    left=WAVES[s["wave"] - 1],
-                    spawn=0,
-                    scale=1 + 0.52 * (len(hub._joined_players(hub, room.id)) - 1),
-                )
+                start_wave(s, len(players))
         if s["phase"] == "fight":
             s["spawn"] -= dt
             if s["left"] and s["spawn"] <= 0 and len(room.zombies) < MAX_LIVE:
@@ -424,13 +585,6 @@ class Defense:
                     z["y"] += 1.03 + 0.22 * math.sin(clock * 3)
                 elif z["type"] == "stalker":
                     z["y"] += 0.079 * abs(math.sin(clock * 6 + z["id"]))
-            while s["shots"] and s["shots"][0][0] <= clock:
-                _, point, power, owner = s["shots"].pop(0)
-                hits = []
-                for z in room.zombies:
-                    if not z.get("dead") and math.dist(point, position(z)) <= 8 * UNIT:
-                        hits.append([z["id"], await hit(hub, room, z, power)])
-                await hub.broadcast_fun(["df_burst", owner, point, hits], room_id=room.id)
             await fire_towers(hub, room, s)
             if any(z.get("dead") for z in room.zombies):
                 room.zombies[:] = [z for z in room.zombies if not z.get("dead")]
@@ -441,13 +595,14 @@ class Defense:
                 room.zombies.clear()
                 if not s["hp"]:
                     s.update(phase="lost", left=0)
-                elif s["wave"] == len(WAVES):
-                    s["phase"] = "won"
                 else:
+                    if s["wave"] % BOSS_INTERVAL == 0:
+                        s["hp"] = min(100, s["hp"] + 15)
                     s.update(phase="break", wait=15, cash=s["cash"] + 50)
         if dirty:
             await hub.broadcast_roster(room.id)
         if dirty or clock >= s["sync"]:
             s["sync"] = clock + 0.4
-            await hub.broadcast_fun(["df_state", status(room)], room_id=room.id)
+            # Construction and join events carry all positions. Keep the 2.5 Hz updates small.
+            await hub.broadcast_fun(["df_state", status(room, False)], room_id=room.id)
         return hub._npc_move_packet_locked(room.zombies)

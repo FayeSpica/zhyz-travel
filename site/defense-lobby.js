@@ -1,0 +1,232 @@
+// The room number is assigned by the server. "2" only selects the defense mode card.
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const modal = $("modeSelectModal"), modes = modal.querySelector(".mode-card");
+  const lobby = $("defenseLobby"), list = $("roomList"), message = $("roomMessage");
+  const enter = $("modeEnter"), name = $("roomName"), create = $("roomCreate");
+  const defense = modes.querySelector('[data-room="2"]'), description = defense.querySelector(".mode-desc");
+  const summary = description.textContent;
+  const deploy = window.__DEPLOY_CONFIG__ || {};
+  $("modeVersion").textContent = (deploy.env === "test" ? "测试服 · " : "") + "版本 " + (deploy.version || "开发版");
+  const query = Number(new URLSearchParams(location.search).get("room"));
+  const invite = Number.isInteger(query) && query >= 100000 && query <= 999999 ? query : null;
+  const coarse = matchMedia("(pointer:coarse)");
+  const supported = () => innerWidth > innerHeight && !coarse.matches &&
+    !document.body.classList.contains("touchMode") &&
+    !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) &&
+    !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const restricted = "校园守晶仅支持电脑横屏，请在电脑横屏下进入。";
+  const errors = {
+    full:"房间已满，请换一个房间。", bad_room:"原房间已关闭，请重新选择。",
+    not_found:"房间已关闭，请重新选择。", invalid_name:"名称限 14 个汉字、字母、数字或下划线。",
+    slow:"创建过于频繁，请稍后再试。", limit:"房间已达上限，请加入现有房间。",
+    disabled:"当前服务器未开放守晶房间。", timeout:"暂时连不上服务器，请重试。"
+  };
+  const phases = {ready:"准备中", fight:"战斗中", break:"布防中", lost:"已结束"};
+  let selected = invite || query === 2 ? 2 : query === 1 ? 1 : 0;
+  let rooms = [], pending, connection, started = false, current = null, reload, sequence = 0;
+  const say = (text, error = false) => {
+    message.classList.toggle("error", error);
+    message.textContent = text;
+  };
+  function paint() {
+    const allowed = supported();
+    defense.disabled = !allowed;
+    description.textContent = allowed ? summary : restricted;
+    modes.querySelectorAll(".mode-opt").forEach(b => b.classList.toggle("selected", +b.dataset.room === selected));
+    enter.textContent = selected === 2 ? allowed ? "选择守晶房间" : "仅支持电脑横屏" : "进入游戏";
+    enter.disabled = selected === 2 && !allowed;
+    $("roomBack").disabled = !!pending;
+    create.querySelector("button").disabled = name.disabled = !!pending || !allowed;
+    $("roomRefresh").disabled = !!pending;
+    for (const button of list.querySelectorAll("button")) {
+      button.disabled = !!pending || !allowed || button.dataset.full === "yes";
+    }
+    const blocked = current?.[2] === "defense" && !allowed;
+    $("roomOrientation").hidden = !blocked;
+    if (blocked) window.__campusDesktop?.release();
+    if (!lobby.hidden && !allowed) say(restricted, true);
+  }
+  function renderRooms() {
+    const fragment = document.createDocumentFragment();
+    for (const r of rooms) {
+      const row = document.createElement("div"), detail = document.createElement("div");
+      row.className = "roomRow" + (r.id === invite ? " invite" : "");
+      const title = document.createElement("b"), meta = document.createElement("small");
+      title.textContent = r.name;
+      const me = current?.[1] === r.id, full = r.online + r.loading >= r.max && !me;
+      const phase = phases[r.info.phase] || "准备中";
+      meta.textContent = "#" + r.id + " · " + r.online + "/" + r.max + " 人" +
+        (r.loading ? " · " + r.loading + " 人加载中" : "") +
+        (r.info.wave ? " · 第 " + r.info.wave + " 波" : "") + " · " + phase;
+      const join = document.createElement("button");
+      join.type = "button";
+      join.textContent = me ? "返回" : full ? "已满" : "加入";
+      join.dataset.full = full ? "yes" : "no";
+      join.onclick = () => me ? close() : request(["room_join", r.id]);
+      detail.append(title, meta); row.append(detail, join); fragment.append(row);
+    }
+    list.replaceChildren(fragment);
+    if (!pending && !message.classList.contains("error")) {
+      say(rooms.length ? "已有 " + rooms.length + " 个房间 · 支持中途加入" : "还没有房间，创建一个开始守晶吧。");
+    }
+    paint();
+  }
+  async function refresh() {
+    const ticket = ++sequence;
+    try {
+      const res = await fetch("/api/rooms", {cache:"no-store"});
+      if (!res.ok) throw Error();
+      const data = await res.json();
+      if (ticket !== sequence || modal.hidden) return;
+      rooms = data.rooms.filter(r => r.modeId === "defense").sort((a,b) =>
+        Number(b.id === invite) - Number(a.id === invite) || b.online - a.online);
+      for (const el of modes.querySelectorAll("[data-online]")) {
+        const id = +el.dataset.online;
+        const count = id === 2 ? rooms.reduce((n, r) => n + r.online, 0) :
+          data.rooms.find(r => r.id === id)?.online || 0;
+        el.textContent = count + " 人在线";
+      }
+      if (!lobby.hidden) {
+        if (invite && !started && !rooms.some(r => r.id === invite)) say(errors.not_found, true);
+        renderRooms();
+      }
+    } catch {
+      if (ticket === sequence && !lobby.hidden && !pending) say("列表加载失败，请点刷新。", true);
+    }
+  }
+  function open(showRooms = false, error = "") {
+    modal.hidden = false;
+    window.__campusModeOpen = true;
+    modes.hidden = showRooms;
+    lobby.hidden = !showRooms;
+    modal.setAttribute("aria-labelledby", showRooms ? "lobbyTitle" : "modeTitle");
+    say(error || "正在查找房间…", !!error);
+    clearInterval(reload);
+    if (showRooms) reload = setInterval(() => { if (!document.hidden && !pending) refresh(); }, 6000);
+    paint();
+    refresh();
+  }
+  function close() {
+    modal.hidden = true;
+    window.__campusModeOpen = false;
+    clearInterval(reload);
+  }
+  function setOnline() {
+    // A saved solo preference must not strand a player in an offline defense session.
+    const toggle = $("mode");
+    if (window.__campusRoomId >= 100000 && toggle?.textContent === "加入联机") toggle.click();
+  }
+  function start(id) {
+    if (id >= 100000 && !supported()) return paint();
+    window.__campusRoomId = id;
+    close();
+    if (!started) {
+      started = true;
+      const observer = new MutationObserver(() => {
+        if (!$("mode")?.onclick) return;
+        observer.disconnect();
+        setOnline();
+      });
+      observer.observe(document.body, {childList:true, subtree:true});
+      window.dispatchEvent(new Event("campus-enter"));
+      return;
+    }
+    if (current?.[1] === id) return;
+    let look = {};
+    try { look = JSON.parse(localStorage.getItem("zhyz.look.v2")) || {}; } catch {}
+    const nick = $("liveName")?.textContent.trim() || look.name || "";
+    if (!window.__campusNet.switchRoom(id, nick, Number(look.color) || 0)) setOnline();
+  }
+  function done() {
+    clearTimeout(pending);
+    pending = null;
+    paint();
+  }
+  function request(data) {
+    if (pending || !supported()) return;
+    pending = setTimeout(() => { done(); say(errors.timeout, true); }, 8000);
+    paint();
+    say("正在预留席位…");
+    function send() {
+      if (!pending) return;
+      if (!connection?.send(JSON.stringify(data))) { done(); say(errors.timeout, true); }
+    }
+    if (!connection || connection.readyState === 3) {
+      connection = window.__campusNet.connect("rooms");
+      connection.onclose = () => {
+        connection = null;
+        if (pending) { done(); say(errors.timeout, true); }
+      };
+    }
+    if (connection.readyState === 1) send();
+    else connection.onopen = send;
+  }
+  function roomControls(info) {
+    const panel = $("look");
+    if (!panel) return;
+    let actions = $("roomActions");
+    if (!actions) {
+      actions = document.createElement("div");
+      actions.id = "roomActions";
+      const label = document.createElement("span"), button = document.createElement("button");
+      button.type = "button"; button.textContent = "更换房间";
+      button.onclick = () => {
+        $("closeLive")?.click();
+        window.__campusDesktop?.release();
+        selected = 2;
+        open(true);
+      };
+      actions.append(label, button);panel.append(actions);
+    }
+    actions.hidden = info[2] !== "defense";
+    actions.firstChild.textContent = info[5] ? info[5] + " · #" + info[1] : "";
+  }
+  window.addEventListener("campus-room-reply", e => {
+    const data = e.detail, [kind, value] = data;
+    if (kind === "room_info") {
+      current = data;
+      connection?.close();connection = null;
+      roomControls(data);
+      paint();
+    } else if (kind === "error" && window.__campusRoomId >= 100000 && (value === "bad_room" || value === "full")) {
+      current = null;
+      selected = 2;
+      open(true, errors[value]);
+    } else if (pending && kind === "room_error") {
+      done();say(errors[value] || "暂时无法进入，请重试。", true);refresh();
+    } else if (pending && (kind === "room_created" || kind === "room_hint")) {
+      done();start(value);
+    }
+  });
+  window.__campusModeShow = () => open(!!invite && supported());
+  window.__campusModeRefresh = refresh;
+  modes.querySelectorAll(".mode-opt").forEach(button => {
+    button.onclick = () => {
+      selected = +button.dataset.room;
+      if (selected === 2 && supported()) open(true);
+      else paint();
+    };
+  });
+  enter.onclick = () => selected === 2 ? open(true) : start(selected);
+  $("roomBack").onclick = () => open();
+  $("roomRefresh").onclick = () => { say("正在刷新…");refresh(); };
+  create.onsubmit = e => { e.preventDefault(); request(["room_create", name.value.trim(), "defense"]); };
+  function blockGame(e) {
+    if (modal.hidden && $("roomOrientation").hidden) return;
+    // Let already-pressed movement keys release when a window is resized or the lobby opens.
+    if (e.type === "keyup" && started) return;
+    e.stopImmediatePropagation();
+    if (e.type === "keydown" && e.key === "Escape" && !lobby.hidden && !pending && !modal.hidden) open();
+  }
+  for (const type of ["keydown","keypress","keyup"]) window.addEventListener(type, blockGame, true);
+  function resize() {
+    if (!lobby.hidden && supported() && message.textContent === restricted) say("选择或创建房间");
+    paint();
+  }
+  window.addEventListener("resize", resize);
+  coarse.addEventListener?.("change", resize);
+  paint();
+  if (!modal.hidden) window.__campusModeShow();
+})();

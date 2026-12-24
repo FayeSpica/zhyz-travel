@@ -26,7 +26,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     #weaponDial .chosen{color:#ffe198;filter:drop-shadow(0 0 5px #ffd26085)}
     #weaponDial b{position:absolute;inset:29%;display:grid;place-content:center;border-radius:50%;
       text-align:center;background:#102639;border:1px solid #fff6;font-size:16px;color:#fff5d7}
-    #weaponDial b:after{content:"滚轮切换";font:11px/1.8 system-ui;color:#b5cdc9}
+    #weaponDial b:after{content:attr(data-hint);font:11px/1.8 system-ui;color:#b5cdc9}
     #lookDot{position:fixed;pointer-events:none;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);
       width:5px;height:5px;border-radius:50%;background:#fffe;box-shadow:0 0 0 1px #14354499,0 1px 4px #0006}
     #lookDot[hidden],#mouseLook[hidden]{display:none!important}
@@ -48,16 +48,29 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   let follow = false;
   const locked = () => follow || document.pointerLockElement === canvas;
   const desktop = () => innerWidth > innerHeight && !body.classList.contains("touchMode");
-  const available = () => desktop() && body.classList.contains("walking") && !document.hidden &&
+  const canSwitch = () => body.classList.contains("walking") && !document.hidden &&
     !window.__campusDead && !window.__campusModeOpen && !window.__campusWorld?.isCarMode?.() &&
-    !window.__rocket?.isPlacing?.() && !body.matches(".fc-aiming,.bb-aiming") &&
-    !document.querySelector("#cover,#name-prompt,#liveCard:not([hidden]),#tourBox.map-expanded,#teamPanel:not([hidden]),dialog[open]") &&
+    !document.querySelector("#cover,#name-prompt,#liveCard:not([hidden]),#touchMenu:not([hidden]),#tourBox.map-expanded,#teamPanel:not([hidden]),dialog[open]") &&
     !document.activeElement?.matches("input,textarea,select,[contenteditable=true]");
+  const available = () => desktop() && canSwitch() && !window.__rocket?.isPlacing?.() &&
+    !body.matches(".fc-aiming,.bb-aiming");
   const weapon = () => window.__campusHands?.weapon || "sword";
+  function cycle(step) {
+    if (window.__defense?.active) return window.__defense.cycle(step);
+    if (!window.__campusHands) return;
+    window.__rocket?.cancel?.();
+    window.__basketball?.cancelAim?.();
+    window.__gas?.stop?.();
+    window.__firecracker?.cancelAim?.();
+    window.__campusHands.select(weapons[(weapons.indexOf(weapon()) + step + weapons.length) % weapons.length]);
+    showDial();
+  }
+
   function showDial() {
     const index = weapons.indexOf(weapon());
     dial.style.setProperty("--start", (index * 120 - 60) + "deg");
     dial.querySelector("b").textContent = names[index];
+    dial.querySelector("b").dataset.hint = (window.__keyLabel?.("KeyQ") || "Q") + " / 滚轮";
     dial.querySelectorAll("svg").forEach((icon, i) => icon.classList.toggle("chosen", i === index));
     dial.classList.add("open");
     clearTimeout(hideTimer);
@@ -72,9 +85,11 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     dot.hidden = !active;
     clearTimeout(readyTimer);
     const remaining = Math.ceil((waveReady - performance.now()) / 1000);
-    const item = window.__defense?.active ? "左键连射" : weapon() === "sword" ? (remaining > 0 ? "剑气 " + remaining + "s" : "右键剑气") :
-      names[weapons.indexOf(weapon())];
-    button.textContent = active ? item + " · Esc 释放" : "鼠标视角 L";
+    const item = weapon() === "sword" ? (remaining > 0 ? "剑气 " + remaining + "s" : "右键剑气") :
+      window.__defense?.active ? "左键使用" : names[weapons.indexOf(weapon())];
+    const lookKey = window.__keyLabel?.("KeyL") || "L";
+    button.textContent = active ? item + " · Esc 释放" : "鼠标视角 " + lookKey;
+    button.title = "鼠标环视（" + lookKey + "） · 滚轮换武器 · Shift + 滚轮缩放";
     if (remaining > 0 && active) readyTimer = setTimeout(refresh, 1000);
     for (const [id,kind] of [["firecracker-live","firecracker"],["sword-live","sword"]]) {
       document.getElementById(id)?.classList.toggle("hand-active",weapon() === kind);
@@ -127,11 +142,18 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   }
   window.addEventListener("resize", () => { check(); refresh(); });
   window.addEventListener("blur", release);
+  window.addEventListener("campus-keybindings-change", refresh);
   document.addEventListener("visibilitychange", check);
   document.addEventListener("focusin", check);
   button.addEventListener("click", () => locked() ? release() : capture());
   window.addEventListener("keydown", e => {
     if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === "KeyQ" && canSwitch()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat) cycle(1);
+      return;
+    }
     if (e.repeat) {
       if (e.code === "Escape") e.stopImmediatePropagation();
       return;
@@ -155,7 +177,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   canvas.addEventListener("pointerdown", e => {
     if (e.pointerType !== "mouse" || e.ctrlKey || !available()) return;
     if (e.button === 0 && window.__defense?.active) window.__defense.press();
-    if (e.button === 0 && weapon() === "sword") window.__campusHands?.press("mouse");
+    else if (e.button === 0 && weapon() === "sword") window.__campusHands?.press("mouse");
     if (!locked()) {
       if (e.button === 0 && tried) {
         // 主动释放光标后保留原有拖动环视。由主程序单击判定触发 click。
@@ -168,7 +190,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     dragStart = null;
     e.preventDefault();
     e.stopImmediatePropagation();
-    if (e.button === 0 && weapon() === "firecracker") window.__firecracker?.throwHeld();
+    if (e.button === 0 && !window.__defense?.active && weapon() === "firecracker") window.__firecracker?.throwHeld();
     if (e.button === 2 && weapon() === "sword") window.__campusHands?.wave();
   }, true);
   canvas.addEventListener("pointermove", e => {
@@ -177,6 +199,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   });
   function mouseUp(e) {
     if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse")) return;
+    if (window.__defense?.active) { dragStart = null; return; }
     if (!dragStart && available()) window.__campusHands?.release("mouse");
     else window.__campusHands?.cancel("mouse");
     dragStart = null;
@@ -203,15 +226,14 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
       if (wheelDelta < 48 || (delta < 4 && gap < 60)) return;
     }
     wheelDelta = 0;
-    if (window.__defense?.active) return window.__defense.cycle(sign);
-    window.__campusHands.select(weapons[(weapons.indexOf(weapon()) + sign + 3) % 3]);
-    showDial();
+    cycle(sign);
   }, {capture:true, passive:false});
   window.__campusDesktop = {
     locked, release, refresh,
     click() {
       if (!available()) return;
       capture();
+      if (window.__defense?.active) return;
       if (weapon() === "sword") window.__campusHands?.release("mouse");
       if (weapon() === "firecracker") window.__firecracker?.throwHeld();
     },
@@ -219,3 +241,95 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   };
   refresh();
 };
+
+// Five slots share one static SVG. Switching only moves the highlight and changes the centre label.
+(() => {
+  "use strict";
+  const slots = [
+    ["水瓶重机枪", "#79defd", `
+      <path d="M2 13l9-1 5 3v-3h20l4 2h4v10H30l-3 7h-6l1-8h-5L3 26z"/>
+      <path d="M36 14h23v8H36zm21-1h4v10h-4zM33 24h9v7h-9zM19 9h12v4H19z"/>
+      <path class="cut" d="M38 16h19m-19 4h19m-10-6v8m5-8v8M17 16h15v4H17zm18 11h5M6 16v6l7-4z"/>`],
+    ["墨水霰弹枪", "#d5a8ff", `
+      <path d="M2 21l16-6h42v4H35l-4 3H21l-4 1L4 31zm18-8V9h4v4zm35 0V9h3l2 4z"/>
+      <path d="M32 19h17v5H32zm-13 2h8l-2 5h-7z"/>
+      <path class="cut" d="M35 18h25m-40 0h8m8 2v3m4-3v3m4-3v3M5 24l10-5"/>`],
+    ["汽水榴弹炮", "#ffab77", `
+      <path d="M2 14h13l4 2v-4h30v12H27l-6 7h-6l3-10-5-2-11 4zM44 12h14v12H44zm14-2h4v16h-4z"/>
+      <path d="M21 8h10v4H21zm22 15h4l-1 7h-4z"/>
+      <circle cx="33" cy="22" r="10"/><circle class="cut" cx="33" cy="22" r="8"/>
+      <path class="cut" d="M33 15v3m6 1-3 1m3 5-3-1m-3 5v-3m-6-1 3-1m-3-5 3 1M48 14v8m4-8v8"/>`],
+    ["青霜剑", "#84f0d5", `
+      <path d="M19 23L52 4l6-1-4 6-31 20zM13 21l6-1 8 10-3 5-2-6-4-6zM6 31l10-6 3 3-10 7z"/>
+      <path class="cut" d="M21 26L52 6m-38 21 2 3m-6-1 2 3"/><path d="M5 31l4 5-4 1-3-4z"/>`],
+    ["手雷", "#d8df90", `
+      <g transform="rotate(20 32 20)">
+       <path d="M26 9V4h10l10 8v13h-2l-2-12-7-4zM27 8h9v5h-9z"/>
+       <path d="M25 12h12l5 6v10l-5 8H25l-5-8V18z"/>
+       <path class="cut" d="M21 19h20m-20 6h20m-19 6h18M28 13l-2 6v8l2 8m6-22 2 6v8l-2 8"/>
+       <circle cx="21" cy="8" r="5" fill="none" stroke-width="2.5"/>
+      </g>`]
+  ];
+  const dial = document.createElement("div");
+  dial.id = "defenseDial";
+  dial.setAttribute("role", "status");
+  dial.setAttribute("aria-atomic", "true");
+  const css = document.createElement("style");
+  css.textContent = `
+    #defenseDial{position:fixed;z-index:53;top:47%;left:71%;pointer-events:none;user-select:none;
+      width:min(29vw,48dvh,284px);aspect-ratio:1;container-type:inline-size;isolation:isolate;
+      color:#ebf4ff;visibility:hidden;opacity:0;transform:translate(-50%,-50%) scale(.94);
+      transition:opacity .12s ease,transform .14s ease-out,visibility .14s;font-family:system-ui,sans-serif}
+    #defenseDial.show{opacity:1;visibility:visible;transform:translate(-50%,-50%)}
+    #defenseDial>svg{width:100%;height:100%;filter:drop-shadow(0 3px 7px #08141f55)}
+    #defenseDial .dd-sector{fill:#091722e6;stroke:#bed5df48;stroke-width:1}
+    #defenseDial .dd-mark{fill:none;stroke:var(--mark);stroke-width:3;opacity:.48}
+    #defenseDial .dd-icon{color:#c3d0dc;stroke:currentColor;fill:currentColor;stroke-linejoin:round;stroke-width:1.2}
+    #defenseDial .cut{stroke:#162534;stroke-width:1.6;fill:none}
+    #defenseDial .active .dd-sector{fill:#2f4b59;stroke:var(--mark);stroke-width:1.6}
+    #defenseDial .active .dd-icon{color:white}
+    #defenseDial .active .dd-mark{stroke-width:5;opacity:1}
+    #defenseDial .dd-center{position:absolute;inset:27%;display:flex;flex-direction:column;align-items:center;
+      justify-content:center;border-radius:50%;box-sizing:border-box;white-space:nowrap;font:600 6.7cqw/1.4 system-ui;
+      box-shadow:inset 0 0 0 1px #c7effa50,inset 0 0 0 4px #182932;background:radial-gradient(#162c37,#08131bed)}
+    #defenseDial .dd-center small{font-size:5cqw;color:var(--tint);letter-spacing:.08em}
+    #defenseDial .dd-center span{font-size:4.7cqw;color:#b3c6d2;font-weight:500}
+    @media(orientation:portrait){#defenseDial{top:52%;left:74%;width:min(42vw,35vh,256px)}}
+    @media(prefers-reduced-motion:reduce){#defenseDial{transition:none}}
+    body:not(.mode-defense) #defenseDial, body:has(dialog[open],#liveCard:not([hidden]),#tourBox.map-expanded) #defenseDial{display:none}
+  `;
+  document.head.append(css);
+  const point = (r, degrees) => {
+    const a = degrees * Math.PI / 180;
+    return [120 + r * Math.sin(a), 120 - r * Math.cos(a)];
+  };
+  dial.innerHTML = `<svg viewBox="0 0 240 240" aria-hidden="true">${slots.map(([, color, shape], index) => {
+    const angle = index * 72, a = angle - 35, b = angle + 35;
+    const [x,y] = point(83, angle);
+    return `<g data-index="${index}" style="--mark:${color}">
+      <path class="dd-sector" d="M${point(112,a)}A112 112 0 0 1 ${point(112,b)}L${point(57,b)}A57 57 0 0 0 ${point(57,a)}Z"/>
+      <path class="dd-mark" d="M${point(116,a)}A116 116 0 0 1 ${point(116,b)}"/>
+      <g class="dd-icon" transform="translate(${x-24} ${y-15}) scale(.75)">${shape}</g></g>`;
+  }).join("")}</svg><div class="dd-center"><small></small><b></b><span></span></div>`;
+  document.body.append(dial);
+  const sectors = dial.querySelectorAll("[data-index]");
+  let timer;
+  function hide() {
+    clearTimeout(timer);
+    dial.classList.remove("show");
+  }
+  function show(index) {
+    if (!slots[index]) return;
+    clearTimeout(timer);
+    sectors.forEach((el, i) => el.classList.toggle("active", i === index));
+    dial.style.setProperty("--tint", slots[index][1]);
+    const touch = document.body.classList.contains("touchMode");
+    dial.querySelector("small").textContent = touch ? "0" + (index + 1) : window.__keyLabel("Digit" + (index + 1));
+    dial.querySelector("b").textContent = slots[index][0];
+    dial.querySelector("span").textContent = touch ? "轻触切换" : window.__keyLabel("KeyQ") + " / 滚轮";
+    dial.classList.add("show");
+    timer = setTimeout(hide, 920);
+  }
+  window.addEventListener("blur", hide);
+  window.__defenseDial = {show, hide};
+})();

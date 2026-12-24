@@ -595,7 +595,9 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
 <div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
+<script defer src="defense-lobby.js"></script>
 <script defer src="touch-camera.js"></script>
+<script defer src="keybindings.js"></script>
 <script defer src="desktop-controls.js"></script>
 <script defer src="render-quality.js"></script>
 <script src="/deploy-config.js"></script>
@@ -647,7 +649,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   });
   window.__campusActionReady = window.__campusEntry.then(function(){
     return Promise.all([window.__campusActionAudio?.preload(actionRemote, actionPath),
-      window.__campusRoomId===2 && window.__campusActionAudio?.loadGuns()]);
+      window.__campusRoomId>=100000 && window.__campusActionAudio?.loadGuns()]);
   });
   var cover = document.getElementById("cover");
   var carMeta = document.querySelector('meta[name="car-model"]');
@@ -671,7 +673,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-art.js"></script><script defer src="defense.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-art.js"></script><script defer src="defense-map.js"></script><script defer src="defense-ui.js"></script><script defer src="defense.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -827,12 +829,13 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   window.__campusDisclaimerOpen=function(){return open;};
 })();
 </script>
+<div id="roomOrientation" hidden>校园守晶仅支持电脑横屏，请将窗口调整为横向。</div>
 <div id="modeSelectModal" role="dialog" aria-modal="true" aria-labelledby="modeTitle" hidden>
   <div class="mode-card">
     <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>校园守晶缩短跑图距离，南、东、西三门进攻。枪械改为手动瞄准，加入独立枪声，减少持枪跑动晃动。经典姜诗模式也会沿楼梯追击，修复隔层受伤。</span>
+      <span>守晶开放独立房间、自由布防与无尽波次。手动瞄准，滚轮或 Q 打开武器轮盘，新增手雷，青霜剑回归。可在设置中修改键位。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
@@ -844,14 +847,20 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     </button>
     <button class="mode-opt" type="button" data-room="2">
       <span class="mode-opt-head"><b>校园守晶</b><em class="mode-new-tag">NEW</em><span class="mode-online" data-online="2"></span></span>
-      <span class="mode-desc">1–6 人合作塔防 · 用水瓶重机枪、墨水霰弹枪和汽水榴弹炮保卫水晶。</span>
-    </button>
-    <button class="mode-create" type="button" disabled aria-disabled="true" title="自定义房间功能暂未开放">
-      <b>＋ 创建房间</b>
-      <span>自定义房间暂未开放，敬请期待</span>
+      <span class="mode-desc">电脑横屏 · 1–6 人合作塔防 · 组队守三路，每五波迎战巢母。</span>
     </button>
     <button id="modeEnter" type="button">进入游戏</button>
   </div>
+  <section id="defenseLobby" hidden aria-labelledby="lobbyTitle">
+    <header><button id="roomBack" type="button">‹ 返回</button><h2 id="lobbyTitle">守晶房间</h2><button id="roomRefresh" type="button">刷新</button></header>
+    <form id="roomCreate">
+      <input id="roomName" type="text" maxlength="14" autocomplete="off" aria-label="房间名称" placeholder="房间名称（可选）">
+      <button type="submit">创建并进入</button>
+    </form>
+    <p id="roomMessage" role="status" aria-live="polite"></p>
+    <div id="roomList" aria-label="公开房间"></div>
+    <footer>每房最多 6 人 · 全员离开后暂停，保留 10 分钟</footer>
+  </section>
 </div>
 <style>
 #modeSelectModal{position:fixed;inset:0;z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,26,34,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;box-sizing:border-box}
@@ -872,9 +881,27 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #modeSelectModal .mode-beta-tag{font:800 10px/1 sans-serif;font-style:normal;padding:2px 6px;border-radius:6px;background:#fff3d6;color:#b45309;border:1px solid #f0c36d;letter-spacing:.5px}
 #modeSelectModal .mode-online{margin-left:auto;font-size:12px;font-weight:500;color:#5b7a80}
 #modeSelectModal .mode-desc{font-size:12.5px;color:#476a70}
-#modeSelectModal .mode-create{display:flex;flex-direction:column;gap:2px;align-items:center;width:100%;padding:10px 12px;border-radius:12px;border:2px dashed #c8d6d4;background:#eef2f2;color:#8ea3a5;cursor:not-allowed;white-space:normal;line-height:1.4}
-#modeSelectModal .mode-create b{font-size:14px}
-#modeSelectModal .mode-create span{font-size:11.5px}
+#roomOrientation:not([hidden]){display:grid;place-items:center;position:fixed;inset:0;background:#0a1929eb;z-index:9997;text-align:center;color:white;font:600 16px/1.65 system-ui;padding:24px}
+#modeSelectModal button:disabled{opacity:.55;cursor:not-allowed}
+#modeSelectModal .mode-opt:disabled{border-color:#bfc9c9;background:#edf1f1}
+#modeSelectModal [hidden]{display:none!important}
+#defenseLobby{display:flex;flex-direction:column;gap:12px;width:min(94vw,510px);max-height:92dvh;border-radius:16px;padding:20px;color:#163b43;background:#f8fbfb;box-shadow:0 18px 60px #02182355}
+#defenseLobby :is(header,form,.roomRow),#campusLive #roomActions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#defenseLobby button{background:#e4f2f0;border:0;color:#00665d;font-size:14px;font-weight:700;padding:10px 13px;white-space:nowrap;border-radius:9px;cursor:pointer}
+#defenseLobby #roomCreate button,#defenseLobby .roomRow button{background:#00685e;color:#fff}
+#defenseLobby button:disabled{opacity:.5;cursor:default}
+#defenseLobby #roomName{flex:1;min-width:0;padding:10px 12px;background:white;border:1px solid #bfd9d5;color:#123a42;font-size:16px;border-radius:9px}
+#defenseLobby :is(p,footer){margin:0;font-size:12px;color:#476a70}
+#defenseLobby #roomMessage.error{color:#a13119}
+#defenseLobby #roomList{display:grid;gap:7px;overflow:auto;overscroll-behavior:contain}
+#defenseLobby .roomRow{background:#fff;padding:10px 12px;border:1px solid #cfe4e0;border-radius:12px;font-size:15px}
+#defenseLobby .roomRow small{display:block;margin-top:4px;color:#49636b;font-size:12px}
+#defenseLobby .roomRow b{overflow-wrap:anywhere}
+#defenseLobby .roomRow.invite{border-color:#00685e;background:#e7f7f1}
+#campusLive #roomActions{margin-top:9px;font-size:12px;order:5}
+#campusLive #roomActions button{padding:6px 9px;white-space:nowrap}
+body.mode-defense #campusLive #look .bottom{display:none}
+@media(max-height:520px){#defenseLobby{padding:12px 16px;gap:8px;width:min(94vw,610px)}#defenseLobby button{padding:8px 12px}}
 #modeSelectModal #modeEnter{align-self:stretch;border:0;border-radius:10px;padding:12px 16px;background:#00685e;color:#fff;font:700 16px/1.2 inherit;cursor:pointer}
 #modeSelectModal #modeEnter:hover{background:#0a7f72}
 @media(max-width:390px){
@@ -888,76 +915,11 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
  #modeSelectModal header,#modeSelectModal .mode-news{grid-column:1/-1}
  #modeSelectModal .mode-news{padding:6px 10px}
  #modeSelectModal .mode-opt{padding:8px;gap:2px}
+ #modeSelectModal [data-room="2"]{grid-column:1/-1}
  #modeSelectModal .mode-opt-head{font-size:14px;gap:4px}
  #modeSelectModal .mode-desc{font-size:12px}
- #modeSelectModal .mode-create{padding:4px}
  #modeSelectModal #modeEnter{grid-column:1/-1}
  #modeSelectModal .mode-new-tag{display:none}
 }
 </style>
-<script>
-(function(){
-  var modal=document.getElementById("modeSelectModal");
-  if(!modal)return;
-  var deploy=window.__DEPLOY_CONFIG__||{};
-  document.getElementById("modeVersion").textContent=(deploy.env==="test"?"测试服 · ":"")+"版本 "+(deploy.version||"开发版");
-  var selected=0;
-  try{ const r=Number(new URLSearchParams(location.search).get("room")); if(r===1||r===2) selected=r; }catch(e){}
-  var open=false;
-  function setOpen(v){
-    open=v; window.__campusModeOpen=open;
-    if(open){
-      ["keydown","keypress","keyup"].forEach(function(t){ window.addEventListener(t, blockKey, true); });
-    } else {
-      ["keydown","keypress","keyup"].forEach(function(t){ window.removeEventListener(t, blockKey, true); });
-    }
-  }
-  function blockKey(e){ if(open){ e.stopImmediatePropagation(); e.preventDefault(); } }
-  function paint(){
-    modal.querySelectorAll(".mode-opt").forEach(function(b){
-      b.classList.toggle("selected", Number(b.getAttribute("data-room"))===selected);
-    });
-  }
-  function refreshOnline(){
-    try{
-      fetch("/api/rooms",{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){
-        (d.rooms||[]).forEach(function(rm){
-          var el=modal.querySelector('.mode-online[data-online="'+rm.id+'"]');
-          if(el) el.textContent = (rm.online||0)+" 人在线";
-        });
-      }).catch(function(){});
-    }catch(e){}
-  }
-  window.__campusModeRefresh=refreshOnline;
-  window.__campusModeShow=function(){ modal.hidden=false; setOpen(true); paint(); refreshOnline(); };
-  modal.querySelectorAll(".mode-opt").forEach(function(b){
-    b.addEventListener("click", function(){ selected=Number(b.getAttribute("data-room"))||0; paint(); });
-  });
-  function switchRoom(target){
-    window.__campusRoomId=target;
-    var cur=window.__campusRoom;
-    if(!cur || cur.id===target) return;
-    function doSwitch(net){
-      var look={};
-      try{ look=JSON.parse(localStorage.getItem("zhyz.look.v2")||"{}")||{}; }catch(e){}
-      var liveName=((document.getElementById("liveName")||{}).textContent||"").trim();
-      var name=liveName||look.name||"";
-      var color=Number(look.color)||0;
-      net.send(JSON.stringify(["leave"]));
-      setTimeout(function(){ net.send(JSON.stringify(["join",name,color,target])); }, 180);
-    }
-    try{
-      var net=window.__campusNet&&window.__campusNet.connect("live");
-      if(!net) return;
-      if(net.readyState===1) doSwitch(net);
-      else net.onopen=function(){ doSwitch(net); };
-    }catch(e){}
-  }
-  document.getElementById("modeEnter").addEventListener("click", function(){
-    modal.hidden=true; setOpen(false);
-    switchRoom(selected);
-    window.dispatchEvent(new Event("campus-enter"));
-  });
-  paint();
-})();
-</script></body></html>
+</body></html>

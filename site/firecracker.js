@@ -1612,13 +1612,6 @@
     return Boolean(button && button.textContent.trim() === "第三人称");
   }
 
-  function cycleWeapon() {
-    const index = WEAPON_ORDER.indexOf(currentWeapon);
-    currentWeapon = WEAPON_ORDER[(index + 1) % WEAPON_ORDER.length];
-    saveWeaponChoice();
-    updateButtonState();
-  }
-
   function syncWaterGunUI() {
     if (!document.body) return;
     const gun = ensureWaterGunUI();
@@ -2043,23 +2036,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       cancelAim();
-    } else if (!typing && !event.ctrlKey && !event.metaKey && !event.altKey &&
-               (event.key === "q" || event.key === "Q") &&
-               window.__campusWorld?.isWalking?.()) {
-      // Q 直接切换并装载下一个道具（和点击水枪/鞭炮按钮效果一致）。
-      event.preventDefault();
-      if (event.repeat) return;
-      if (window.__basketball?.isAiming?.()) {
-        try { window.__basketball.cancelAim?.(); } catch { /* ignore */ }
-      }
-      if (window.__gas?.isActive?.()) {
-        try { window.__gas.stop?.(); } catch { /* ignore */ }
-      }
-      if (aim) cancelAim();
-      cycleWeapon();
-      beginAim(currentWeapon);
-      document.activeElement?.blur?.();
-    } else if (!aim && !typing && (event.key === "b" || event.key === "B") &&
+    } else if (!aim && !typing && event.code === "KeyB" &&
                !event.ctrlKey && !event.metaKey && !event.altKey) {
       // A quick shortcut for repeated throws; does not fire while typing.
       event.preventDefault();
@@ -2277,6 +2254,11 @@
     }, ms);
   }
 
+  window.addEventListener("campus-keybindings-change", () => {
+    for (const button of document.querySelectorAll("[data-aim-title]"))
+      button.title = button.dataset.aimTitle + "（" + window.__keyLabel("KeyQ") + " 切换道具）";
+  });
+
   function makeButton(id, kind = "firecracker") {
     const isWater = kind === "water";
     const button = document.createElement("button");
@@ -2284,9 +2266,9 @@
     button.type = "button";
     button.className = isWater ? "fc-launch fc-water-btn" : "fc-launch";
     button.dataset.kind = kind;
-    button.title = isWater
-      ? "水枪：跟随当前视角，按住喷水，射程 12 米（Q 切换道具）"
-      : "鞭炮：瞄准后投掷（Q 切换道具）";
+    const baseTitle = isWater ? "水枪，按住喷水，射程 12 米" : "鞭炮，瞄准后投掷";
+    button.title = baseTitle + "（" + (window.__keyLabel?.("KeyQ") || "Q") + " 切换道具）";
+    button.dataset.aimTitle = baseTitle;
     button.setAttribute("aria-label", isWater ? "水枪，按住喷水" : "扔鞭炮，先瞄准再投掷");
     button.innerHTML = isWater
       ? '<span aria-hidden="true">💧</span><span class="fc-label"> 水枪</span>'
