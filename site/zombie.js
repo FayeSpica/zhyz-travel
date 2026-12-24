@@ -707,7 +707,15 @@
     #rocket-touch,#rocket-live,#rocket-tools,
     #basketball-touch,#basketball-live,#basketball-tools,
     #ice-shield-touch,#ice-shield-live,#ice-shield-tools,
-    #laser-touch,#laser-live,#laser-tools){display:none!important}`;
+    #laser-touch,#laser-live,#laser-tools){display:none!important}
+  /* 姜诗模式手机竖屏：道具栏默认移到屏幕左侧（保持原高度），避免与跳跃/挥剑按钮重叠；用户手动拖拽过的位置优先 */
+  @media (orientation: portrait){
+    body.touchMode.mode-jiangshi #fc-touch-dock:not(.prop-dock-custom){
+      left:max(10px, env(safe-area-inset-left)) !important;
+      right:auto !important;
+      transform:translateY(-18px);
+    }
+  }`;
 
   function ensureHud() {
     if (document.getElementById("jsHud")) return;
