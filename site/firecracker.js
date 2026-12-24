@@ -1663,6 +1663,7 @@
   }
 
   function beginAim(kind = currentWeapon) {
+    if (window.__defense?.active) return;
     if (aim) return;
     kind = kind === "water" ? "water" : kind === "basketball" ? "basketball" : kind === "gas" ? "gas" : "firecracker";
     if (kind === "basketball") {
@@ -2029,6 +2030,7 @@
     }
   }, true);
   window.addEventListener("keydown", (event) => {
+    if (window.__defense?.active) return;
     const typing = event.isComposing || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target?.tagName || "");
     if (event.code === "Space" && event.target?.closest?.(".fc-launch") &&
         !event.ctrlKey && !event.metaKey && !event.altKey) {

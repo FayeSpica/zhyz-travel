@@ -541,6 +541,7 @@
       }
       if (!Array.isArray(payload)) return;
       const kind = payload[0];
+      if (kind === "room_info" && payload[2] !== "free") clearCoins();
       if (kind === "coin_state") {
         handleState(payload);
       } else if (kind === "coin_spawn") {

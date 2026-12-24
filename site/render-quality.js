@@ -71,7 +71,9 @@ window.__initRenderQuality = function (renderer, redraw) {
         camera.far = far;
         camera.updateProjectionMatrix();
       }
-      fog.density = near ? .0105 : night ? .00345 : .0025;
+      const siege = walking && window.__defense?.active;
+      fog.density = siege ? .013 : near ? .0105 : night ? .00345 : .0025;
+      if (siege) fog.color.setHex(night ? 0x192535 : 0x637987);
     },
     frame(active, section) {
       if (width !== innerWidth || height !== innerHeight || dpr !== devicePixelRatio) {

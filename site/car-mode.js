@@ -357,6 +357,7 @@
   }
 
   async function setCar(targetOn, options = {}) {
+    if (targetOn && window.__campusRoomId === 2) return;
     if (busy || targetOn === carOn) return;
     const silent = Boolean(options && options.silent);
     const say = (text) => { if (!silent) notify(text); };

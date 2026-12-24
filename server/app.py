@@ -39,6 +39,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+if __package__:
+    from . import stairs, defense
+else:
+    import stairs, defense
+
 from aiohttp import WSMsgType, web
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -853,6 +858,10 @@ class JiangshiMode(GameMode):
         }
 
 
+class DefenseMode(defense.Defense, GameMode):
+    pass
+
+
 class CampusHub:
     def __init__(self) -> None:
         self.clients: dict[web.WebSocketResponse, Player] = {}
@@ -863,7 +872,7 @@ class CampusHub:
         self.blast_tasks: set[asyncio.Task] = set()
         self.ball_tasks: set[asyncio.Task] = set()
         self.rooms: dict[int, Room] = {}
-        self.modes: dict[str, GameMode] = {"free": FreeMode(), "jiangshi": JiangshiMode()}
+        self.modes: dict[str, GameMode] = {"free": FreeMode(), "jiangshi": JiangshiMode(), "defense": DefenseMode()}
         self._init_rooms()
         self.coins: dict[int, Coin] = {}
         self.next_coin_id = 1
@@ -891,6 +900,9 @@ class CampusHub:
         room = Room(ROOM_JIANGSHI_ID, "姜诗模式", "jiangshi")
         room.max_players = JIANGSHI_MAX_PLAYERS
         self.rooms[ROOM_JIANGSHI_ID] = room
+        defense_room = Room(2, DefenseMode.name, DefenseMode.id)
+        defense_room.max_players = 6
+        self.rooms[2] = defense_room
         self._load_room_state()
         log("rooms initialized: %s, zombies restored: %s", [(r.id, r.name, r.mode_id) for r in self.rooms.values()], len(room.zombies))
 
@@ -916,7 +928,7 @@ class CampusHub:
             st = room.mode_state
             zombies = []
             for z in room.zombies:
-                if z.get("hidden"):
+                if z.get("hidden") or "_stairs" in z:
                     continue
                 zombies.append({k: v for k, v in z.items() if not k.startswith("_")})
             payload = {
@@ -1887,7 +1899,7 @@ class CampusHub:
             pos = alive_players.get(p.id)
             if pos is None:
                 continue
-            if math.hypot(pos[0] - z["x"], pos[2] - z["z"]) > radius:
+            if abs(pos[1] - z["y"]) > 1.2 or math.hypot(pos[0] - z["x"], pos[2] - z["z"]) > radius:
                 continue
             payload = compact_json(["zombie_attack", z["id"], z["name"], p.id, p.name, dmg])
             for q in players:
@@ -2010,7 +2022,7 @@ class CampusHub:
 
     @staticmethod
     def _zombie_separate(room: Room) -> None:
-        alive = [z for z in room.zombies if not z.get("dead")]
+        alive = [z for z in room.zombies if not z.get("dead") and "_stairs" not in z]
         n = len(alive)
         if n < 2:
             return
@@ -2066,10 +2078,17 @@ class CampusHub:
 
         pbyid = {p.id: p for p in players}
         alive_players: dict[int, list[float]] = {}
+        elevated = {}
         for p in players:
             pos = p.position()
-            # 只追击位于室外可行走区域附近的玩家（楼梯/室内等不可达位置不追）
-            if pos is not None and p.hp > 0 and _nav_reachable_near(pos[0], pos[2], 1):
+            if pos is None or p.hp <= 0:
+                continue
+            if pos[1] > 1.25:
+                node = stairs.nearest(pos)
+                if node and node[1] > .5:
+                    elevated[p.id] = node
+                    alive_players[p.id] = pos
+            elif _nav_reachable_near(pos[0], pos[2], 1):
                 alive_players[p.id] = pos
 
         # 未名气体对僵尸持续掉血
@@ -2096,12 +2115,14 @@ class CampusHub:
         attack_interval = float(cfg["attackInterval"])
         walk_speed_base = float(cfg["walkSpeed"])
         chase_speed_base = float(cfg["chaseSpeed"])
+        climbs = stairs.assign(room.zombies, elevated, _NAV_GRID, now, aggro)
         for z in list(room.zombies):
             if z.get("dead"):
                 if z.get("hidden") is False and now >= z.get("dead_at", 0.0) + 1.2:
                     z["hidden"] = True
                     dirty_roster = True
                 if z.get("hidden") and now >= z.get("respawn_at", 0.0) and target > 0:
+                    z.pop("_stairs", None)
                     x, y, zz = self._pick_zombie_spawn_point(room, cfg)
                     tinfo0 = ZOMBIE_TYPES.get(z.get("type") or "normal", ZOMBIE_TYPES["normal"])
                     hp = max(1, int(round(int(cfg["hp"]) * float(tinfo0["hp"]))))
@@ -2130,7 +2151,7 @@ class CampusHub:
             # 目标选择：追击中目标在脱战半径内继续追，否则丢失 3 秒后放弃；空闲时在仇恨半径内找最近玩家
             cur = pbyid.get(z.get("target_id") or 0)
             tgt: Player | None = None
-            if cur is not None and cur.id in alive_players:
+            if cur is not None and cur.id in alive_players and cur.id not in elevated:
                 dcur = math.hypot(alive_players[cur.id][0] - z["x"], alive_players[cur.id][2] - z["z"])
                 if dcur <= deaggro:
                     tgt = cur
@@ -2147,7 +2168,7 @@ class CampusHub:
                 best_d = aggro
                 for p in players:
                     pos = alive_players.get(p.id)
-                    if pos is None:
+                    if pos is None or p.id in elevated:
                         continue
                     d = math.hypot(pos[0] - z["x"], pos[2] - z["z"])
                     if d <= best_d:
@@ -2164,6 +2185,16 @@ class CampusHub:
             walk_speed = walk_speed_base * scale_spd
             chase_speed = chase_speed_base * scale_spd
             attack_range = attack_range_base * float(tinfo.get("range", 1.0))
+
+            if "_stairs" in z:
+                pid, goal = climbs.get(z["id"], (0, None))
+                tgt = pbyid.get(pid)
+                pos = alive_players.get(pid)
+                z.update(target_id=pid, state="chase", cur_speed=min(chase_speed*.8, 3.2))
+                if (not pos or abs(pos[1]-z["y"]) > 1.2
+                        or math.hypot(pos[0]-z["x"], pos[2]-z["z"]) > attack_range):
+                    stairs.advance(z, goal, pos, z["cur_speed"] * dt)
+                    continue
 
             # 跳跳姜诗：蓄力下蹲阶段（原地不动）
             if ztype == "hopper" and z.get("leap_phase") == "windup":
@@ -2241,7 +2272,7 @@ class CampusHub:
                 dx = pos[0] - z["x"]
                 dz = pos[2] - z["z"]
                 dist = math.hypot(dx, dz)
-                if dist <= attack_range:
+                if dist <= attack_range and abs(pos[1] - z["y"]) <= 1.2:
                     z["state"] = "attack"
                     z["cur_speed"] = 0.0
                     if dist > 1e-4:
@@ -3221,8 +3252,8 @@ class CampusHub:
                 log("team_loop error: %r", exc)
             await asyncio.sleep(2.0)
 
-    async def broadcast_roster(self) -> None:
-        for rid in list(self.rooms.keys()):
+    async def broadcast_roster(self, room_id: int | None = None) -> None:
+        for rid in list(self.rooms.keys()) if room_id is None else [room_id]:
             room = self.rooms[rid]
             players = self._joined_players(self, rid)
             if not players:
@@ -3529,7 +3560,7 @@ class CampusHub:
         # 姜诗模式只保留 鞭炮(throw) / 未名气体(gas) / 挥剑(sword)：水枪/篮球/火箭/冰盾/激光直接拒绝
         if command in ("spray", "basketball", "rocket", "shield", "laser"):
             room_early = self._room_of(player)
-            if player.joined and room_early.mode_id == "jiangshi":
+            if player.joined and room_early.mode_id in ("jiangshi", "defense"):
                 err_name = {
                     "spray": "", "basketball": "basketball_error",
                     "rocket": "rocket_error", "shield": "shield_error", "laser": "laser_error",
@@ -3590,7 +3621,7 @@ class CampusHub:
                 player.color = color
                 player.room_id = room_id
                 player.hp = 100
-                player.weapon = "sword"
+                player.weapon = "empty" if mode.id == "defense" else "sword"
                 player.charge_start = None
                 player.mode_stats = {}
                 player.joined = True
@@ -3659,6 +3690,8 @@ class CampusHub:
             return
 
         if command == "throw":
+            if player.joined and self._room_of(player).mode_id == "defense":
+                return
             if not player.joined:
                 await self._send_text(player.ws, compact_json(["throw_error", "not_joined"]))
                 return
@@ -4444,7 +4477,7 @@ class CampusHub:
             dx, dz = z["x"] - pos[0], z["z"] - pos[2]
             dist = math.hypot(dx, dz)
             push = min(0.38, 2.75 - dist)
-            if push > 0 and dist > 0.001:
+            if push > 0 and dist > 0.001 and "_stairs" not in z:
                 nx, nz = z["x"] + dx * push / dist, z["z"] + dz * push / dist
                 if _nav_step_ok(z["x"], z["z"], nx, nz):
                     z["x"], z["z"] = nx, nz
@@ -4525,6 +4558,9 @@ class CampusHub:
                 if not hit:
                     continue
                 dx, dz, length = hit
+                if "_stairs" in mob:
+                    mob["_stagger_until"] = now + .6
+                    continue
                 mob["_wave"] = (now, mob["x"], mob["z"], dx * length, dz * length)
                 mob["dash_until"] = 0
                 mob["leap_phase"] = ""
@@ -4689,6 +4725,8 @@ class CampusHub:
             player = self.find_by_name(name)
             if player is None:
                 return web.json_response({"ok": False, "error": "not_joined"}, status=404)
+            if self._room_of(player).mode_id == "defense":
+                return web.json_response({"ok": False, "error": "disabled"}, status=400)
             # 鞭炮限流：0.5 秒一个，避免瞬间大量事件导致卡顿。
             now = time.monotonic()
             if now - player.last_fire < THROW_COOLDOWN_S:

@@ -72,7 +72,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     dot.hidden = !active;
     clearTimeout(readyTimer);
     const remaining = Math.ceil((waveReady - performance.now()) / 1000);
-    const item = weapon() === "sword" ? (remaining > 0 ? "剑气 " + remaining + "s" : "右键剑气") :
+    const item = window.__defense?.active ? "左键连射" : weapon() === "sword" ? (remaining > 0 ? "剑气 " + remaining + "s" : "右键剑气") :
       names[weapons.indexOf(weapon())];
     button.textContent = active ? item + " · Esc 释放" : "鼠标视角 L";
     if (remaining > 0 && active) readyTimer = setTimeout(refresh, 1000);
@@ -154,6 +154,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   let dragStart;
   canvas.addEventListener("pointerdown", e => {
     if (e.pointerType !== "mouse" || e.ctrlKey || !available()) return;
+    if (e.button === 0 && window.__defense?.active) window.__defense.press();
     if (e.button === 0 && weapon() === "sword") window.__campusHands?.press("mouse");
     if (!locked()) {
       if (e.button === 0 && tried) {
@@ -202,6 +203,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
       if (wheelDelta < 48 || (delta < 4 && gap < 60)) return;
     }
     wheelDelta = 0;
+    if (window.__defense?.active) return window.__defense.cycle(sign);
     window.__campusHands.select(weapons[(weapons.indexOf(weapon()) + sign + 3) % 3]);
     showDial();
   }, {capture:true, passive:false});

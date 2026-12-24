@@ -410,6 +410,8 @@
 
   // 主程序渲染远程实体时的创建钩子
   window.__campusMobActor = function (id, entry) {
+    const spirit = window.__defense?.monster(entry?.type,id);
+    if (spirit) return spirit;
     const type = entry && entry.type && TYPE_LOOKS[entry.type] ? entry.type : "normal";
     const mob = buildZombie(type);
     mob.id = id;
@@ -1050,7 +1052,7 @@
     const kind = d[0];
     if (kind === "room_info") {
       window.__campusRoom = { id: Number(d[1]) || 0, modeId: String(d[2] || ""), modeName: String(d[3] || ""), max: Number(d[4]) || 0 };
-      applyMode(d[2] === "jiangshi" ? "jiangshi" : "free");
+      applyMode(d[2] === "jiangshi" || d[2] === "defense" ? "jiangshi" : "free");
       return;
     }
     if (kind === "mode_state" && d[1] === "jiangshi") {

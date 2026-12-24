@@ -150,6 +150,7 @@
   }
 
   function select(kind) {
+    if (window.__defense?.active && kind !== "empty") return;
     if (weapon === kind) return;
     cancel();
     clearTimeout(bufferTimer);
@@ -210,6 +211,7 @@
   // 只给正在渲染的真实玩家挂武器。复用本地的剑身和鞭炮，不复制剑穗物理。
   window.__campusRemotePose = function (entry, kind, now, distance) {
     const root = entry.actor.root;
+    if (window.__defense?.active) window.__defense.pose(root, entry.group, distance);
     if (!root.visible) return;
     let state = remoteWeapons.get(entry.group);
     if (!state) {
@@ -1424,6 +1426,7 @@
   const HOLD_MS = 600, HEAVY = 3;
   let held = null, meter, recoveryUntil = 0;
   function press(source) {
+    if (window.__defense?.active) return;
     if (held || inputBlocked() || !ownRoot() || window.__campusDisclaimerOpen?.()) return;
     if (weapon !== "sword") select("sword");
     clearTimeout(bufferTimer);
@@ -1505,6 +1508,7 @@
   }
 
   function attack(heavy = false) {
+    if (window.__defense?.active) return;
     if (window.__campusDisclaimerOpen && window.__campusDisclaimerOpen()) return;
     if (inputBlocked()) return;
     if (weapon !== "sword") select("sword");
@@ -1551,6 +1555,7 @@
   // 与主程序的步行和跳跃共用同一帧，先处理肩腕再更新剑穗和拖尾。
   window.__campusAfterActorPose = function (running = 0, air = false, glide = 0, left = 0) {
     const root = ownRoot();
+    if (root && window.__defense?.active) window.__defense.pose(root);
     if (weapon === "firecracker" && root && !window.__campusWorld?.isCarMode?.()) {
       if (!cracker) cracker = newCracker();
       const hand = swordHand || findRightHand(root);

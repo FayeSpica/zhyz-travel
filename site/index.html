@@ -670,7 +670,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-art.js"></script><script defer src="defense.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -831,15 +831,19 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>持剑长按左键或挥剑键 0.6 秒，松开重击。电脑横屏点击场景或按 L 开启鼠标视角，Esc 释放。滚轮换武器，右键剑气，空中交替按 Shift 和空格可连飞三段，蹬墙后恢复。画质自动调节，按 P 可切换。</span>
+      <span>新增校园守晶！从南门到三拱内院，架塔、换枪，迎战感染者、外星哨兵和异种巢母。经典姜诗模式也会沿楼梯追击，修复隔层受伤。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
       <span class="mode-desc">经典校园漫游：鞭炮、水枪、篮球、火箭、金币、散步 NPC、组队与基地回血</span>
     </button>
     <button class="mode-opt" type="button" data-room="1">
-      <span class="mode-opt-head"><b>姜诗模式</b><em class="mode-new-tag">NEW</em><em class="mode-beta-tag">试玩版</em><span class="mode-online" data-online="1"></span></span>
+      <span class="mode-opt-head"><b>姜诗模式</b><em class="mode-beta-tag">试玩版</em><span class="mode-online" data-online="1"></span></span>
       <span class="mode-desc">挥剑抵挡追来的小姜诗，击败它们赢取积分。支持组队。</span>
+    </button>
+    <button class="mode-opt" type="button" data-room="2">
+      <span class="mode-opt-head"><b>校园守晶</b><em class="mode-new-tag">NEW</em><span class="mode-online" data-online="2"></span></span>
+      <span class="mode-desc">1–6 人合作塔防 · 用水瓶重机枪、墨水霰弹枪和汽水榴弹炮保卫水晶。</span>
     </button>
     <button class="mode-create" type="button" disabled aria-disabled="true" title="自定义房间功能暂未开放">
       <b>＋ 创建房间</b>
@@ -886,6 +890,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
  #modeSelectModal .mode-opt-head{font-size:14px;gap:4px}
  #modeSelectModal .mode-desc{font-size:12px}
  #modeSelectModal .mode-create{padding:4px}
+ #modeSelectModal #modeEnter{grid-column:1/-1}
  #modeSelectModal .mode-new-tag{display:none}
 }
 </style>
@@ -896,7 +901,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   var deploy=window.__DEPLOY_CONFIG__||{};
   document.getElementById("modeVersion").textContent=(deploy.env==="test"?"测试服 · ":"")+"版本 "+(deploy.version||"开发版");
   var selected=0;
-  try{ if(new URLSearchParams(location.search).get("room")==="1") selected=1; }catch(e){}
+  try{ const r=Number(new URLSearchParams(location.search).get("room")); if(r===1||r===2) selected=r; }catch(e){}
   var open=false;
   function setOpen(v){
     open=v; window.__campusModeOpen=open;
