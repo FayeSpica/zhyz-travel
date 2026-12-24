@@ -1549,7 +1549,7 @@
   }
 
   // 与主程序的步行和跳跃共用同一帧，先处理肩腕再更新剑穗和拖尾。
-  window.__campusAfterActorPose = function (running = 0, air = false, glide = 0) {
+  window.__campusAfterActorPose = function (running = 0, air = false, glide = 0, left = 0) {
     const root = ownRoot();
     if (weapon === "firecracker" && root && !window.__campusWorld?.isCarMode?.()) {
       if (!cracker) cracker = newCracker();
@@ -1567,7 +1567,7 @@
     } else if (swordGroup?.visible) {
       setSwordDir(carryDirection(glide));
     }
-    if (glide || wake?.visible) updateWake(glide,root);
+    if (glide || wake?.mesh.visible) updateWake(glide,root,left);
     if (swordGroup?.visible) swordGroup.userData.updateSilk(performance.now());
     if (trail && swingStart) updateTrail(document.timeline?.currentTime ?? performance.now());
     if (flip && flip.legs) applyFlipTuck(flip, flip.currentTuck || 0);
@@ -1703,47 +1703,127 @@
     addEffect({kind:"blade",blade,combo,pool,born:now+combo.windup,dur:combo.finisher ? 330 : 285});
   }
 
-  // 两侧掠过的细风线合并成一个网格，沿飞行方向拉长。每次冲刺复用。
-  let wake, wakeYaw;
-  function updateWake(glide,root) {
-    if (!glide || !root || window.__campusWorld?.firstPerson) {
-      if (wake) wake.visible = false;
-      return;
+  // 只在冲刺时更新这一份网格。带边、亮芯、碎风和起步的弧形风环合为一次绘制。
+  let wake, wakeYaw, wakeStage, wakeTail = 0, wakePhase = 0;
+  function makeWake(K) {
+    const strips = [], indices = [];
+    let count = 0;
+    function strip(side, lane, steps, width, tint, seed = 0) {
+      const base = count;
+      // 横截面两边透明，迎风面收成一道白线，背面晕开青色。
+      const profile = lane === "spark" ? [-1,0,1] : [-1,-.53,-.19,0,.13,.38,1];
+      strips.push({base,side,lane,steps,width,tint,seed,profile});
+      const n = profile.length;
+      count += (steps+1)*n;
+      for (let i=0; i<steps; i++) for (let j=0; j<n-1; j++) {
+        const k = base + i*n + j;
+        indices.push(k,k+n,k+1,k+1,k+n,k+n+1);
+      }
     }
-    if (!wake) {
-      const K = window.__campusMobKit;
-      const pos = [], colors = [], indices = [];
-      for (const side of [-1,1]) for (let layer=0; layer<3; layer++) {
-        for (let i=0; i<=16; i++) {
-          const u = i/16, taper = Math.sin(u*Math.PI)**.62;
-          const x = side*(.31 + layer*.082 + .17*Math.sin(u*2.4));
-          const y = layer*.15 + .095*Math.sin(4*u + layer) - .07;
-          const z = .24 - layer*.13 - u*(2.05 - layer*.35);
-          const width = taper*(layer===1 ? .027 : .014);
-          const j = pos.length / 3;
-          pos.push(x-side*width,y-width,z, x,y,z, x+side*width,y+width,z);
-          colors.push(0,0,0, .5*taper,taper,taper, 0,0,0);
-          if (i) indices.push(j-3,j,j+1,j-3,j+1,j-2,j-2,j+1,j+2,j-2,j+2,j-1);
+    for (const side of [-1,1]) {
+      strip(side,"ring",32,.108,0);
+      strip(side,"silk",32,.145,0);
+      strip(side,"curl",26,.082,1);
+      strip(side,"thread",22,.023,2);
+      for (let i=0;i<10;i++) strip(side,"spark",4,.015+.007*(i%3),i%3,i);
+    }
+    const geo = makeGeo(new Float32Array(count*3),indices);
+    geo.setAttribute("color",new K.F32(new Float32Array(count*4),4));
+    const mat = new K.Basic({vertexColors:true,side:K.DoubleSide,transparent:true,
+      depthWrite:false,toneMapped:false});
+    mat.forceSinglePass = true;
+    const mesh = new K.Mesh(geo,mat);
+    mesh.renderOrder = 19;
+    mesh.name = "GlideWake";
+    mesh.frustumCulled = false;
+    mesh.visible = false;
+    K.scene.add(mesh);
+    return {mesh,strips,xyz:geo.attributes.position,rgba:geo.attributes.color};
+  }
+  // Three 的顶点颜色按线性空间写入，保留浅色地面前的蓝绿色轮廓。
+  const winds = [[.002,.58,.55],[.009,.29,.78],[1,.54,.075]];
+  function drawWake(phase, tail) {
+    const {mesh,strips,xyz,rgba} = wake;
+    const extent = .12 + .88*smooth(phase/.46);
+    const flow = phase + tail*.32;
+    const strength = smooth(phase/.16)*(1-smooth(tail));
+    mesh.material.opacity = strength;
+    for (const {base,side,lane,steps,width,tint,seed,profile} of strips) {
+      const [r,g,b] = winds[wakeStage===3 && lane==="curl" ? 2 : tint];
+      const ring = lane==="ring", spark = lane==="spark";
+      const age = (flow*1.72 + seed*.618 + (side>0?.31:0))%1;
+      const offset = seed*2.4 + side*.41;
+      let k = base;
+      for (let i=0;i<=steps;i++) {
+        const u = i/steps;
+        let x,y,z,wx,wy,wz,fade;
+        if (ring) {
+          // 破风起势：上下错开的弧从肩前向两侧撑开，经过身侧后消隐。
+          const a = (u-.5)*2.43 + side*(.48-flow*.69);
+          const radius = .31 + .64*smooth(flow/.71) + .06*u;
+          wx = side*Math.cos(a); wy = Math.sin(a); wz = .25;
+          x = wx*radius; y = wy*radius; z = .52 - 1.46*flow + .29*u;
+          fade = 1-smooth((flow-.32)/.52);
+        } else if (spark) {
+          const t = age + (u-.5)*(.032+.13*(seed%4)/3);
+          x = side*(.29 + .3*t + .22*(1+Math.cos(offset)));
+          y = Math.sin(offset)*(.33+.51*t) + .13*t;
+          z = .24 - 2.1*t;
+          wx = -side*Math.sin(offset)*.85; wy = .94; wz = 0;
+          fade = Math.sin(age*Math.PI)*.94;
+        } else {
+          // 两股风错相绕肩，随前进向后翻卷。两侧留出中间的角色和准星。
+          const curl = lane==="curl", thread = lane==="thread";
+          const t = u*extent;
+          const a = t*4.62 - flow*3.15 + side*.21 + (curl?2.52:thread?-.14:0);
+          const spread = .11 + .27*t;
+          const rise = curl ? -.115 : thread ? .205 : .125;
+          x = side*(.285 + .58*t + spread*.42*Math.cos(a));
+          y = rise + spread*Math.sin(a) + .065*side;
+          z = .48 - t*(curl?1.9:thread?2.31:2.16) - (curl?.14:0);
+          wx = -side*(.66*Math.cos(a)+rise);
+          wy = .96+.22*Math.sin(a);
+          wz = .22;
+          fade = (thread?.97:curl?.86:.98) * (.86+.14*Math.cos(13*u-16*flow));
+        }
+        const edge = Math.sin(u*Math.PI);
+        const w = width*edge*(1.24-.60*u)*(1+.45*tail);
+        const alpha = fade * Math.min(1,edge*3.8);
+        for (const v of profile) {
+          const d = v*w, core = Math.max(0,1-4*Math.abs(v));
+          xyz.setXYZ(k,x+d*wx,y+d*wy,z+d*wz);
+          rgba.setXYZW(k,r+(1-r)*core,g+(1-g)*core,b+(1-b)*core,
+            alpha*(1-Math.abs(v))*(core*.22+.78));
+          k++;
         }
       }
-      const geo = makeGeo(pos,indices);
-      geo.setAttribute("color",new K.F32(colors,3));
-      wake = new K.Mesh(geo,new K.Basic({vertexColors:true,side:K.DoubleSide,
-        transparent:true,blending:2,depthWrite:false}));
-      wake.material.forceSinglePass = true;
-      wake.renderOrder = 19;
-      wake.name = "GlideWake";
-      K.scene.add(wake);
     }
-    wake.visible = true;
-    wake.position.copy(root.position);
-    wake.position.y += .82;
-    wake.rotation.y = wakeYaw;
-    wake.scale.z = .15 + glide*.85;
-    wake.material.opacity = .86*glide;
+    xyz.needsUpdate = rgba.needsUpdate = true;
   }
-  window.__campusOnDash = function (yaw) {
+  function updateWake(glide,root,left) {
+    if (!root || window.__campusWorld?.firstPerson || window.__campusDead) {
+      if (wake) wake.mesh.visible = false;
+      return;
+    }
+    if (glide > 0) {
+      if (!wake) wake = makeWake(window.__campusMobKit);
+      wakeTail = 0;
+      wakePhase = 1-left/.36;
+      wake.mesh.visible = true;
+      wake.mesh.position.copy(root.position);
+      wake.mesh.position.y += .81;
+      wake.mesh.rotation.y = wakeYaw;
+      drawWake(wakePhase,0);
+    } else if (wake?.mesh.visible && !wakeTail) {
+      // 停在脱离点让余风自然散掉，接跳时不把风环带到头顶。
+      wakeTail = performance.now();
+    }
+  }
+  window.__campusOnDash = function (yaw, stage) {
     wakeYaw = yaw;
+    wakeStage = stage;
+    wakeTail = 0;
+    if (wake) wake.mesh.visible = false;
     if (flip) {
       restoreFlipLegs(flip);
       const angle = bodyWrap?.rotation.x || 0;
@@ -1856,6 +1936,19 @@
     }
     if (flip || bodyWrap?.rotation.x) {
       updateBodyMotion(now);
+      active = true;
+    }
+    if (wake?.mesh.visible && (!root || !window.__campusWorld?.isWalking?.() || window.__campusDead)) {
+      wake.mesh.visible = false;
+      wakeTail = 0;
+      active = true;
+    }
+    if (wakeTail) {
+      const tail = Math.max(0,(now-wakeTail)/140);
+      if (tail >= 1) {
+        wake.mesh.visible = false;
+        wakeTail = 0;
+      } else drawWake(wakePhase,tail);
       active = true;
     }
     if (!swingStart && updateTrail(now)) active = true;

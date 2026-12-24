@@ -576,7 +576,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <button id="navigate">从当前位置步行</button>
 <div id="tourDistance"></div><div id="tourNote">步行途中可按 Shift 加速</div></aside>
 <div id="walkPanel">
-<div id="characterActions"><button id="perspective" title="切换至第一人称 (C)">第一人称</button><button id="turnCamera" title="切换人物正反面 (V)">转镜</button><button id="jump" title="空格跳跃，空中按 Shift 平飞后可再按空格借力，碰墙再按蹬墙">跳跃</button><button id="restart" title="回到传送点 (R)">重来</button><button id="mouseLook" hidden type="button" title="鼠标环视 (L) · 滚轮换武器 · Shift + 滚轮缩放">鼠标视角 L</button></div>
+<div id="characterActions"><button id="perspective" title="切换至第一人称 (C)">第一人称</button><button id="turnCamera" title="切换人物正反面 (V)">转镜</button><button id="jump" title="空格跳跃，空中交替按 Shift 和空格，最多平飞三段，蹬墙后恢复">跳跃</button><button id="restart" title="回到传送点 (R)">重来</button><button id="mouseLook" hidden type="button" title="鼠标环视 (L) · 滚轮换武器 · Shift + 滚轮缩放">鼠标视角 L</button></div>
 <div class="wRow"><button id="demoWalk">上楼进教室</button><button id="fastWalk" aria-pressed="false">加速</button><button id="stopWalk" hidden>暂停</button><button id="goUp">↑ 上一层</button><button id="goDown">↓ 下一层</button><span class="wVertical"></span><button id="toRoom">进教室</button><select id="bayChoice" aria-label="选择本层房间"></select><button id="toWash">洗手区</button><button id="returnStair">回梯口</button></div>
 <div class="wHelp">WASD 移动 · 空格跳跃 · Shift 加速 / 空中平飞接空格再跳 · 左键使用 / 长按重击 · 右键剑气 · 滚轮换武器 · Shift + 滚轮缩放 · Q 道具</div>
 </div>
@@ -831,7 +831,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>持剑长按左键或挥剑键 0.6 秒，松开重击。电脑横屏点击场景或按 L 开启鼠标视角，Esc 释放。滚轮换武器，右键剑气，空中 Shift 平飞，再按空格借力腾空。画质自动调节，按 P 可切换。</span>
+      <span>持剑长按左键或挥剑键 0.6 秒，松开重击。电脑横屏点击场景或按 L 开启鼠标视角，Esc 释放。滚轮换武器，右键剑气，空中交替按 Shift 和空格可连飞三段，蹬墙后恢复。画质自动调节，按 P 可切换。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
