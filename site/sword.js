@@ -586,6 +586,58 @@
     return mesh;
   }
 
+  function spawnSpiritArc(root, yaw, combo = null) {
+    const kit = window.__campusMobKit;
+    if (!kit || !root || !document.body.classList.contains('mode-jiangshi')) return;
+    const wind = !combo;
+    const spin = combo?.spin;
+    const tint = rgbOf(wind ? 0x32ffdb : combo.color2);
+    const positions = [], colors = [], indices = [];
+    const radius = wind ? 0.68 : 2.65 * combo.scale;
+    const span = wind ? 5.8 : spin ? 3.05 : combo.half * 2;
+    const width = wind ? 0.19 : 0.52;
+    for (let arm = 0; arm < (wind || spin ? 2 : 1); arm++) {
+      for (let step = 0; step <= 48; step++) {
+        const phase = step / 48;
+        const angle = (phase - 0.5) * span + arm * Math.PI;
+        const taper = Math.sin(phase * Math.PI);
+        const height = wind ? (phase - 0.5) * 1.65 : 0;
+        const base = positions.length / 3;
+        for (const offset of [-1, -0.14, 0, 0.16]) {
+          const distance = radius + offset * width * taper;
+          positions.push(Math.sin(angle) * distance, height + (wind ? offset * width * taper : 0), Math.cos(angle) * distance);
+        }
+        colors.push(0, 0, 0, ...tint, 1, 1, 1, 0, 0, 0);
+        if (!step) continue;
+        for (let edge = base; edge < base + 3; edge++) {
+          indices.push(edge - 4, edge, edge + 1, edge - 4, edge + 1, edge - 3);
+        }
+      }
+    }
+    const geometry = makeGeo(positions, indices);
+    geometry.setAttribute('color', new kit.F32(colors, 3));
+    const mesh = new kit.Mesh(geometry, new kit.Basic({
+      vertexColors: true, side: kit.DoubleSide, transparent: true, opacity: 0, depthWrite: false, blending: 2,
+    }));
+    mesh.renderOrder = 19;
+    const pivot = new kit.Group();
+    root.getWorldPosition(pivot.position);
+    pivot.position.y += wind ? 0.86 : 1.1;
+    pivot.rotation.set(0, yaw, wind ? 0 : combo.tilt, 'YXZ');
+    pivot.add(mesh);
+    kit.scene.add(pivot);
+    addEffect({ kind: 'spirit', pivot, mesh, follow: wind ? root : null,
+      born: performance.now(), dur: wind ? FLIP_MS : spin ? 410 : 320,
+      turn: wind ? 6.8 : spin ? 4.6 : Math.sign(combo.tilt) * 1.45 });
+    if (wind) {
+      const ring = billboardPlane(ringTex(), 0x69ffea, 0.4);
+      root.getWorldPosition(ring.position);
+      ring.rotation.x = -Math.PI / 2;
+      kit.scene.add(ring);
+      addEffect({ kind: 'ring', mesh: ring, born: performance.now(), dur: 360, size0: 0.4, size1: 3.6 });
+    }
+  }
+
   function spawnSlashFx(yaw, combo, comboId) {
     const K = window.__campusMobKit;
     const root = ownRoot();
@@ -604,7 +656,9 @@
 
     // 月牙剑气（面向相机的 billboard，多层残影增强挥砍速度感）
     const nowMs = performance.now();
-    const ghosts = comboId === 2 ? 4 : 3;
+    const enhanced = document.body.classList.contains('mode-jiangshi');
+    if (enhanced) spawnSpiritArc(root, yaw, combo);
+    const ghosts = enhanced ? 1 : comboId === 2 ? 4 : 3;
     for (let k = 0; k < ghosts; k++) {
       const pivot = new K.Group();
       pivot.position.set(cx + fx * k * 0.25, cy, cz + fz * k * 0.25);
@@ -860,7 +914,7 @@
             if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
             for (const it of e.meshes) { it.mesh.geometry.dispose(); it.mesh.material.dispose(); }
             for (const s of e.sparks) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
-          } else if (e.kind === "crescent" || e.kind === "groundring") {
+          } else if (e.kind === "crescent" || e.kind === "groundring" || e.kind === 'spirit') {
             if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
             disposeMeshTree(e.pivot);
           } else {
@@ -885,6 +939,16 @@
           s.vy -= 2.0 * dt;
           s.mesh.material.opacity = 0.95 * (1 - p);
         }
+      } else if (e.kind === 'spirit') {
+        const ease = 1 - (1 - p) ** 2;
+        if (e.follow) {
+          e.follow.getWorldPosition(e.pivot.position);
+          e.pivot.position.y += 0.86;
+        }
+        e.mesh.rotation.y = e.turn * (ease - 0.5);
+        const size = e.follow ? 0.72 + 0.42 * Math.sin(Math.PI * p) : 0.63 + ease * 0.49;
+        e.mesh.scale.set(size, 1, size);
+        e.mesh.material.opacity = Math.min(1, p * 6, (1 - p) * 2.2);
       } else if (e.kind === "crescent") {
         const K2 = window.__campusMobKit;
         if (K2 && K2.camera && e.pivot.quaternion) e.pivot.quaternion.copy(K2.camera.quaternion);
@@ -1039,6 +1103,7 @@
     if (flip && now - flip.start < 280) return;
     flip = { start: now, dur: FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
     playWhoosh(1.45);
+    spawnSpiritArc(ownRoot(), Math.atan2(dx, dz));
     try { spawnSpeedLine(); } catch (e) {}
   };
 
