@@ -63,6 +63,7 @@ CHAT_HISTORY_TEXT_MAX = 240
 ADMIN_USERNAME = "zhongpao"
 ADMIN_INITIAL_PASSWORD = "123456"
 ADMIN_SESSION_TTL_S = 86400
+JIANGSHI_MAX_PLAYERS = 10  # 姜诗模式房间最多 10 名玩家
 NPC_ID_BASE = 60000
 NPC_MAX = 200
 
@@ -873,6 +874,7 @@ class CampusHub:
     def _init_rooms(self) -> None:
         self.rooms[ROOM_DEFAULT_ID] = Room(ROOM_DEFAULT_ID, "自由漫游", "free")
         room = Room(ROOM_JIANGSHI_ID, "姜诗模式", "jiangshi")
+        room.max_players = JIANGSHI_MAX_PLAYERS
         self.rooms[ROOM_JIANGSHI_ID] = room
         self._load_room_state()
         log("rooms initialized: %s, zombies restored: %s", [(r.id, r.name, r.mode_id) for r in self.rooms.values()], len(room.zombies))
