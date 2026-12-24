@@ -102,11 +102,14 @@
   }
 
   function quadGeo(w, h) {
+    const K = window.__campusMobKit;
     const hw = w / 2, hh = h / 2;
-    return makeGeo(
+    const geo = makeGeo(
       [-hw, -hh, 0, hw, -hh, 0, hw, hh, 0, -hw, hh, 0],
       [0, 1, 2, 0, 2, 3]
     );
+    geo.setAttribute("uv", new K.F32([0, 0, 1, 0, 1, 1, 0, 1], 2));
+    return geo;
   }
 
   // 剑身：菱形截面的细长棱柱 + 剑尖（沿 +y 方向）
@@ -166,8 +169,8 @@
     ridge.position.y = 0.115;
     g.add(ridge);
     // 剑身寒光（挥剑时短暂显示）
-    const glow = new K.Mesh(quadGeo(0.11, 0.62), new K.Basic({
-      color: 0x9fe8ff, side: K.DoubleSide, transparent: true, opacity: 0.0, depthWrite: false,
+    const glow = new K.Mesh(quadGeo(0.13, 0.66), new K.Basic({
+      color: 0x7fe8ff, side: K.DoubleSide, transparent: true, opacity: 0.0, depthWrite: false, blending: 2,
     }));
     glow.position.y = 0.42;
     glow.name = "SwordGlow";
@@ -279,7 +282,7 @@
       prep: { x: -0.95, y: 0.14, z: 0.28 },
       end: { x: 0.95, y: 0.06, z: 0.3 },
       tilt: 0.0, scale: 1.22, half: 1.25,
-      twistPrep: -0.5, twistEnd: 0.52, lunge: 0.2,
+      twistPrep: -0.7, twistEnd: Math.PI * 2, spin: true, lunge: 0.22,
       color: 0xcaa8ff, color2: 0x8a55ff,
     },
   ];
@@ -351,7 +354,7 @@
           const t = (p - 0.6) / 0.4;
           const ease = t * t * (3 - 2 * t);
           dir = lerpDir(combo.end, IDLE_DIR, ease);
-          twist = combo.twistEnd * (1 - ease);
+          twist = combo.spin ? combo.twistEnd : combo.twistEnd * (1 - ease);
           lunge = combo.lunge * (1 - ease);
           glow = 1 - ease;
         }
@@ -362,7 +365,7 @@
     }
     setSwordDir(dir);
     if (swordGroup && swordGroup.userData.glow) {
-      swordGroup.userData.glow.material.opacity = 0.55 * Math.max(0, Math.min(1, glow));
+      swordGroup.userData.glow.material.opacity = 0.95 * Math.max(0, Math.min(1, glow));
     }
     return { twist: twist, lunge: lunge };
   }
@@ -447,63 +450,326 @@
     wrap.position.z = posZ;
   }
 
-  // ────────── 特效：多层刀光、火花、气流线、命中爆发 ──────────
+  // ────────── 特效：剑光拖尾、月牙剑气、星芒闪光、命中爆发 ──────────
   function addEffect(e) {
     effects.push(e);
     return e;
   }
 
-  function spawnSlashFx(yaw, combo) {
+  function rgbOf(hex) {
+    return [(hex >> 16 & 255) / 255, (hex >> 8 & 255) / 255, (hex & 255) / 255];
+  }
+
+  // ── 画布贴图（黑底 + 加色混合：黑色即透明）──
+  const TEX = {};
+  function makeTex(key, w, h, draw) {
+    if (TEX[key]) return TEX[key];
+    const K = window.__campusMobKit;
+    if (!K) return null;
+    const cv = document.createElement("canvas");
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, w, h);
+    draw(ctx, w, h);
+    const tex = new K.CanvasTex(cv);
+    try { tex.colorSpace = K.SRGB; } catch (e) {}
+    TEX[key] = tex;
+    return tex;
+  }
+
+  function crescentTex() {
+    return makeTex("crescent", 512, 512, (ctx) => {
+      ctx.globalCompositeOperation = "lighter";
+      const cx = 256, cy = 330, rOuter = 226, rInner = 148;
+      const a0 = -Math.PI * 0.86, a1 = -Math.PI * 0.14;
+      const rMid = (rOuter + rInner) / 2;
+      // 外发光晕
+      for (const [lw, alpha] of [[170, 0.1], [120, 0.16], [76, 0.26], [44, 0.42], [22, 0.62], [10, 1.0]]) {
+        ctx.strokeStyle = "rgba(255,255,255," + alpha + ")";
+        ctx.lineWidth = lw;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.arc(cx, cy, rMid, a0, a1);
+        ctx.stroke();
+      }
+      // 实心月牙（横向渐变：两端渐隐，中间高亮）
+      const grad = ctx.createLinearGradient(0, 0, 512, 0);
+      grad.addColorStop(0.0, "rgba(255,255,255,0)");
+      grad.addColorStop(0.1, "rgba(255,255,255,0.55)");
+      grad.addColorStop(0.32, "rgba(255,255,255,1)");
+      grad.addColorStop(0.68, "rgba(255,255,255,1)");
+      grad.addColorStop(0.9, "rgba(255,255,255,0.55)");
+      grad.addColorStop(1.0, "rgba(255,255,255,0)");
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOuter, a0, a1);
+      ctx.arc(cx, cy, rInner, a1, a0, true);
+      ctx.closePath();
+      ctx.fill();
+      // 外缘白热细线
+      ctx.strokeStyle = "rgba(255,255,255,0.98)";
+      ctx.lineWidth = 8;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(cx, cy, rOuter - 10, a0 + 0.05, a1 - 0.05);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rInner + 12, a0 + 0.12, a1 - 0.12);
+      ctx.stroke();
+      // 速度流线
+      for (let i = 0; i < 44; i++) {
+        const a = a0 + (a1 - a0) * ((i + Math.random() * 0.6) / 44);
+        const r1 = rOuter + 12 + Math.random() * 90;
+        const r2 = r1 + 20 + Math.random() * 70;
+        ctx.strokeStyle = "rgba(255,255,255," + (0.2 + Math.random() * 0.6).toFixed(2) + ")";
+        ctx.lineWidth = 2 + Math.random() * 5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+        ctx.stroke();
+      }
+    });
+  }
+
+  function starTex() {
+    return makeTex("star", 256, 256, (ctx) => {
+      ctx.globalCompositeOperation = "lighter";
+      const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+      g.addColorStop(0, "rgba(255,255,255,1)");
+      g.addColorStop(0.22, "rgba(255,255,255,0.85)");
+      g.addColorStop(0.5, "rgba(255,255,255,0.22)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 256, 256);
+      // 十字与斜向星芒
+      ctx.strokeStyle = "rgba(255,255,255,0.95)";
+      ctx.lineCap = "round";
+      for (const [ang, len, w] of [[0, 122, 7], [Math.PI / 2, 122, 7], [Math.PI / 4, 70, 4], [-Math.PI / 4, 70, 4]]) {
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(128 - Math.cos(ang) * len, 128 - Math.sin(ang) * len);
+        ctx.lineTo(128 + Math.cos(ang) * len, 128 + Math.sin(ang) * len);
+        ctx.stroke();
+      }
+    });
+  }
+
+  function ringTex() {
+    return makeTex("ring", 256, 256, (ctx) => {
+      ctx.globalCompositeOperation = "lighter";
+      const g = ctx.createRadialGradient(128, 128, 70, 128, 128, 124);
+      g.addColorStop(0, "rgba(255,255,255,0)");
+      g.addColorStop(0.55, "rgba(255,255,255,0.18)");
+      g.addColorStop(0.78, "rgba(255,255,255,1)");
+      g.addColorStop(0.92, "rgba(255,255,255,0.35)");
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(128, 128, 124, 0, Math.PI * 2);
+      ctx.fill();
+    });
+  }
+
+  function billboardPlane(tex, color, size) {
+    const K = window.__campusMobKit;
+    const mesh = new K.Mesh(quadGeo(1, 1), new K.Basic({
+      map: tex, color: color, side: K.DoubleSide, transparent: true, opacity: 1,
+      depthWrite: false, blending: 2,
+    }));
+    mesh.scale.set(size, size, 1);
+    mesh.renderOrder = 20;
+    return mesh;
+  }
+
+  function spawnSlashFx(yaw, combo, comboId) {
     const K = window.__campusMobKit;
     const root = ownRoot();
     if (!K || !root) return;
     const v = new K.Vector3();
     try { root.getWorldPosition(v); } catch (e) {}
-    const px = v.x, py = v.y + 0.95, pz = v.z;
-    const pivot = new K.Group();
-    pivot.position.set(px, py, pz);
-    pivot.rotation.y = yaw || 0;
-    pivot.rotation.x = -0.1;
-    K.scene.add(pivot);
-    const layers = [
-      { inner: 0.55, outer: 3.05, half: combo.half + 0.12, color: combo.color2, op: 0.5 },
-      { inner: 0.78, outer: combo.scale * 2.85, half: combo.half, color: combo.color, op: 0.95 },
-      { inner: 1.12, outer: combo.scale * 2.55, half: combo.half * 0.55, color: 0xffffff, op: 1.0 },
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const cx = v.x + fx * 1.75, cy = v.y + 1.0, cz = v.z + fz * 1.75;
+    const camQ = K.camera && K.camera.quaternion;
+    const PRESETS = [
+      { size: 3.5, rot0: 0.95, rot1: 0.15, spin: -1, dur: 300 },
+      { size: 3.4, rot0: -0.95, rot1: -0.15, spin: 1, dur: 300 },
+      { size: 4.6, rot0: Math.PI / 2 + 0.25, rot1: Math.PI / 2 - 0.35, spin: -1, dur: 360 },
     ];
-    const meshes = [];
-    for (const L of layers) {
-      const m = new K.Mesh(slashArcGeo(L.inner, L.outer, L.half, 24), new K.Basic({
-        color: L.color, side: K.DoubleSide, transparent: true, opacity: L.op, depthWrite: false,
-      }));
-      m.rotation.x = combo.tilt;
-      m.position.z = 0.3;
-      m.renderOrder = 7;
-      pivot.add(m);
-      meshes.push({ mesh: m, op: L.op });
-    }
-    // 弧缘火花
-    const sparks = [];
-    for (let i = 0; i < 9; i++) {
-      const a = (Math.random() * 2 - 1) * combo.half;
-      const r = 1.9 + Math.random() * 0.9;
-      const sp = new K.Mesh(quadGeo(0.07, 0.24), new K.Basic({
-        color: i % 2 ? 0xffffff : combo.color, side: K.DoubleSide, transparent: true, opacity: 0.95, depthWrite: false,
-      }));
-      sp.position.set(Math.sin(a) * r, Math.cos(a) * 0 + (Math.random() - 0.5) * 0.25, Math.cos(a) * r);
-      sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-      sp.renderOrder = 8;
-      pivot.add(sp);
-      sparks.push({
-        mesh: sp,
-        vx: Math.sin(a) * (1.2 + Math.random() * 1.6),
-        vy: 0.3 + Math.random() * 0.8,
-        vz: Math.cos(a) * (1.2 + Math.random() * 1.6),
+    const pre = PRESETS[comboId] || PRESETS[0];
+
+    // 月牙剑气（面向相机的 billboard，多层残影增强挥砍速度感）
+    const nowMs = performance.now();
+    const ghosts = comboId === 2 ? 4 : 3;
+    for (let k = 0; k < ghosts; k++) {
+      const pivot = new K.Group();
+      pivot.position.set(cx + fx * k * 0.25, cy, cz + fz * k * 0.25);
+      if (camQ && pivot.quaternion) pivot.quaternion.copy(camQ);
+      K.scene.add(pivot);
+      const sz = pre.size * (1 - k * 0.09);
+      const col = k === 0 ? combo.color : combo.color2;
+      const cres = billboardPlane(crescentTex(), col, sz);
+      cres.rotation.z = pre.rot0 - k * 0.08 * pre.spin;
+      if (comboId === 1) cres.scale.y = -sz;
+      pivot.add(cres);
+      const core = billboardPlane(crescentTex(), 0xffffff, sz * 0.7);
+      core.rotation.z = pre.rot0 - k * 0.08 * pre.spin;
+      if (comboId === 1) core.scale.y = -sz * 0.7;
+      core.position.z = 0.02;
+      pivot.add(core);
+      addEffect({
+        kind: "crescent", pivot: pivot,
+        meshes: [
+          { mesh: cres, size: sz, y: comboId === 1 ? -sz : sz, opMul: 0.82 * (1 - k * 0.28) },
+          { mesh: core, size: sz * 0.7, y: comboId === 1 ? -sz * 0.7 : sz * 0.7, opMul: 0.42 * (1 - k * 0.25) },
+        ],
+        born: nowMs + k * 42, dur: pre.dur - k * 26,
+        rot0: pre.rot0 - k * 0.08 * pre.spin, rot1: pre.rot1 - k * 0.08 * pre.spin,
+        dirX: fx, dirZ: fz, comboColor: combo.color,
       });
     }
-    addEffect({
-      kind: "slash", pivot: pivot, meshes: meshes, sparks: sparks, baseYaw: yaw || 0,
-      born: performance.now(), dur: 330, sweep: (comboIdx === 1 ? 1 : -1) * 0.45,
+
+    // 剑光一闪：星芒 + 柔光
+    const star = billboardPlane(starTex(), 0xffffff, 0.9);
+    star.position.set(cx, cy, cz);
+    if (camQ && star.quaternion) star.quaternion.copy(camQ);
+    K.scene.add(star);
+    addEffect({ kind: "star", mesh: star, born: nowMs, dur: 175, size0: 0.55, size1: pre.size * 0.92, rot: Math.random() * 0.6 });
+
+    // 地面剑气扇面（3D 纵深）
+    const fan = new K.Mesh(slashArcGeo(0.7, 3.2 * (comboId === 2 ? 1.14 : 1), combo.half + 0.1, 26), new K.Basic({
+      color: combo.color, side: K.DoubleSide, transparent: true, opacity: 0.5, depthWrite: false, blending: 2,
+    }));
+    fan.position.set(v.x, v.y + 0.18, v.z);
+    fan.rotation.y = yaw;
+    fan.rotation.x = -0.16;
+    fan.renderOrder = 6;
+    K.scene.add(fan);
+    addEffect({ kind: "fan", mesh: fan, born: performance.now(), dur: 340, baseYaw: yaw, sweep: (comboId === 1 ? 1 : -1) * 0.35 });
+
+    // 三连（回旋斩）：地面扩散光环
+    if (comboId === 2) {
+      const ring = billboardPlane(ringTex(), combo.color, 1.2);
+      const rp = new K.Group();
+      rp.position.set(v.x, v.y + 0.25, v.z);
+      rp.add(ring);
+      ring.rotation.x = -Math.PI / 2;
+      K.scene.add(rp);
+      addEffect({ kind: "groundring", pivot: rp, mesh: ring, born: performance.now(), dur: 420 });
+    }
+
+    // 弧缘火花（加色发光粒子）
+    for (let i = 0; i < 16; i++) {
+      const a = (Math.random() * 2 - 1) * combo.half;
+      const r = 1.4 + Math.random() * 1.6;
+      const sp = new K.Mesh(quadGeo(0.08, 0.32), new K.Basic({
+        color: i % 2 ? 0xffffff : combo.color, side: K.DoubleSide, transparent: true, opacity: 1, depthWrite: false, blending: 2,
+      }));
+      sp.position.set(v.x + Math.sin(a + yaw) * 0 + Math.sin(yaw + a) * r, v.y + 0.5 + Math.random() * 0.9, v.z + Math.cos(yaw + a) * r);
+      sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      sp.renderOrder = 21;
+      K.scene.add(sp);
+      const spd = 2.0 + Math.random() * 2.8;
+      addEffect({
+        kind: "particle", mesh: sp, born: performance.now(), dur: 420,
+        vx: Math.sin(yaw + a) * spd, vy: 0.5 + Math.random() * 1.6, vz: Math.cos(yaw + a) * spd,
+        rx: (Math.random() - 0.5) * 10, rz: (Math.random() - 0.5) * 10, fadePow: 1.2,
+      });
+    }
+  }
+
+  // ── 真实剑光拖尾：跟随剑尖扫过的轨迹生成发光丝带 ──
+  const TRAIL_MAX = 28;
+  let trail = null;
+  function stopTrail() {
+    if (!trail) return;
+    try {
+      const K = window.__campusMobKit;
+      if (trail.mesh.parent) trail.mesh.parent.remove(trail.mesh);
+      trail.geo.dispose();
+      trail.mat.dispose();
+    } catch (e) {}
+    trail = null;
+  }
+
+  function startTrail(comboId) {
+    stopTrail();
+    const K = window.__campusMobKit;
+    if (!K || !K.BufferGeo) return;
+    const posArr = new Float32Array(TRAIL_MAX * 2 * 3);
+    const colArr = new Float32Array(TRAIL_MAX * 2 * 3);
+    const geo = new K.BufferGeo();
+    geo.setAttribute("position", new K.F32(posArr, 3));
+    geo.setAttribute("color", new K.F32(colArr, 3));
+    const idx = [];
+    for (let i = 0; i < TRAIL_MAX - 1; i++) {
+      const b = i * 2;
+      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    }
+    geo.setIndex(idx);
+    const mat = new K.Basic({
+      vertexColors: true, side: K.DoubleSide, transparent: true, opacity: 1,
+      depthWrite: false, blending: 2,
     });
+    const mesh = new K.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 22;
+    K.scene.add(mesh);
+    trail = { mesh: mesh, geo: geo, mat: mat, posAttr: geo.attributes.position, colAttr: geo.attributes.color, samples: [], comboId: comboId };
+  }
+
+  function updateTrail(now) {
+    if (!trail) return false;
+    const K = window.__campusMobKit;
+    const LIFE = 210;
+    if (swingStart && swordGroup) {
+      const t = (now - swingStart) / SWING_MS;
+      if (t > 0.17 && t < 0.74) {
+        try {
+          swordGroup.updateWorldMatrix(true, false);
+          const vi = new K.Vector3(0, 0.14, 0);
+          const vo = new K.Vector3(0, 0.76, 0);
+          swordGroup.localToWorld(vi);
+          swordGroup.localToWorld(vo);
+          trail.samples.push({ ix: vi.x, iy: vi.y, iz: vi.z, ox: vo.x, oy: vo.y, oz: vo.z, t: now });
+        } catch (e) {}
+      }
+    }
+    while (trail.samples.length && now - trail.samples[0].t > LIFE) trail.samples.shift();
+    if (trail.samples.length > TRAIL_MAX) trail.samples.splice(0, trail.samples.length - TRAIL_MAX);
+    if (!trail.samples.length && !swingStart) {
+      stopTrail();
+      return false;
+    }
+    const posA = trail.posAttr.array;
+    const colA = trail.colAttr.array;
+    posA.fill(0);
+    colA.fill(0);
+    const combo = COMBOS[trail.comboId] || COMBOS[0];
+    const c1 = rgbOf(combo.color);
+    const c2 = rgbOf(combo.color2);
+    const n = trail.samples.length;
+    for (let i = 0; i < n; i++) {
+      const s = trail.samples[i];
+      const age = Math.max(0, Math.min(1, (now - s.t) / LIFE));
+      const fade = Math.pow(1 - age, 1.1);
+      const k = i * 6;
+      posA[k] = s.ix; posA[k + 1] = s.iy; posA[k + 2] = s.iz;
+      posA[k + 3] = s.ox; posA[k + 4] = s.oy; posA[k + 5] = s.oz;
+      const fi = 0.5 * fade;
+      colA[k] = c2[0] * fi; colA[k + 1] = c2[1] * fi; colA[k + 2] = c2[2] * fi;
+      const fo = fade;
+      colA[k + 3] = Math.min(1.6, c1[0] * 0.7 * fo + 0.5 * fo);
+      colA[k + 4] = Math.min(1.6, c1[1] * 0.7 * fo + 0.5 * fo);
+      colA[k + 5] = Math.min(1.6, c1[2] * 0.7 * fo + 0.5 * fo);
+    }
+    trail.posAttr.needsUpdate = true;
+    trail.colAttr.needsUpdate = true;
+    return true;
   }
 
   function spawnHitBurst() {
@@ -515,21 +781,34 @@
     const yaw = root.rotation.y || 0;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     const cx = v.x + fx * 1.85, cy = v.y + 0.95, cz = v.z + fz * 1.85;
-    for (let i = 0; i < 12; i++) {
-      const sp = new K.Mesh(quadGeo(0.085, 0.26), new K.Basic({
-        color: i % 3 === 0 ? 0xfff3b0 : (i % 3 === 1 ? 0xaef4ff : 0xffffff),
-        side: K.DoubleSide, transparent: true, opacity: 0.95, depthWrite: false,
+    const camQ = K.camera && K.camera.quaternion;
+    // 命中星芒 + 冲击波环
+    const star = billboardPlane(starTex(), 0xfff6c2, 0.7);
+    star.position.set(cx, cy, cz);
+    if (camQ && star.quaternion) star.quaternion.copy(camQ);
+    K.scene.add(star);
+    addEffect({ kind: "star", mesh: star, born: performance.now(), dur: 240, size0: 0.7, size1: 3.4, rot: 0.4 });
+    const ring = billboardPlane(ringTex(), 0xaef4ff, 0.8);
+    ring.position.set(cx, cy, cz);
+    if (camQ && ring.quaternion) ring.quaternion.copy(camQ);
+    K.scene.add(ring);
+    addEffect({ kind: "ring", mesh: ring, born: performance.now(), dur: 340, size0: 0.8, size1: 3.6 });
+    // 火花
+    for (let i = 0; i < 22; i++) {
+      const sp = new K.Mesh(quadGeo(0.09, 0.3), new K.Basic({
+        color: i % 3 === 0 ? 0xfff3b0 : (i % 3 === 1 ? 0x8fe8ff : 0xffffff),
+        side: K.DoubleSide, transparent: true, opacity: 1, depthWrite: false, blending: 2,
       }));
       sp.position.set(cx + (Math.random() - 0.5) * 0.5, cy + (Math.random() - 0.5) * 0.6, cz + (Math.random() - 0.5) * 0.5);
       sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-      sp.renderOrder = 8;
+      sp.renderOrder = 22;
       K.scene.add(sp);
       const ang = Math.random() * Math.PI * 2;
-      const spd = 1.8 + Math.random() * 2.4;
+      const spd = 2.4 + Math.random() * 3.4;
       addEffect({
-        kind: "particle", mesh: sp, born: performance.now(), dur: 300,
-        vx: Math.cos(ang) * spd, vy: 0.6 + Math.random() * 1.8, vz: Math.sin(ang) * spd,
-        rx: (Math.random() - 0.5) * 12, rz: (Math.random() - 0.5) * 12,
+        kind: "particle", mesh: sp, born: performance.now(), dur: 380,
+        vx: Math.cos(ang) * spd, vy: 0.8 + Math.random() * 2.4, vz: Math.sin(ang) * spd,
+        rx: (Math.random() - 0.5) * 14, rz: (Math.random() - 0.5) * 14, fadePow: 1.2,
       });
     }
   }
@@ -547,31 +826,47 @@
     const back = 0.2 + Math.random() * 0.6;
     const h = 0.35 + Math.random() * 0.85;
     const m = new K.Mesh(quadGeo(0.06, 0.5), new K.Basic({
-      color: 0xd6f6ff, side: K.DoubleSide, transparent: true, opacity: 0.7, depthWrite: false,
+      color: 0xd6f6ff, side: K.DoubleSide, transparent: true, opacity: 0.8, depthWrite: false, blending: 2,
     }));
     m.position.set(v.x + rx * side - fx * back, v.y + h, v.z + rz * side - fz * back);
     m.rotation.set(0.2, yaw + Math.PI / 2, 0.35);
-    m.renderOrder = 8;
+    m.renderOrder = 21;
     K.scene.add(m);
     addEffect({
       kind: "particle", mesh: m, born: performance.now(), dur: 300,
-      vx: -fx * 2.2, vy: -0.4, vz: -fz * 2.2, rx: 0, rz: 0,
+      vx: -fx * 2.2, vy: -0.4, vz: -fz * 2.2, rx: 0, rz: 0, fadePow: 1,
     });
+  }
+
+  function disposeMeshTree(obj) {
+    try {
+      obj.traverse && obj.traverse((o) => {
+        if (o.isMesh) {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) o.material.dispose();
+        }
+      });
+    } catch (e) {}
   }
 
   function updateEffects(now, dt) {
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
       const p = (now - e.born) / e.dur;
+      if (p < 0) continue;
       if (p >= 1) {
         try {
           if (e.kind === "slash") {
             if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
             for (const it of e.meshes) { it.mesh.geometry.dispose(); it.mesh.material.dispose(); }
             for (const s of e.sparks) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
+          } else if (e.kind === "crescent" || e.kind === "groundring") {
+            if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
+            disposeMeshTree(e.pivot);
           } else {
             if (e.mesh.parent) e.mesh.parent.remove(e.mesh);
-            e.mesh.geometry.dispose(); e.mesh.material.dispose();
+            if (e.mesh.geometry) e.mesh.geometry.dispose();
+            if (e.mesh.material) e.mesh.material.dispose();
           }
         } catch (err) {}
         effects.splice(i, 1);
@@ -590,6 +885,41 @@
           s.vy -= 2.0 * dt;
           s.mesh.material.opacity = 0.95 * (1 - p);
         }
+      } else if (e.kind === "crescent") {
+        const K2 = window.__campusMobKit;
+        if (K2 && K2.camera && e.pivot.quaternion) e.pivot.quaternion.copy(K2.camera.quaternion);
+        const ease = 1 - Math.pow(1 - p, 2);
+        const sc = 0.66 + ease * 0.66;
+        e.pivot.position.x += e.dirX * 2.0 * dt;
+        e.pivot.position.z += e.dirZ * 2.0 * dt;
+        e.pivot.scale.set(sc, sc, 1);
+        const rot = e.rot0 + (e.rot1 - e.rot0) * ease;
+        const grow = p < 0.18 ? 0.7 + (p / 0.18) * 0.45 : 1.15 - 0.15 * (p - 0.18) / 0.82;
+        const fade = p < 0.18 ? p / 0.18 : Math.pow(1 - (p - 0.18) / 0.82, 1.15);
+        for (const it of e.meshes) {
+          it.mesh.rotation.z = rot;
+          it.mesh.scale.set(it.size * grow, it.y * grow, 1);
+          it.mesh.material.opacity = Math.max(0, Math.min(1, fade * (it.opMul || 1)));
+        }
+      } else if (e.kind === "star") {
+        const ease = 1 - Math.pow(1 - p, 3);
+        const s = e.size0 + (e.size1 - e.size0) * ease;
+        e.mesh.scale.set(s, s, 1);
+        e.mesh.rotation.z += (e.rot || 0) * dt * 4;
+        e.mesh.material.opacity = Math.pow(1 - p, 1.4);
+      } else if (e.kind === "ring") {
+        const s = e.size0 + (e.size1 - e.size0) * (1 - Math.pow(1 - p, 2));
+        e.mesh.scale.set(s, s, 1);
+        e.mesh.material.opacity = Math.pow(1 - p, 1.2);
+      } else if (e.kind === "groundring") {
+        const s = 1.0 + p * 3.4;
+        e.mesh.scale.set(s, s, 1);
+        e.mesh.material.opacity = Math.pow(1 - p, 1.3) * 0.95;
+      } else if (e.kind === "fan") {
+        e.mesh.rotation.y = e.baseYaw + e.sweep * p;
+        const s = 0.8 + p * 0.5;
+        e.mesh.scale.set(s, 1, s);
+        e.mesh.material.opacity = 0.5 * Math.pow(1 - p, 1.15);
       } else {
         e.mesh.position.x += e.vx * dt;
         e.mesh.position.y += e.vy * dt;
@@ -597,7 +927,7 @@
         e.vy -= 4.5 * dt;
         if (e.rx) e.mesh.rotation.x += e.rx * dt;
         if (e.rz) e.mesh.rotation.z += e.rz * dt;
-        e.mesh.material.opacity = 0.9 * (1 - p);
+        e.mesh.material.opacity = Math.pow(1 - p, e.fadePow || 1);
       }
     }
   }
@@ -685,8 +1015,10 @@
     else comboIdx = (comboIdx + 1) % COMBOS.length;
     comboAt = now;
     swingStart = now;
-    spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
+    spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx], comboIdx);
+    startTrail(comboIdx);
     playWhoosh(1 + comboIdx * 0.12);
+    try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
     try {
       const n = ensureNet();
       if (n) n.send(JSON.stringify(["sword"]));
@@ -857,6 +1189,7 @@
       swingInfo = swingPose(now);
       active = true;
     }
+    if (updateTrail(now)) active = true;
     if (effects.length) {
       updateEffects(now, dt);
       active = true;
