@@ -595,7 +595,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
 <div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
-<script defer src="defense-lobby.js"></script>
+<script defer src="defense-cast.js"></script><script defer src="defense-brief.js"></script><script defer src="defense-lobby.js"></script>
 <script defer src="touch-camera.js"></script>
 <script defer src="keybindings.js"></script>
 <script defer src="desktop-controls.js"></script>
@@ -673,7 +673,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-art.js"></script><script defer src="defense-map.js"></script><script defer src="defense-ui.js"></script><script defer src="defense-store.js"></script><script defer src="defense.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-art.js"></script><script defer src="defense-map.js"></script><script defer src="defense-ui.js"></script><script defer src="defense-store.js"></script><script defer src="defense-interact.js"></script><script defer src="defense-decals.js"></script><script defer src="defense.js"></script><script defer src="defense-menu.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -829,13 +829,13 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   window.__campusDisclaimerOpen=function(){return open;};
 })();
 </script>
-<div id="roomOrientation" hidden>校园守晶仅支持电脑横屏，请将窗口调整为横向。</div>
+<div id="roomOrientation" hidden>守护高三楼仅支持电脑横屏，请将窗口调整为横向。</div>
 <div id="modeSelectModal" role="dialog" aria-modal="true" aria-labelledby="modeTitle" hidden>
   <div class="mode-card">
     <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>守晶新增六路进攻、15 种工事和 8 把枪。B 打开商店，测试期间补给无限。按住右键精瞄，滚轮或 Q 切换武器，G 立即开波。</span>
+      <span>2126 年，守住三拱内院。B 购买装备，右键精瞄，G 开始倒计时或跳过。瞄准工事可升级、移动和拆除，双按 Esc 打开菜单。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
@@ -846,20 +846,21 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
       <span class="mode-desc">挥剑抵挡追来的小姜诗，击败它们赢取积分。支持组队。</span>
     </button>
     <button class="mode-opt" type="button" data-room="2">
-      <span class="mode-opt-head"><b>校园守晶</b><em class="mode-new-tag">NEW</em><span class="mode-online" data-online="2"></span></span>
+      <span class="mode-opt-head"><b>守护高三楼</b><em class="mode-new-tag mode-hot">火热 · 推荐</em><span class="mode-online" data-online="2"></span></span>
       <span class="mode-desc">电脑横屏 · 1–6 人合作塔防 · 组队守三路，每五波迎战巢母。</span>
     </button>
     <button id="modeEnter" type="button">进入游戏</button>
   </div>
   <section id="defenseLobby" hidden aria-labelledby="lobbyTitle">
-    <header><button id="roomBack" type="button">‹ 返回</button><h2 id="lobbyTitle">守晶房间</h2><button id="roomRefresh" type="button">刷新</button></header>
+    <header><button id="roomBack" type="button">‹ 返回</button><h2 id="lobbyTitle">守护高三楼</h2><button id="roomRefresh" type="button">刷新</button></header>
     <form id="roomCreate">
       <input id="roomName" type="text" maxlength="14" autocomplete="off" aria-label="房间名称" placeholder="房间名称（可选）">
+      <label class="access"><input id="roomPublic" type="checkbox" autocomplete="off">允许他人加入</label>
       <button type="submit">创建并进入</button>
     </form>
     <p id="roomMessage" role="status" aria-live="polite"></p>
-    <div id="roomList" aria-label="公开房间"></div>
-    <footer>每房最多 6 人 · 全员离开后暂停，保留 10 分钟</footer>
+    <div id="roomList" aria-label="行动房间"></div>
+    <footer>默认私有 · 每房最多 6 人 · 双按 Esc 管理房间 · 空房保留 10 分钟</footer>
   </section>
 </div>
 <style>
@@ -900,6 +901,12 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #defenseLobby .roomRow.invite{border-color:#00685e;background:#e7f7f1}
 #campusLive #roomActions{margin-top:9px;font-size:12px;order:5}
 #campusLive #roomActions button{padding:6px 9px;white-space:nowrap}
+#modeSelectModal .mode-opt .mode-hot{display:inline-flex;background:linear-gradient(110deg,#c42e1b,#e75820);color:white;align-items:center;padding:4px 7px;border-radius:6px}
+#modeSelectModal .mode-hot:before{content:"";display:inline-block;width:10px;height:13px;margin-right:4px;background:#ffeb9b;clip-path:polygon(42% 0,83% 38%,92% 23%,100% 66%,84% 91%,52% 100%,18% 92%,0 60%,11% 32%,36% 54%,50% 31%)}
+#roomCreate .access{cursor:pointer;display:flex;align-items:center;white-space:nowrap;gap:3px;font-size:13px}
+#roomPublic{accent-color:#007463;width:16px;height:16px}
+#defenseLobby #roomName{width:100px;min-width:0}
+#defenseLobby .roomRow:has([disabled]){background:#eef3f4}
 body.mode-defense #campusLive #look .bottom{display:none}
 @media(max-height:520px){#defenseLobby{padding:12px 16px;gap:8px;width:min(94vw,610px)}#defenseLobby button{padding:8px 12px}}
 #modeSelectModal #modeEnter{align-self:stretch;border:0;border-radius:10px;padding:12px 16px;background:#00685e;color:#fff;font:700 16px/1.2 inherit;cursor:pointer}

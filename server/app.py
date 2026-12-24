@@ -88,6 +88,7 @@ def _new_admin_config() -> dict[str, Any]:
         "npcCount": 0,
         "npcWeights": dict(NPC_DEFAULT_WEIGHTS),
         "teamMax": TEAM_MAX_DEFAULT,
+        "defenseMaxRooms": DEFENSE_MAX_ROOMS,
         "zombieConfig": dict(ZOMBIE_DEFAULT_CONFIG),
     }
 
@@ -330,8 +331,28 @@ ROOM_JIANGSHI_ID = 1
 USER_ROOMS_ENABLED = False  # 用户自建房：架构已预留，本期不开放入口
 ROOM_IDLE_DESTROY_S = 600.0
 DEFENSE_SEAT_S = 180.0  # 选择房间后预留下载地图的时间
-DEFENSE_MAX_ROOMS = 64
+DEFENSE_MAX_ROOMS = 5
+DEFENSE_ROOM_LIMIT = 64
+DEFENSE_OWNER_GRACE_S = 30.0
 DEFENSE_CAPACITY = 6
+
+
+def _defense_guest(request: web.Request, response: web.StreamResponse | None = None) -> str:
+    # A player id only lasts for a socket. The browser keeps the guest identity
+    # across reloads, without publishing it in player lists or invitation URLs.
+    cookie = "campus_guest_test" if _server_env() == "test" else "campus_guest"
+    value = request.cookies.get(cookie, "")
+    if re.fullmatch(r"[a-f0-9]{48}", value):
+        return value
+    if response is None:
+        return ""
+    value = secrets.token_hex(24)
+    response.set_cookie(cookie, value, path="/", httponly=True, samesite="Lax", secure=request.secure)
+    return value
+
+
+def _valid_room_limit(value: Any) -> bool:
+    return type(value) is int and 1 <= value <= DEFENSE_ROOM_LIMIT
 
 # ── 姜诗模式（清代小僵尸）──
 ZOMBIE_ID_BASE = 64000
@@ -734,6 +755,7 @@ class Player:
     hp: int = 100
     mode_stats: dict[str, Any] = field(default_factory=dict)
     last_room_create: float = -5.0
+    guest: str = field(default_factory=lambda: secrets.token_hex(24), repr=False)
 
     def position(self) -> list[float] | None:
         if self.x is None or self.y is None or self.z is None:
@@ -787,7 +809,11 @@ class Room:
         self.system = system
         self.owner_id = owner_id
         self.owner_name = owner_name
-        self.visibility = "public"
+        self.visibility = "private" if mode_id == "defense" else "public"
+        self.owner_guest = ""
+        self.owner_deadline: float | None = None
+        self.kicked_until: dict[str, float] = {}
+        self.last_members = None
         self.password_hash: str | None = None
         self.max_players = MAX_PLAYERS
         self.created_at = time.time()
@@ -867,8 +893,12 @@ class DefenseMode(defense.Defense, GameMode):
     walkable = staticmethod(_nav_walkable)
 
     async def on_leave(self, hub: "CampusHub", room: Room, player: "Player") -> None:
+        if room.owner_id == player.id:
+            room.owner_id = None
+            room.owner_deadline = time.monotonic() + DEFENSE_OWNER_GRACE_S
         if not hub._room_players(room.id):
             room.empty_since = time.monotonic()
+            room.last_members = None
 
 
 class CampusHub:
@@ -1494,6 +1524,8 @@ class CampusHub:
                 cfg.setdefault("npcCount", 0)
                 cfg["npcWeights"] = _normalize_npc_weights(cfg.get("npcWeights")) or dict(NPC_DEFAULT_WEIGHTS)
                 cfg["teamMax"] = _normalize_team_max(cfg.get("teamMax")) or TEAM_MAX_DEFAULT
+                if not _valid_room_limit(cfg.get("defenseMaxRooms")):
+                    cfg["defenseMaxRooms"] = DEFENSE_MAX_ROOMS
                 cfg["zombieConfig"] = _normalize_zombie_config(cfg.get("zombieConfig")) or dict(ZOMBIE_DEFAULT_CONFIG)
                 return cfg
         except Exception:
@@ -1563,6 +1595,7 @@ class CampusHub:
             "npcMax": NPC_MAX,
             "npcWeights": self.admin_config.get("npcWeights") or dict(NPC_DEFAULT_WEIGHTS),
             "teamMax": self._team_max(),
+            "defenseMaxRooms": self._defense_max_rooms(),
             "zombieConfig": self._zombie_config(),
         })
 
@@ -1738,6 +1771,24 @@ class CampusHub:
         self._save_admin_config(teamMax=val)
         log("admin teamMax: %s", val)
         return web.json_response({"ok": True, "teamMax": val})
+
+    def _defense_max_rooms(self) -> int:
+        return self.admin_config.get("defenseMaxRooms", DEFENSE_MAX_ROOMS)
+
+    async def api_admin_defense_max_rooms(self, request: web.Request) -> web.Response:
+        _, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        value = body.get("defenseMaxRooms") if isinstance(body, dict) else None
+        if not _valid_room_limit(value):
+            return web.json_response({"ok": False, "error": "invalid_range"}, status=400)
+        # Lowering the cap only limits creation. Never destroy a running room.
+        self._save_admin_config(defenseMaxRooms=value)
+        return web.json_response({"ok": True, "defenseMaxRooms": value})
 
     async def api_teams(self, request: web.Request) -> web.Response:
         max_n = self._team_max()
@@ -2916,6 +2967,9 @@ class CampusHub:
                 async with self.lock:
                     if now >= next_gc:
                         self._expire_defense_rooms_locked(now)
+                        for room in self.rooms.values():
+                            if room.owner_deadline is not None and now >= room.owner_deadline:
+                                await self._defense_members_locked(room)
                         next_gc = now + 1.0
                     for room in list(self.rooms.values()):
                         mode = self._mode_of_room(room)
@@ -3285,6 +3339,8 @@ class CampusHub:
             payload = compact_json(["list", entries, room.max_players])
             for player in players:
                 await self._send_text(player.ws, payload)
+            if room.mode_id == DefenseMode.id:
+                await self._defense_members_locked(room, players)
 
     async def send_snapshots(self, target: Player) -> None:
         """Give a newly joined client the most recent position of everyone else in the same room."""
@@ -3481,9 +3537,8 @@ class CampusHub:
             )
 
     async def _leave_live_locked(self, player: Player) -> None:
-        removed = self.clients.pop(player.ws, None)
-        if not player.joined and removed is None:
-            return
+        # Keep a live socket registered in the lobby. It may join another room
+        # using the same ID, which must not be reallocated to a new connection.
         if player.joined:
             log("live leave id=%s name=%s", player.id, player.name)
             rid = player.room_id
@@ -3518,18 +3573,19 @@ class CampusHub:
 
     async def handle_live(self, request: web.Request, unified: bool = False) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(heartbeat=20, max_msg_size=8192)
+        guest = _defense_guest(request, ws)
         await ws.prepare(request)
 
         async with self.lock:
             joined_count = len(self._joined_players(self))
             # 所有现有房间满座时，仍需允许在尚未加入的连接上新建守晶房。
             if (joined_count >= sum(r.max_players for r in self.rooms.values())
-                    and sum(r.mode_id == DefenseMode.id for r in self.rooms.values()) >= DEFENSE_MAX_ROOMS):
+                    and sum(r.mode_id == DefenseMode.id for r in self.rooms.values()) >= self._defense_max_rooms()):
                 await ws.close(code=4013, message=b"full")
                 return ws
             if unified:
                 self.fun_listeners.add(ws)
-            player = Player(ws=ws, id=self._new_id())
+            player = Player(ws=ws, id=self._new_id(), guest=guest)
             self.clients[ws] = player
             await self._send_text(ws, compact_json(["self", player.id]))
         log("live connected (pending) id=%s from=%s", player.id, request.remote)
@@ -3597,7 +3653,12 @@ class CampusHub:
 
         if command == "room_list":
             async with self.lock:
-                await self._send_text(player.ws, compact_json(["room_list", self._rooms_list_payload()]))
+                await self._send_text(player.ws, compact_json(["room_list", self._rooms_list_payload(player.guest)]))
+            return
+
+        if command in ("room_visibility", "room_kick"):
+            async with self.lock:
+                await self._manage_defense_locked(player, data)
             return
 
         if command in ("room_create", "room_join", "room_leave"):
@@ -3632,8 +3693,9 @@ class CampusHub:
                 if room is None:
                     await self._send_text(player.ws, compact_json(["error", "bad_room"]))
                     return
-                if self._room_full(room, player):
-                    await self._send_text(player.ws, compact_json(["error", "full"]))
+                error = self._join_error(room, player)
+                if error:
+                    await self._send_text(player.ws, compact_json(["error", error]))
                     return
                 self._cancel_reservation_locked(player.ws)
                 room.empty_since = None
@@ -3659,9 +3721,8 @@ class CampusHub:
                 await self._send_text(player.ws, compact_json(["self", player.id]))
                 info = ["room_info", room.id, mode.id, mode.name, room.max_players]
                 if mode.id == DefenseMode.id:
-                    if not room.owner_name or room.owner_id == player.id:
-                        room.owner_name = player.name
-                    info.append(room.name)
+                    self._update_owner(room, self._room_players(room.id))
+                    info.extend([room.name, room.visibility, room.owner_id])
                 await self._send_text(player.ws, compact_json(info))
                 if self._coin_sync_name_locked(player):
                     await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
@@ -4881,6 +4942,12 @@ class CampusHub:
             for ws, deadline in list(room.reservations.items()):
                 if ws.closed or deadline <= now:
                     del room.reservations[ws]
+                    player = self.clients.get(ws)
+                    if player and room.owner_id == player.id:
+                        room.owner_id = None
+            for guest, deadline in list(room.kicked_until.items()):
+                if deadline <= now:
+                    del room.kicked_until[guest]
             if (room.empty_since is not None and not room.reservations
                     and now - room.empty_since >= ROOM_IDLE_DESTROY_S):
                 del self.rooms[room.id]
@@ -4888,18 +4955,100 @@ class CampusHub:
 
     def _cancel_reservation_locked(self, ws: web.WebSocketResponse) -> None:
         for room in self.rooms.values():
-            room.reservations.pop(ws, None)
+            if room.reservations.pop(ws, None) is None:
+                continue
+            player = self.clients.get(ws)
+            if player and room.owner_id == player.id and room.owner_guest == player.guest:
+                # The original host abandoned map loading. A new connection
+                # from the same browser can reclaim the room during the grace.
+                room.owner_id = None
+                room.owner_deadline = time.monotonic() + DEFENSE_OWNER_GRACE_S
 
-    def _room_full(self, room: Room, player: Player) -> bool:
-        return (len(self._room_players(room.id)) + len(room.reservations)
-                - int(player.ws in room.reservations) >= room.max_players)
+    @staticmethod
+    def _update_owner(room: Room, players: list[Player]) -> None:
+        if not players:
+            return
+        owner = next((p for p in players if p.guest == room.owner_guest and p.id == room.owner_id), None)
+        if owner is None:
+            owner = next((p for p in players if p.guest == room.owner_guest), None)
+        if owner is None:
+            if room.owner_deadline is None or time.monotonic() < room.owner_deadline:
+                return
+            owner = players[0]
+        room.owner_id, room.owner_name = owner.id, owner.name
+        room.owner_guest = owner.guest
+        room.owner_deadline = None
+
+    async def _defense_members_locked(self, room: Room, players: list[Player] | None = None) -> None:
+        if players is None:
+            players = self._room_players(room.id)
+        self._update_owner(room, players)
+        # Entity spawns also refresh the roster. Do not send member controls
+        # again unless the people, owner, names or visibility really changed.
+        members = [(p.id, p.name) for p in players]
+        state = (room.visibility, room.owner_id, members)
+        if state == room.last_members:
+            return
+        room.last_members = state
+        event = compact_json(["room_members", room.id, *state])
+        for member in players:
+            await self._send_text(member.ws, event)
+
+    async def _manage_defense_locked(self, player: Player, data: list[Any]) -> None:
+        room = self._room_of(player)
+        if (not player.joined or room.mode_id != DefenseMode.id
+                or room.owner_id != player.id or room.owner_guest != player.guest):
+            await self._send_text(player.ws, compact_json(["room_error", "not_owner"]))
+            return
+        value = data[1] if len(data) == 2 else None
+        if data[0] == "room_visibility":
+            if type(value) is not bool:
+                await self._send_text(player.ws, compact_json(["room_error", "invalid_visibility"]))
+                return
+            room.visibility = "public" if value else "private"
+            room.last_members = None
+            if not value:
+                # Existing members may keep playing, but stale reservations
+                # cannot admit anyone through a previously public listing.
+                room.reservations.clear()
+            await self._defense_members_locked(room)
+            return
+        target = next((p for p in self._room_players(room.id) if p.id == value), None)
+        if type(value) is not int or target is None or target is player:
+            await self._send_text(player.ws, compact_json(["room_error", "invalid_target"]))
+            return
+        # Suppress immediate automatic reconnection to this room only.
+        if target.guest != room.owner_guest:
+            room.kicked_until[target.guest] = time.monotonic() + 30
+        await self._leave_live_locked(target)
+        await self._send_text(target.ws, compact_json(["room_kicked", room.id]))
+
+    def _join_error(self, room: Room, player: Player) -> str | None:
+        if player.joined and player.room_id == room.id:
+            return None
+        # Admission and direct join must agree, even if privacy changed while
+        # downloading the world. Hold a disconnected host's seat for reconnect.
+        held = 0
+        if room.mode_id == DefenseMode.id:
+            owner = room.owner_guest == player.guest
+            if room.kicked_until.get(player.guest, 0) > time.monotonic():
+                return "kicked"
+            if not owner and room.visibility != "public":
+                return "private"
+            if not owner and room.owner_id is None and (room.owner_deadline or 0) > time.monotonic():
+                held = 1
+        taken = len(self._room_players(room.id)) + len(room.reservations) - int(player.ws in room.reservations)
+        return "full" if taken + held >= room.max_players else None
 
     async def _defense_lobby_locked(self, player: Player, data: list[Any]) -> bool:
         """守晶独立建房。预留席位仅绑定当前连接，不会提前让角色入场或推进波次。"""
         now = time.monotonic()
         command = data[0]
         self._expire_defense_rooms_locked(now)
-        if command == "room_create" and len(data) == 3 and data[2] == DefenseMode.id:
+        if command == "room_create" and len(data) >= 3 and data[2] == DefenseMode.id:
+            if len(data) > 4 or (len(data) == 4 and type(data[3]) is not bool):
+                await self._send_text(player.ws, compact_json(["room_error", "invalid_visibility"]))
+                return True
             name = data[1].strip() if isinstance(data[1], str) else None
             if name is None or (name and not self._valid_name(name)):
                 await self._send_text(player.ws, compact_json(["room_error", "invalid_name"]))
@@ -4907,14 +5056,18 @@ class CampusHub:
             if now - player.last_room_create < 2:
                 await self._send_text(player.ws, compact_json(["room_error", "slow"]))
                 return True
-            if sum(r.mode_id == DefenseMode.id for r in self.rooms.values()) >= DEFENSE_MAX_ROOMS:
+            if sum(r.mode_id == DefenseMode.id for r in self.rooms.values()) >= self._defense_max_rooms():
                 await self._send_text(player.ws, compact_json(["room_error", "limit"]))
                 return True
             rid = 100000 + secrets.randbelow(900000)
             while rid in self.rooms:
                 rid = 100000 + secrets.randbelow(900000)
-            room = Room(rid, name or f"守晶小队 {rid}", DefenseMode.id, system=False,
+            room = Room(rid, name or f"守护高三楼 {rid}", DefenseMode.id, system=False,
                         owner_id=player.id, owner_name=player.name)
+            room.owner_guest = player.guest
+            room.owner_deadline = now + DEFENSE_SEAT_S
+            if len(data) == 4 and data[3]:
+                room.visibility = "public"
             room.max_players = DEFENSE_CAPACITY
             room.unlimited = True  # Playtest economy for newly created defense rooms.
             room.empty_since = now
@@ -4927,8 +5080,9 @@ class CampusHub:
             if room is None or room.mode_id != DefenseMode.id:
                 await self._send_text(player.ws, compact_json(["room_error", "not_found"]))
                 return True
-            if (not player.joined or player.room_id != room.id) and self._room_full(room, player):
-                await self._send_text(player.ws, compact_json(["room_error", "full"]))
+            error = self._join_error(room, player)
+            if error:
+                await self._send_text(player.ws, compact_json(["room_error", error]))
                 return True
             event = ["room_hint", room.id]
         else:
@@ -4936,10 +5090,14 @@ class CampusHub:
         self._cancel_reservation_locked(player.ws)
         if not player.joined or player.room_id != room.id:
             room.reservations[player.ws] = now + DEFENSE_SEAT_S
+            if room.owner_guest == player.guest and room.owner_deadline is not None:
+                # The returning host may still need time to download the world.
+                room.owner_id = player.id
+                room.owner_deadline = room.reservations[player.ws]
         await self._send_text(player.ws, compact_json(event))
         return True
 
-    def _room_info_payload(self, room: Room) -> dict[str, Any]:
+    def _room_info_payload(self, room: Room, guest: str = "") -> dict[str, Any]:
         mode = self._mode_of_room(room)
         return {
             "id": room.id,
@@ -4953,11 +5111,13 @@ class CampusHub:
             "system": room.system,
             "visibility": room.visibility,
             "owner": room.owner_name,
+            "ownerId": room.owner_id,
+            "isOwner": bool(guest and guest == room.owner_guest),
             "info": mode.info(self, room),
         }
 
-    def _rooms_list_payload(self) -> list[dict[str, Any]]:
-        return [self._room_info_payload(room) for room in self.rooms.values()]
+    def _rooms_list_payload(self, guest: str = "") -> list[dict[str, Any]]:
+        return [self._room_info_payload(room, guest) for room in self.rooms.values()]
 
     async def api_rooms(self, request: web.Request) -> web.Response:
         async with self.lock:
@@ -4965,8 +5125,9 @@ class CampusHub:
                 "ok": True,
                 "roomsEnabled": USER_ROOMS_ENABLED,
                 "defenseRoomsEnabled": True,
-                "rooms": self._rooms_list_payload(),
-            })
+                "defenseMaxRooms": self._defense_max_rooms(),
+                "rooms": self._rooms_list_payload(_defense_guest(request)),
+            }, headers={"Cache-Control": "private, no-store"})
 
     async def _handle_room_command(self, player: Player, data: list[Any]) -> None:
         """用户自建房指令（架构预留，受 USER_ROOMS_ENABLED 开关控制）。"""
@@ -5027,8 +5188,10 @@ class CampusHub:
             )
 
 
-async def index(_: web.Request) -> web.StreamResponse:
-    return web.FileResponse(SITE_DIR / "index.html", headers={"Cache-Control": "no-store"})
+async def index(request: web.Request) -> web.StreamResponse:
+    response = web.FileResponse(SITE_DIR / "index.html", headers={"Cache-Control": "no-store"})
+    _defense_guest(request, response)
+    return response
 
 
 async def admin_page(_: web.Request) -> web.StreamResponse:
@@ -5155,6 +5318,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/admin/npc", hub.api_admin_npc)
     app.router.add_post("/api/admin/npc-weights", hub.api_admin_npc_weights)
     app.router.add_post("/api/admin/team-max", hub.api_admin_team_max)
+    app.router.add_post("/api/admin/defense-max-rooms", hub.api_admin_defense_max_rooms)
     app.router.add_post("/api/admin/zombie-config", hub.api_admin_zombie_config)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)

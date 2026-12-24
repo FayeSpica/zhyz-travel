@@ -758,7 +758,7 @@
     return x >= c.x0 - pad && x <= c.x1 + pad && z >= c.z0 - pad && z <= c.z1 + pad;
   }
   function checkHoopProximity() {
-    if (window.__campusRoom?.modeId === "jiangshi" ||
+    if (window.__defense?.active || window.__campusRoomId >= 100000 || window.__campusRoom?.modeId === "jiangshi" ||
         (!window.__campusRoom && window.__campusRoomId === 1)) {
       if (inCourt) document.getElementById("bb-hoop-hint")?.remove();
       inCourt = false;

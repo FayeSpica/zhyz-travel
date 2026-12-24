@@ -66,6 +66,10 @@ MAX_TOWERS = 36
 WAVES = (9, 13, 17, 21, 26)
 MAX_LIVE = 28
 BOSS_INTERVAL = 5
+COUNTDOWN_SECONDS = 10
+BREAK_SECONDS = 15
+WAIT_PHASES = ("break", "countdown")
+TOWER_REPLIES = {"df_build": "df_built", "df_remove": "df_removed", "df_relocate": "df_relocated"}
 
 
 def wave_size(wave):
@@ -124,6 +128,8 @@ def fresh(room):
         "spawn": 0.0,
         "serial": 0,
         "towers": {},
+        # Keep stale requests from a previous match from targeting a new tower.
+        "next_tower": room.mode_state.get("next_tower", 0),
         "shots": [],
         "sync": 0.0,
         "clock": 0.0,
@@ -134,6 +140,7 @@ def status(room, include_towers=True):
     s = room.mode_state
     alive = [z for z in room.zombies if not z.get("dead")]
     lead = min(alive, key=remaining, default=None)
+    route_wave = s["wave"] + (s["phase"] == "ready" or s["phase"] in WAIT_PHASES)
     payload = {
         "phase": s["phase"],
         "wave": s["wave"],
@@ -144,8 +151,8 @@ def status(room, include_towers=True):
         "wait": math.ceil(s["wait"]),
         "distance": round(remaining(lead) / UNIT) if lead else None,
         "lane": lead["lane"] % 3 if lead else None,
-        "routes": active_routes(s["wave"] + (s["phase"] in ("ready", "break"))),
-        "nextRoutes": active_routes(s["wave"] + (s["phase"] in ("ready", "break")) + 1),
+        "routes": active_routes(route_wave),
+        "nextRoutes": active_routes(route_wave + 1),
         "unlimited": s["unlimited"],
     }
     if include_towers:
@@ -331,7 +338,7 @@ async def shoot(hub, room, player, ray, now):
     s, stats = room.mode_state, player.mode_stats
     pos = player.position()
     if (
-        s["phase"] not in ("ready", "break", "fight")
+        s["phase"] not in ("ready", "break", "countdown", "fight")
         or not pos
         or player.hp <= 0
         or player.car_mode
@@ -406,7 +413,10 @@ async def shoot(hub, room, player, ray, now):
                 amount = 12
             hits.append([m["id"], await hit(hub, room, m, amount)])
     effect = 6 if k == GRENADE else k + 10 if k >= 5 else k
-    await hub.broadcast_fun(["df_shot", player.id, effect, pos, end, hits, wall], room_id=room.id)
+    event = ["df_shot", player.id, effect, pos, end, hits, wall]
+    if wall and not impacts and CAPACITY[k]:
+        event.extend((None, origin))
+    await hub.broadcast_fun(event, room_id=room.id)
     if CAPACITY[k]:
         await ammo(hub, player)
         if not stats["ammo"][k]:
@@ -504,9 +514,22 @@ async def fire_towers(hub, room, s):
         await hub.broadcast_fun(["hp", m["id"], m["name"], m["hp"]], room_id=room.id)
 
 
+def valid_point(pos):
+    return (
+        isinstance(pos, list)
+        and len(pos) == 3
+        and all(type(v) in (float, int) and -600 < v < 600 for v in pos)
+    )
+
+
+def tower_cost(kind, level):
+    """Price of the next level. A new placement starts at level zero."""
+    return TOWERS[kind][0] + level * 20
+
+
 class Defense:
     id = "defense"
-    name = "校园守晶"
+    name = "守护高三楼"
     allow_coins = allow_npcs = allow_teams = allow_items = False
 
     def info(self, hub, room):
@@ -592,25 +615,66 @@ class Defense:
                     facing = math.atan2(lead["x"] - pos[0], lead["z"] - pos[2])
                 await hub._send_text(player.ws, json.dumps(["df_move", pos, facing]))
                 return True
-            if cmd == "df_start" and s["phase"] in ("ready", "break"):
+            if cmd == "df_start" and s["phase"] == "ready":
+                s.update(phase="countdown", wait=COUNTDOWN_SECONDS)
+            elif cmd == "df_start" and s["phase"] in WAIT_PHASES:
                 start_wave(s, len(hub._joined_players(hub, room.id)))
             elif cmd == "df_reset" and s["phase"] == "lost":
                 fresh(room)
-            elif cmd == "df_build" and s["phase"] != "lost":
+            elif cmd in TOWER_REPLIES and s["phase"] != "lost":
                 # Throttle construction independently. Starting a wave immediately
                 # after placing the last tower must not swallow the G key.
                 if now < stats.get("action", 0):
                     return True
                 stats["action"] = now + 0.16
-                error = self.build(s, data)
+                error = self.build(s, data) if cmd == "df_build" else self.edit_tower(s, data)
                 if error:
                     await hub._send_text(player.ws, json.dumps(["df_error", error]))
                     return True
-                await hub._send_text(player.ws, '["df_built"]')
+                reply = [TOWER_REPLIES[cmd]]
+                if cmd != "df_build":
+                    reply.append(value)
+                await hub._send_text(player.ws, json.dumps(reply))
             else:
                 return True
             await hub.broadcast_fun(["df_state", status(room)], room_id=room.id)
         return True
+
+    def site_error(self, s, pos, moving=None):
+        x, y, z = pos
+        court = -122 <= x <= -90 and -226 <= z <= -197 and abs(y - 2.18) < 0.35
+        if not court and (abs(y) > 0.55 or not self.walkable(x, z)):
+            return "请选择室外平地或三拱内院"
+        if math.dist(pos, ROAD[-1]) < 4.2 or any(
+            i != moving and math.dist(pos, t["pos"]) < 3.1 for i, t in s["towers"].items()
+        ):
+            return "请避开水晶和已有防御塔"
+        return None
+
+    def edit_tower(self, s, data):
+        # Check the snapshot the teammate acted on before changing shared state.
+        remove = data[0] == "df_remove"
+        if len(data) != (4 if remove else 5):
+            return "无效的布防请求"
+        site, level, old_pos = data[1:4]
+        if type(site) is not int or type(level) is not int or not valid_point(old_pos):
+            return "无效的布防请求"
+        tower = s["towers"].get(site)
+        if not tower or tower["level"] != level or tower["pos"] != old_pos:
+            return "队友已调整这座塔"
+        if remove:
+            if not s["unlimited"]:
+                s["cash"] += sum(tower_cost(tower["kind"], n) for n in range(level))
+            del s["towers"][site]
+        else:
+            if not valid_point(data[4]):
+                return "无效坐标"
+            pos = [round(v, 2) for v in data[4]]
+            error = self.site_error(s, pos, moving=site)
+            if error:
+                return error
+            tower["pos"] = pos
+        return None
 
     def build(self, s, data):
         # A new tower carries a ground point. Upgrades reference a server-assigned id and level.
@@ -628,25 +692,23 @@ class Defense:
             if not old or level != old["level"] or level >= 3 or k != old["kind"]:
                 return "队友已调整这座塔"
             pos = old["pos"]
-        elif isinstance(site, list) and len(site) == 3 and level == 0:
-            if not all(type(v) in (float, int) and -600 < v < 600 for v in site):
-                return "无效坐标"
-            x, y, z = pos = [round(v, 2) for v in site]
-            court = -122 <= x <= -90 and -226 <= z <= -197 and abs(y - 2.18) < 0.35
-            if not court and (abs(y) > 0.55 or not self.walkable(x, z)):
-                return "请选择室外平地或三拱内院"
-            if math.dist(pos, ROAD[-1]) < 4.2 or any(math.dist(pos, t["pos"]) < 3.1 for t in towers.values()):
-                return "请避开水晶和已有防御塔"
+        elif valid_point(site) and level == 0:
+            pos = [round(v, 2) for v in site]
+            error = self.site_error(s, pos)
+            if error:
+                return error
             if len(towers) >= MAX_TOWERS:
                 return "房间防御塔已达上限"
-            site = len(towers)
+            site = s["next_tower"]
         else:
             return "请选择建造位置"
-        cost = TOWERS[k][0] + level * 20
+        cost = tower_cost(k, level)
         if not s["unlimited"]:
             if s["cash"] < cost:
                 return "补给不足"
             s["cash"] -= cost
+        if level == 0:
+            s["next_tower"] += 1
         towers[site] = {"pos": pos, "kind": k, "level": level + 1, "ready": 0}
         return None
 
@@ -676,10 +738,19 @@ class Defense:
         if s["phase"] == "ready":
             return b""
         dirty = False
-        if s["phase"] == "break":
-            s["wait"] = max(0, s["wait"] - dt)
-            if not s["wait"]:
-                start_wave(s, len(players))
+        if s["phase"] in WAIT_PHASES:
+            # Send one update per visible second. Ignore sub-nanosecond rounding
+            # residue at whole-second boundaries, including the final tick.
+            before = s["wait"]
+            wait = s["wait"] = max(0, round(before - dt, 9))
+            if wait:
+                if wait <= COUNTDOWN_SECONDS:
+                    s["phase"] = "countdown"
+                if math.ceil(wait) != math.ceil(before):
+                    await hub.broadcast_fun(["df_state", status(room, False)], room_id=room.id)
+                return b""
+            dt = max(0, dt - before)
+            start_wave(s, len(players))
         if s["phase"] == "fight":
             s["spawn"] -= dt
             if s["left"] and s["spawn"] <= 0 and len(room.zombies) < MAX_LIVE:
@@ -727,7 +798,7 @@ class Defense:
                 else:
                     if s["wave"] % BOSS_INTERVAL == 0:
                         s["hp"] = min(100, s["hp"] + 15)
-                    s.update(phase="break", wait=15, cash=s["cash"] + 50)
+                    s.update(phase="break", wait=BREAK_SECONDS, cash=s["cash"] + 50)
         if dirty:
             await hub.broadcast_roster(room.id)
         if dirty or clock >= s["sync"]:

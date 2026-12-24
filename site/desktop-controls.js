@@ -1,4 +1,9 @@
 /* 电脑横屏步行。优先原生指针锁，浏览器拒绝时只跟随画布内的鼠标移动。 */
+// Run before the walking controls. Their normal Escape handler exits the 3D view.
+window.addEventListener("keydown", e => {
+  if (window.__defense?.active) window.__defenseMenu?.keydown(e);
+}, true);
+
 window.__initDesktopLook = function (canvas, look, resetDrag) {
   const button = document.getElementById("mouseLook");
   const body = document.body;
@@ -45,7 +50,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   body.append(dial, dot);
   let hideTimer, readyTimer, waveReady = 0, pending = false, tried = false;
   let lastWheel = 0, lastSign = 0, lastDelta = 0, wheelDelta = 0, lastStep = 0;
-  let follow = false;
+  let follow = false, nativeLock = false;
   const locked = () => follow || document.pointerLockElement === canvas;
   const desktop = () => innerWidth > innerHeight && !body.classList.contains("touchMode");
   const canSwitch = () => body.classList.contains("walking") && !document.hidden &&
@@ -105,6 +110,8 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
       follow = false;
       refresh();
     }
+    // Only a browser-initiated unlock may stand in for an unseen Escape.
+    nativeLock = false;
     if (document.pointerLockElement === canvas) document.exitPointerLock();
   }
   function failed() {
@@ -124,9 +131,12 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   document.addEventListener("pointerlockerror", failed);
   document.addEventListener("pointerlockchange", () => {
     resetDrag();
+    const lost = nativeLock && !document.pointerLockElement;
+    nativeLock = document.pointerLockElement === canvas;
     if (document.pointerLockElement === canvas && (!pending || !available())) { release(); return; }
     pending = false;
     if (!locked()) {
+      if (lost && window.__defense?.active) window.__defenseMenu?.unlocked();
       window.__defenseADS?.release();
       window.__campusHands?.cancel("mouse");
       dial.classList.remove("open");
@@ -160,6 +170,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
       if (e.code === "Escape") e.stopImmediatePropagation();
       return;
     }
+    if (e.code === "Escape" && window.__defense?.active && window.__defenseMenu) return;
     if (locked() && ["Escape","Tab","KeyL"].includes(e.code)) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -254,7 +265,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     cycle(sign);
   }, {capture:true, passive:false});
   window.__campusDesktop = {
-    locked, release, refresh,
+    locked, release, refresh, capture,
     click() {
       if (!available()) return;
       capture();

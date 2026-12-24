@@ -159,7 +159,7 @@
 
   function legend(ctx,active,next) {
     // All annotations live in the open space east of the original campus boundary.
-    type(ctx,"守晶战术图",145,19,13,pale);
+    type(ctx,"守护高三楼",145,19,13,pale);
     plate(ctx,145,38,104,16,3);fill(ctx,"#0a1726df");line(ctx,"#79b4c95e",.7);
     path(ctx,[[214,43],[219,59],[214,55],[209,59]],true);fill(ctx,pale);
     type(ctx,"N",214,35,9,pale);
@@ -245,7 +245,7 @@
 
     if(!small){
       const alert=cache.gates[lane]&&Number.isFinite(state.distance);
-      const wave=(state?.wave||0)+(["ready","break"].includes(state?.phase)?1:0);
+      const wave=(state?.wave||0)+(["ready","break","countdown"].includes(state?.phase)?1:0);
       const label=alert?names[lane]+"门来袭 · "+state.distance+" m":"第 "+Math.max(1,wave)+" 波 · "+active.length+" 路";
       type(ctx,label,145,38,9.8,alert?routes[lane]:pale);
     }

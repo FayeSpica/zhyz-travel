@@ -16,14 +16,18 @@
     !document.body.classList.contains("touchMode") &&
     !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) &&
     !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const restricted = "校园守晶仅支持电脑横屏，请在电脑横屏下进入。";
+  const restricted = "守护高三楼仅支持电脑横屏，请在电脑横屏下进入。";
+  const access=$("roomPublic");
+  access.checked=false;
+  let limit=5;
   const errors = {
+    private:"这是私有房间，房主公开后才可加入。",kicked:"房主已将你移出房间，请选择其他房间。",
     full:"房间已满，请换一个房间。", bad_room:"原房间已关闭，请重新选择。",
     not_found:"房间已关闭，请重新选择。", invalid_name:"名称限 14 个汉字、字母、数字或下划线。",
     slow:"创建过于频繁，请稍后再试。", limit:"房间已达上限，请加入现有房间。",
-    disabled:"当前服务器未开放守晶房间。", timeout:"暂时连不上服务器，请重试。"
+    disabled:"当前服务器未开放行动房间。", timeout:"暂时连不上服务器，请重试。"
   };
-  const phases = {ready:"准备中", fight:"战斗中", break:"布防中", lost:"已结束"};
+  const phases = {countdown:"即将来袭", ready:"准备中", fight:"战斗中", break:"布防中", lost:"已结束"};
   let selected = invite || query === 2 ? 2 : query === 1 ? 1 : 0;
   let rooms = [], pending, connection, started = false, current = null, reload, sequence = 0;
   const say = (text, error = false) => {
@@ -35,10 +39,11 @@
     defense.disabled = !allowed;
     description.textContent = allowed ? summary : restricted;
     modes.querySelectorAll(".mode-opt").forEach(b => b.classList.toggle("selected", +b.dataset.room === selected));
-    enter.textContent = selected === 2 ? allowed ? "选择守晶房间" : "仅支持电脑横屏" : "进入游戏";
+    enter.textContent = selected === 2 ? allowed ? "选择行动房间" : "仅支持电脑横屏" : "进入游戏";
     enter.disabled = selected === 2 && !allowed;
     $("roomBack").disabled = !!pending;
-    create.querySelector("button").disabled = name.disabled = !!pending || !allowed;
+    create.querySelector("button").disabled = name.disabled = access.disabled =
+      !!pending || !allowed || rooms.length >= limit;
     $("roomRefresh").disabled = !!pending;
     for (const button of list.querySelectorAll("button")) {
       button.disabled = !!pending || !allowed || button.dataset.full === "yes";
@@ -56,20 +61,21 @@
       const title = document.createElement("b"), meta = document.createElement("small");
       title.textContent = r.name;
       const me = current?.[1] === r.id, full = r.online + r.loading >= r.max && !me;
+      const locked = r.visibility === "private" && !r.isOwner && !me;
       const phase = phases[r.info.phase] || "准备中";
-      meta.textContent = "#" + r.id + " · " + r.online + "/" + r.max + " 人" +
+      meta.textContent = (r.isOwner?"我的 · ":"") + (r.visibility==="private"?"私有":"公开") + " · #" + r.id + " · " + r.online + "/" + r.max + " 人" +
         (r.loading ? " · " + r.loading + " 人加载中" : "") +
         (r.info.wave ? " · 第 " + r.info.wave + " 波" : "") + " · " + phase;
       const join = document.createElement("button");
       join.type = "button";
-      join.textContent = me ? "返回" : full ? "已满" : "加入";
-      join.dataset.full = full ? "yes" : "no";
+      join.textContent = me ? "返回" : locked ? "私有" : full ? "已满" : "加入";
+      join.dataset.full = full || locked ? "yes" : "no";
       join.onclick = () => me ? close() : request(["room_join", r.id]);
       detail.append(title, meta); row.append(detail, join); fragment.append(row);
     }
     list.replaceChildren(fragment);
     if (!pending && !message.classList.contains("error")) {
-      say(rooms.length ? "已有 " + rooms.length + " 个房间 · 支持中途加入" : "还没有房间，创建一个开始守晶吧。");
+      say("房间 " + rooms.length + "/" + limit + (rooms.length>=limit ? " · 已达上限，可加入开放的房间" : " · 创建时可选择是否允许其他玩家加入"));
     }
     paint();
   }
@@ -80,6 +86,7 @@
       if (!res.ok) throw Error();
       const data = await res.json();
       if (ticket !== sequence || modal.hidden) return;
+      limit = data.defenseMaxRooms || 5;
       rooms = data.rooms.filter(r => r.modeId === "defense").sort((a,b) =>
         Number(b.id === invite) - Number(a.id === invite) || b.online - a.online);
       for (const el of modes.querySelectorAll("[data-online]")) {
@@ -122,6 +129,7 @@
     if (id >= 100000 && !supported()) return paint();
     window.__campusRoomId = id;
     close();
+    if (id >= 100000) window.__dfBrief.link(() => open(true));
     if (!started) {
       started = true;
       const observer = new MutationObserver(() => {
@@ -144,7 +152,22 @@
     pending = null;
     paint();
   }
+  let briefed = false;
   function request(data) {
+    if (pending || !supported()) return;
+    if (!started && !briefed) {
+      lobby.hidden = true;
+      clearInterval(reload);
+      window.__dfBrief.open(() => {
+        briefed = true;
+        open(true);
+        reserve(data);
+      }, () => open(true));
+      return;
+    }
+    reserve(data);
+  }
+  function reserve(data) {
     if (pending || !supported()) return;
     pending = setTimeout(() => { done(); say(errors.timeout, true); }, 8000);
     paint();
@@ -185,13 +208,22 @@
   }
   window.addEventListener("campus-room-reply", e => {
     const data = e.detail, [kind, value] = data;
+    if (kind === "room_kicked") {
+      // Tear down live, roster and deferred reconnects before re-entering the lobby.
+      const next = new URL(location.href);
+      next.searchParams.set("room","2");
+      try { sessionStorage.setItem("dfRemoved","1"); } catch {}
+      location.replace(next.href);
+      return;
+    }
     if (kind === "room_info") {
       current = data;
       connection?.close();connection = null;
       roomControls(data);
       paint();
-    } else if (kind === "error" && window.__campusRoomId >= 100000 && (value === "bad_room" || value === "full")) {
+    } else if (kind === "error" && window.__campusRoomId >= 100000 && ["bad_room","full","private","kicked"].includes(value)) {
       current = null;
+      window.__dfBrief.ready();
       selected = 2;
       open(true, errors[value]);
     } else if (pending && kind === "room_error") {
@@ -200,7 +232,11 @@
       done();start(value);
     }
   });
-  window.__campusModeShow = () => open(!!invite && supported());
+  window.__campusModeShow = () => {
+    let kicked=false;
+    try { kicked=sessionStorage.getItem("dfRemoved")==="1";sessionStorage.removeItem("dfRemoved"); } catch {}
+    open((kicked || !!invite) && supported(), kicked ? errors.kicked : "");
+  };
   window.__campusModeRefresh = refresh;
   modes.querySelectorAll(".mode-opt").forEach(button => {
     button.onclick = () => {
@@ -212,13 +248,16 @@
   enter.onclick = () => selected === 2 ? open(true) : start(selected);
   $("roomBack").onclick = () => open();
   $("roomRefresh").onclick = () => { say("正在刷新…");refresh(); };
-  create.onsubmit = e => { e.preventDefault(); request(["room_create", name.value.trim(), "defense"]); };
+  create.onsubmit = e => { e.preventDefault(); request(["room_create", name.value.trim(), "defense", access.checked]); };
   function blockGame(e) {
     if (modal.hidden && $("roomOrientation").hidden) return;
     // Let already-pressed movement keys release when a window is resized or the lobby opens.
     if (e.type === "keyup" && started) return;
     e.stopImmediatePropagation();
-    if (e.type === "keydown" && e.key === "Escape" && !lobby.hidden && !pending && !modal.hidden) open();
+    if (e.type === "keydown" && e.key === "Escape" && !pending && !modal.hidden && !e.repeat) {
+      if (!$("dfBrief").hidden) window.__dfBrief.back();
+      else if (!lobby.hidden) open();
+    }
   }
   for (const type of ["keydown","keypress","keyup"]) window.addEventListener(type, blockGame, true);
   function resize() {

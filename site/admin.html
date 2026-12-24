@@ -48,10 +48,14 @@
   .chat-row{padding:2px 0;border-bottom:1px dashed #17323c;word-break:break-all}
   .chat-row:last-child{border-bottom:0}
   .chat-meta{color:#7fa5aa}
-  .modeTabs{display:flex;gap:8px;margin:6px 0 0;border-bottom:1px solid #23434d}
+  .modeTabs{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 0;border-bottom:1px solid #23434d}
   .modeTab{padding:8px 18px;border-radius:10px 10px 0 0;background:#0c242d;color:#9fc3c8;border:1px solid #23434d;border-bottom:none;cursor:pointer;font-weight:600}
   .modeTab.active{background:#12343f;color:#eaf4f2;border-color:#2c5560}
   .tab-pane.hidden{display:none!important}
+  #defenseLimitForm .row{flex-wrap:wrap;margin:0}
+  #defenseLimitForm label{margin:0}
+  #defenseMaxRooms{width:96px}
+  @media(max-width:500px){.modeTabs{gap:4px}.modeTab{flex:1;padding:8px 4px;font-size:12px;white-space:nowrap}}
 </style>
 </head>
 <body>
@@ -95,6 +99,7 @@
   <div class="modeTabs" role="tablist">
     <button class="modeTab active" type="button" data-tab="free" role="tab">常规模式</button>
     <button class="modeTab" type="button" data-tab="jiangshi" role="tab">姜诗模式</button>
+    <button class="modeTab" type="button" data-tab="defense" role="tab">守护高三楼</button>
   </div>
 
   <div id="tabFree" class="tab-pane">
@@ -161,6 +166,20 @@
       <div style="margin-top:6px;color:#7fa5aa">所有 NPC 存活满 3 分钟后会自动死亡，3 秒后在原地附近随机复活（满血重新计时）。</div>
     </div>
   </div>
+  </div>
+
+  <div id="tabDefense" class="tab-pane hidden">
+    <form id="defenseLimitForm" class="section" novalidate>
+      <h2>守护高三楼 · 房间设置</h2>
+      <div class="row">
+        <label for="defenseMaxRooms">房间数量上限</label>
+        <input id="defenseMaxRooms" type="number" min="1" max="64" step="1" value="5" required
+               inputmode="numeric" aria-describedby="defenseLimitHint">
+        <button id="defenseMaxRoomsApply" type="submit">应用</button>
+      </div>
+      <div class="hint" id="defenseLimitHint">可设置 1 到 64 间，默认 5 间。公开和私有房间均计入上限。调低上限不会关闭已有房间。</div>
+      <div id="defenseMaxRoomsMsg" class="msg" role="status"></div>
+    </form>
   </div>
 
   <div id="tabJiangshi" class="tab-pane hidden">
@@ -325,6 +344,8 @@
     $("npcHint").textContent = "NPC 会在校园里随机走动、停留、跳跃；数量范围 0~" + npcMax;
     const teamMaxInput = $("teamMax");
     if (document.activeElement !== teamMaxInput) teamMaxInput.value = String(status.teamMax ?? 4);
+    $("defenseMaxRooms").value = String(status.defenseMaxRooms ?? 5);
+    $("defenseMaxRoomsMsg").textContent = "";
     const zc = status.zombieConfig || {};
     window.__zombieCfg = Object.assign({}, ZOMBIE_CFG_DEFAULT, zc, {
       weights: Object.assign({}, ZOMBIE_CFG_DEFAULT.weights, zc.weights || {}),
@@ -512,6 +533,32 @@
     } else setMsg($("teamMaxMsg"), "设置失败：" + (data.error || ""), false);
   });
 
+  $("defenseLimitForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const field = $("defenseMaxRooms"), apply = $("defenseMaxRoomsApply"), feedback = $("defenseMaxRoomsMsg");
+    if (apply.disabled) return;
+    const value = field.valueAsNumber;
+    if (!Number.isInteger(value) || value < 1 || value > 64) {
+      setMsg(feedback, "请输入 1 到 64 之间的整数。", false);
+      field.focus();
+      return;
+    }
+    field.disabled = apply.disabled = true;
+    setMsg(feedback, "正在保存…", true);
+    try {
+      const {status, data} = await api("POST", "/api/admin/defense-max-rooms", {defenseMaxRooms: value});
+      if (status === 401) return showView("login");
+      if (status === 403 && data.error === "must_change_password") return showView("change");
+      if (!data.ok) return setMsg(feedback, "保存失败，请检查房间上限后重试。", false);
+      field.value = String(data.defenseMaxRooms);
+      setMsg(feedback, "房间上限已设为 " + data.defenseMaxRooms + " 间。", true);
+    } catch {
+      setMsg(feedback, "连接服务器失败，请稍后重试。", false);
+    } finally {
+      field.disabled = apply.disabled = false;
+    }
+  });
+
   $("zombieApply").addEventListener("click", async () => {
     const cfg = Object.assign({}, window.__zombieCfg || ZOMBIE_CFG_DEFAULT);
     for (const k of ZOMBIE_NUM_KEYS) cfg[k] = Number($("zp_" + k).value);
@@ -549,6 +596,7 @@
       document.querySelectorAll(".modeTab").forEach((b) => b.classList.toggle("active", b === btn));
       $("tabFree").classList.toggle("hidden", tab !== "free");
       $("tabJiangshi").classList.toggle("hidden", tab !== "jiangshi");
+      $("tabDefense").classList.toggle("hidden", tab !== "defense");
     });
   });
 

@@ -5,8 +5,9 @@
     ["移动与轻功", {
       KeyW:"前进", KeyS:"后退", KeyA:"左移", KeyD:"右移", Space:"跳跃", ShiftLeft:"加速 / 空中冲刺"
     }],
-    ["战斗与守晶", {
+    ["战斗与守护高三楼", {
       KeyQ:"切换道具", KeyJ:"使用武器", KeyB:"商店 / 道具瞄准", KeyF:"前线 / 自由飞行", KeyH:"回防", KeyG:"立即开波",
+      KeyE:"升级工事", KeyM:"移动工事", KeyX:"拆除工事",
       Digit1:"主武器 1", Digit2:"主武器 2", Digit3:"主武器 3", Digit4:"青霜剑", Digit5:"手雷"
     }],
     ["视角与工具", {
@@ -23,11 +24,13 @@
   let bindings = {...defaults};
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    // Older profiles may already use G for another action. Keep their bindings and
-    // put "start wave" on the first free default, normally G.
-    if (saved && !saved.KeyG) {
+    // Keep existing custom bindings when introducing additional actions.
+    if (saved) {
       const used = new Set(Object.values(saved));
-      saved.KeyG = ["KeyG", ...keys].find(k => !used.has(k));
+      for (const code of ["KeyG","KeyE","KeyM","KeyX"]) if (!saved[code]) {
+        saved[code] = [code, ...keys].find(k => !used.has(k));
+        used.add(saved[code]);
+      }
     }
     if (saved && keys.every(k => typeof saved[k] === "string" && allowed(saved[k])) &&
         new Set(keys.map(k => saved[k])).size === keys.length) {

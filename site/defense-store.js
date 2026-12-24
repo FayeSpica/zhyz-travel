@@ -46,25 +46,43 @@
     #dfStore section small{color:#b6cddc;font-size:12px}
     #dfStore section em{font:600 12px/1.5 system-ui;color:var(--dfGold)}
     #dfStore section .slotNo{position:absolute;top:6px;right:9px;color:var(--dfMint);font-size:11px}
+    #dfStore .dfBuilt{min-width:0;padding:10px;border-radius:7px;border:1px solid #b3d0df29;
+      display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr);gap:3px 10px;
+      background:linear-gradient(110deg,#64869f24,#4775990b)}
+    #dfStore .dfBuilt svg{grid-row:1/3;height:38px}
+    #dfStore .dfBuilt small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #dfStore .dfBuilt .dfOps{grid-column:1/-1;display:grid;grid-template-columns:1.65fr 1fr 1fr;gap:6px;margin-top:6px}
+    #dfStore .dfOps button{display:flex;align-items:center;justify-content:center;padding:7px 4px;
+      font:600 13px/1.4 system-ui;color:var(--dfMint);background:#85c4eb12}
+    #dfStore .dfOps button[data-id]{color:var(--dfGold);background:#ffca5212}
+    #dfStore .dfOps button[data-remove]{color:#ffa491}
+    #dfStore .dfOps button[data-remove]:hover{background:#ef64312e;border-color:#ff8e74}
+    #dfStore .dfBuilt .dfConfirm{grid-template-columns:1.65fr 1fr}
+    #dfStore .dfBuilt:has(.dfConfirm){border-color:#ff8e74}
+    #dfStore .dfConfirm button[data-remove]{border-color:#ff8e74;background:#ef643120}
     @media(max-height:740px){#dfStore section button{padding:8px}#dfStore .dfTabs{margin:7px 0 10px}}
     @media(max-width:890px){#dfStore section,#dfStore section.arms{grid-template-columns:1fr 1fr}#dfStore .dfTabs span{display:none}#dfStore .slots{flex-wrap:wrap}}
+    @media(max-width:620px){#dfStore section.dfDeployed{grid-template-columns:minmax(0,1fr)}}
   `;
   document.head.append(css);
   const icon=k=>`<svg viewBox="0 0 44 42" aria-hidden="true" style="color:${colors[k]}"><path fill-rule="evenodd" d="${works[k][2]}"/>
     <path d="M9 31h26l5 7H4zM16 27h12v4H16z" opacity=".65"/></svg>`;
-  let tab=0,slot=0,last,model;
+  let tab=0,slot=0,last,model,confirming=null;
   function render(data){
     if(!shop.open)return;
     model=data;
     const {state:s,loadout,owned,config:c,names}=model;
     const cash=s.unlimited?"∞":s.cash,full=s.towers.length>=c.maxTowers;
-    const key=JSON.stringify([tab,slot,cash,s.towers,loadout,owned]);
+    // Keep confirmation tied to the exact tower seen by the player. A teammate
+    // may relocate, upgrade or remove it while this dialog remains open.
+    if(confirming&&!s.towers.some(t=>t[0]===confirming.id&&JSON.stringify(t)===confirming.snapshot))confirming=null;
+    const key=JSON.stringify([tab,slot,cash,s.towers,loadout,owned,confirming?.id]);
     if(last===key)return;
     last=key;
     shop.querySelector("header b").textContent=cash+" 补给";
     const disabled=cost=>!s.unlimited&&cost>s.cash?"disabled":"";
     const tabs=["防御工事 · "+works.length,"武器库 · "+hints.filter(Boolean).length,"已部署 · "+s.towers.length+"/"+c.maxTowers];
-    const tips=["选择工事后瞄准地面，左键放置","先选枪位，再点击武器装备","点击工事升级，最高三级"];
+    const tips=["选择工事后瞄准地面，左键放置","先选枪位，再点击武器装备","工事最高三级 · 移动保留等级"];
     let html=`<div class="dfTabs">${tabs.map((name,k)=>`<button data-tab="${k}" aria-pressed="${k===tab}">${name}</button>`).join("")}<span>${tips[tab]}</span></div>`;
     if(tab===0)html+="<section>"+works.map(([name,hint],k)=>{
       const [cost,range]=c.towers[k];
@@ -82,11 +100,20 @@
           <em>${have?at===slot?"切换到此枪":at>=0?"交换枪位":"装备":c.prices[k]+" 补给　购买并装备"}</em></button>`;
       }).join("")+"</section>";
     }
-    if(tab===2)html+=s.towers.length?"<section>"+s.towers.map(([id,k,l,p])=>{
+    if(tab===2)html+=s.towers.length?'<section class="dfDeployed">'+s.towers.map(([id,k,l,p])=>{
       const cost=c.towers[k][0]+l*20;
-      return `<button data-id="${id}" data-level="${l}" ${l===3?"disabled":disabled(cost)}>${icon(k)}<strong>#${id+1} ${works[k][0]} · ${l} 级</strong>
+      const refund=l*c.towers[k][0]+10*l*(l-1);
+      const actions=confirming?.id===id?
+        `<div class="dfOps dfConfirm">
+          <button data-remove="${id}" data-confirm>确认拆除${s.unlimited?"":" · 返 "+refund}</button>
+          <button data-cancel>取消</button></div>`:
+        `<div class="dfOps">
+          <button data-id="${id}" data-level="${l}" ${l===3?"disabled":disabled(cost)}>${l===3?"已满级":s.unlimited?"升级":"升级 · "+cost}</button>
+          <button data-relocate="${id}">移动</button>
+          <button data-remove="${id}">拆除</button></div>`;
+      return `<article class="dfBuilt" aria-label="#${id+1} ${works[k][0]}">${icon(k)}<strong>#${id+1} ${works[k][0]} · ${l} 级</strong>
         <small>${window.__campusAreaName(p[0],p[2])}　${Math.round(p[0])}, ${Math.round(p[2])}</small>
-        <em>${l===3?"已满级":"升级　"+cost+" 补给"}</em></button>`;
+        ${actions}</article>`;
     }).join("")+"</section>":"<p>还没有部署工事。请在防御工事中选择一种设备。</p>";
     box.innerHTML=html;
   }
@@ -96,10 +123,24 @@
     const d=btn.dataset;
     if(d.type!=null)return model.place(+d.type);
     if(d.gun!=null)return model.buy(slot,+d.gun);
-    if(d.id!=null)return model.upgrade(+d.id,+d.level);
+    const previous=confirming;
+    confirming=null;
+    if(d.remove!=null){
+      const id=+d.remove, tower=model.state.towers.find(t=>t[0]===id);
+      if(!tower)return render(model);
+      const snapshot=JSON.stringify(tower);
+      if(d.confirm==null)confirming={id,snapshot};
+      else if(previous?.id===id&&previous.snapshot===snapshot)model.remove(id);
+      return render(model);
+    }
+    if(d.relocate!=null)return model.relocate(+d.relocate);
+    if(d.id!=null){
+      if(previous)render(model);
+      return model.upgrade(+d.id,+d.level);
+    }
     if(d.tab!=null)tab=+d.tab;
     if(d.slot!=null)slot=+d.slot;
     render(model);
   };
-  window.__defenseStore={render,names:works.map(w=>w[0]),open(index){slot=index>=0&&index<3?index:0;last=null;shop.scrollTop=0}};
+  window.__defenseStore={render,names:works.map(w=>w[0]),open(index){slot=index>=0&&index<3?index:0;last=null;confirming=null;shop.scrollTop=0}};
 })();

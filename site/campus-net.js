@@ -77,7 +77,7 @@
               // ignore malformed restart notice
             }
           }
-          if (typeof event.data === "string" && /^\["(?:room_info|room_hint|room_created|room_error|error)"/.test(event.data)) {
+          if (typeof event.data === "string" && /^\["(?:room_info|room_hint|room_created|room_members|room_kicked|room_error|error)"/.test(event.data)) {
             window.dispatchEvent(new CustomEvent("campus-room-reply", {detail:JSON.parse(event.data)}));
           }
           for (const h of [...handles]) {

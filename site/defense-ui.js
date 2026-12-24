@@ -67,7 +67,7 @@
     <div id="dfScore">
       <b id="dfLife"></b><b id="dfWave"></b><b id="dfCash"></b><i></i>
     </div>
-    <div id="dfDanger"></div>
+    <div id="dfDanger"></div><div id="dfCount" hidden role="status"><span>敌袭倒计时</span><strong></strong></div>
     <div id="dfTools">
       <button id="dfBuild"><svg viewBox="0 0 24 24"><path d="M3 4h4v4h3V4h4v4h3V4h4v8l-3 2 2 7H4l2-7-3-2Z M10 21v-5h4v5"/></svg>商店<kbd data-code="KeyB"></kbd></button>
       <button id="dfFront"><svg viewBox="0 0 24 24"><path d="M4 12l8-8 8 8M4 20l8-8 8 8"/></svg>前线<kbd data-code="KeyF"></kbd></button>
@@ -137,6 +137,12 @@
   #dfScore i,#dfProgress{height:3px;position:absolute;bottom:0;left:0;background:#68efdf;transition:width .2s}
   #dfWave{border-inline:1px solid #ceeaff33;padding-inline:18px}
   #dfCash,#dfShop header b{color:var(--dfGold)}
+  #dfCount{left:50%;top:15%;transform:translateX(-50%);display:grid;justify-items:center;gap:2px;
+    padding:7px 32px 9px;background:linear-gradient(90deg,transparent,#09192bd9 25% 75%,transparent);
+    color:#ffe1ac;font-size:13px;letter-spacing:.18em;text-shadow:0 1px 4px #001224}
+  #dfCount strong{font:900 clamp(31px,5vh,49px)/1 system-ui;letter-spacing:0;font-variant-numeric:tabular-nums}
+  #dfCount.urgent{color:#ff9076}
+  body.mode-defense #bb-hoop-hint{display:none!important}
   #dfDanger{top:69px;font-size:12px;letter-spacing:.4px;padding:5px 14px}
   #dfTools{bottom:26px;left:20px;height:48px}
   #dfTools button{height:100%}

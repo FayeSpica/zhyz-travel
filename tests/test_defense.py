@@ -106,6 +106,56 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.now += seconds
         await self.m.tick(self.h, self.r, self.now, seconds)
 
+    async def start_fight(self):
+        if self.s["phase"] == "ready":
+            await self.cmd("df_start")
+        await self.cmd("df_start")  # Skip preparation in tests focused on combat.
+
+    async def test_countdown_every_wave(self):
+        self.h.broadcast_fun = AsyncMock()
+        await self.cmd("df_start")
+        self.assertEqual((self.s["phase"], self.s["wave"], self.s["wait"]), ("countdown", 0, 10))
+        self.p.joined = False
+        await self.advance(12)
+        self.assertEqual(self.s["wait"], 10)
+        self.p.joined = True
+        for wave, duration in ((1, 10), (2, 15)):
+            for second in range(duration, 0, -1):
+                packet = df.status(self.r)
+                self.assertEqual(packet["wave"], wave - 1)
+                self.assertEqual(packet["phase"], "countdown" if second <= 10 else "break")
+                self.assertEqual(packet["wait"], second)
+                self.assertEqual(packet["routes"], df.active_routes(wave))
+                self.assertEqual(packet["nextRoutes"], df.active_routes(wave + 1))
+                for _ in range(10):
+                    self.assertFalse(self.r.zombies)
+                    await self.advance(0.1)
+            self.assertEqual((self.s["phase"], self.s["wave"], self.s["wait"]), ("fight", wave, 0))
+            self.assertEqual(len(self.r.zombies), 1)
+            self.assertAlmostEqual(self.r.zombies[0]["d"], 0)
+            states = [c.args[0][1] for c in self.h.broadcast_fun.call_args_list if c.args[0][0] == "df_state"]
+            self.assertEqual([p["wait"] for p in states], list(range(duration, -1, -1)))
+            self.h.broadcast_fun.reset_mock()
+            self.s["left"] = 0
+            self.r.zombies.clear()
+            await self.advance(0.1)
+
+    async def test_countdown_training_and_skip(self):
+        await self.cmd("df_start")
+        put(self.p, df.ROAD[-2])
+        await self.cmd("df_fire", *sight(self.p, df.ROAD[-1]))
+        self.assertEqual(self.p.mode_stats["ammo"][0], df.CAPACITY[0] - 1)
+        await self.cmd("df_build", [-108.7, 2.18, -206.1], 1, 0)
+        self.assertEqual(len(self.s["towers"]), 1)
+        await self.cmd("df_start")
+        await self.cmd("df_start")  # Duplicate start during combat cannot advance the wave.
+        self.assertEqual((self.s["phase"], self.s["wave"], self.s["wait"]), ("fight", 1, 0))
+        self.s["left"] = 0
+        await self.advance(0.1)
+        self.assertEqual(self.s["phase"], "break")
+        await self.cmd("df_start")
+        self.assertEqual((self.s["phase"], self.s["wave"], self.s["wait"]), ("fight", 2, 0))
+
     async def test_road(self):
         self.assertEqual(df.sample(0)[0], [-77.2, 0.08, 291.96])
         for lane, points in enumerate(df.DISTANCES):
@@ -115,7 +165,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(app._nav_walkable(x, z), (lane, i, x, z))
 
     async def test_lanes(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         for i in range(df.WAVES[0]):
             df.spawn(self.r)
         self.assertEqual({z["lane"] for z in self.r.zombies}, {0, 1, 2})
@@ -129,7 +179,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(df.status(self.r)["distance"], 3)
 
     async def test_manual_aim(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         df.spawn(self.r)
         z = self.r.zombies[0]
         put(self.p, df.sample(25)[0])
@@ -163,7 +213,75 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         await self.cmd("df_build", [-106.4, 0.08, -183.6], 0, 0)
         self.assertGreater(self.p.mode_stats["action"], self.now)
         await self.m.handle_command(self.h, self.r, self.p, ["df_start"])
+        self.assertEqual(self.s["phase"], "countdown")
+        await self.m.handle_command(self.h, self.r, self.p, ["df_start"])
         self.assertEqual(self.s["phase"], "fight")
+
+    async def test_move_refund_and_stable_ids(self):
+        self.s["cash"] = 500
+        pos, other = [-106.4, 0.08, -183.6], [-108.7, 2.18, -206.1]
+        await self.cmd("df_build", pos, 0, 0)
+        await self.cmd("df_build", other, 1, 0)
+        await self.cmd("df_build", 0, 0, 1)
+        await self.cmd("df_build", 0, 0, 2)
+        self.assertEqual(self.s["cash"], 500 - 65 - 55 - 85 - 105)
+        self.s["towers"][0].update(ready=18.25, streak=3, lock=64001)
+        moved = [-106.2, 0.08, -183.6]
+        self.h._send_text = AsyncMock()
+        self.h.broadcast_fun = AsyncMock()
+        await self.cmd("df_relocate", 0, 3, pos, moved)
+        self.assertEqual(json.loads(self.h._send_text.call_args.args[1]), ["df_relocated", 0])
+        self.assertEqual(
+            self.s["towers"][0],
+            {"kind": 0, "level": 3, "pos": moved, "ready": 18.25, "streak": 3, "lock": 64001},
+        )
+        self.assertEqual(self.h.broadcast_fun.call_args.args[0][1]["towers"], [[0, 0, 3, moved], [1, 1, 1, other]])
+        await self.cmd("df_remove", 0, 3, moved)
+        self.assertEqual(json.loads(self.h._send_text.call_args.args[1]), ["df_removed", 0])
+        self.assertEqual(self.h.broadcast_fun.call_args.args[0][1]["towers"], [[1, 1, 1, other]])
+        await self.cmd("df_remove", 0, 3, moved)
+        self.assertEqual(self.s["cash"], 500 - 55)
+        await self.cmd("df_build", pos, 0, 0)
+        await self.cmd("df_build", 1, 1, 1)
+        self.assertEqual(df.status(self.r)["towers"], [[1, 1, 2, other], [2, 0, 1, pos]])
+        self.s["phase"] = "lost"
+        await self.cmd("df_reset")
+        self.s = self.r.mode_state
+        await self.cmd("df_build", pos, 0, 0)
+        await self.cmd("df_remove", 2, 1, pos)
+        self.assertEqual(df.status(self.r)["towers"], [[3, 0, 1, pos]])
+
+    async def test_edit_rejects_stale_or_invalid_requests(self):
+        pos, other = [-106.4, 0.08, -183.6], [-108.7, 2.18, -206.1]
+        await self.cmd("df_build", pos, 0, 0)
+        await self.cmd("df_build", other, 1, 0)
+        self.h._send_text = AsyncMock()
+        self.h.broadcast_fun = AsyncMock()
+        before = df.status(self.r)
+        for args in [
+            ("df_remove",),
+            ("df_remove", 0, 1),
+            ("df_remove", 0, 1, pos, other),
+            ("df_remove", False, 1, pos),
+            ("df_remove", 0, True, pos),
+            ("df_remove", 0, 2, pos),
+            ("df_remove", 1, 1, pos),
+            ("df_relocate", 0, 1, pos),
+            ("df_relocate", 0, 1, other, pos),
+            ("df_relocate", 0, 2, pos, pos),
+            ("df_relocate", 0, 1, pos, other),
+            ("df_relocate", 0, 1, pos, list(df.ROAD[-1])),
+            ("df_relocate", 0, 1, pos, [math.nan, 0, 15]),
+            ("df_relocate", 0, 1, pos, [False, 0, 15]),
+            ("df_relocate", 0, 1, pos, [-103, 9, -143]),
+            ("df_relocate", 0, 1, pos, [-130, 0, -222]),
+        ]:
+            with self.subTest(args=args):
+                self.h._send_text.reset_mock()
+                await self.cmd(*args)
+                self.assertEqual(json.loads(self.h._send_text.call_args.args[1])[0], "df_error")
+                self.assertEqual(before, df.status(self.r))
+        self.h.broadcast_fun.assert_not_awaited()
 
     async def test_free_placement(self):
         self.h._send_text = AsyncMock()
@@ -211,7 +329,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         init = json.loads(self.h._send_text.call_args.args[1])
         self.assertEqual(init[2]["towers"], [[0, 0, 2, point]])
         self.assertEqual(init[3], {"1": 0, "2": 0})
-        await self.cmd("df_start")
+        await self.start_fight()
         self.assertGreater(self.s["scale"], 1)
         await self.m.tick(self.h, self.r, 1, 0.1)
         z = self.r.zombies[0]
@@ -232,7 +350,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(await self.m.handle_command(self.h, self.r, self.p, [command]))
 
     async def test_shotgun_and_delayed_grenade(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         for _ in range(3):
             df.spawn(self.r)
         put(self.p, df.sample(12)[0])
@@ -306,7 +424,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(stats["gun"], 1)
 
     async def test_sword_combo_and_wave(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         put(self.p, [-106, 0.08, -161])
         self.p.yaw = 0
         for i, dz in enumerate([2, -2, 2, 9]):
@@ -339,7 +457,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.p.weapon, "empty")
 
     async def test_hand_grenade(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         df.spawn(self.r)
         target = self.r.zombies[0]
         target["d"] = df.ENDS[0] - 24
@@ -361,7 +479,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.p.mode_stats["ammo"], list(df.CAPACITY))
 
     async def test_loss_empty_pause_and_reset(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         self.p.joined = False
         await self.m.tick(self.h, self.r, 1, 0.1)
         self.assertEqual(self.s["clock"], 0)
@@ -374,7 +492,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.r.zombies)
 
     async def test_enemy_roles(self):
-        await self.cmd("df_start")
+        await self.start_fight()
         for _ in range(9):
             df.spawn(self.r)
         mob = {m["type"]: m for m in self.r.zombies}
@@ -414,7 +532,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         for wave in range(1, 6):
             while placements and self.s["cash"] >= df.TOWERS[placements[0][1]][0]:
                 await self.cmd("df_build", *placements.pop(0), 0)
-            await self.cmd("df_start")
+            await self.start_fight()
             self.assertEqual(self.s["wave"], wave)
             while self.s["phase"] == "fight":
                 self.assertLess(self.now, 500)
@@ -442,7 +560,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         # Clear each formation immediately to exercise hundreds of rounds, including
         # monster ID wrap-around, without relying on a particular weapon balance.
         for wave in range(1, 202):
-            await self.cmd("df_start")
+            await self.start_fight()
             self.assertEqual(self.s["wave"], wave)
             ids = set()
             bosses = 0
@@ -544,6 +662,13 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             for z in range(-225, -197, 4):
                 await self.cmd("df_build", [x, 2.18, z], 14, 0)
         self.assertEqual(len(self.s["towers"]), df.MAX_TOWERS)
+        moved = [-106.2, 0.08, -183.6]
+        await self.cmd("df_relocate", 0, 3, point, moved)
+        self.assertEqual(self.s["towers"][0]["pos"], moved)
+        await self.cmd("df_remove", 0, 3, moved)
+        await self.cmd("df_build", point, 0, 0)
+        self.assertIn(df.MAX_TOWERS, self.s["towers"])
+        self.assertNotIn(0, self.s["towers"])
         self.assertEqual(self.s["cash"], 0)
 
     def targets(self, *positions):

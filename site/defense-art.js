@@ -2,7 +2,7 @@
 window.createDefenseArt = function (kit, config) {
   const {scene, Group, Mesh, Basic, Vector3, BufferGeo, F32, DoubleSide} = kit;
   const material = new Basic({vertexColors:true,side:DoubleSide});
-  const base = new Group(), models = new Map(), weapons = new Map(), effects = [], pads = [];
+  const base = new Group(), models = new Map(), weapons = new Map(), effects = [], pads = new Map();
   // Pool only short-lived effects. Static models all share immutable geometry.
   const reusable=new Map(),slots=[],flares=[];
   scene.add(base);
@@ -1063,20 +1063,55 @@ window.createDefenseArt = function (kit, config) {
       }
     }
   }),home);
+  // Only the targeted tower gets an extra mesh. Its parent supplies the tower's
+  // scale, height and distance culling. A shared sight ring survives upgrades.
+  const marker=model("selection",(_p,_b,_o,face)=>{
+    const cyan=0x69ffe0;
+    for(let i=0;i<96;i++){
+      const a=i*Math.PI/48,b=(i+1)*Math.PI/48;
+      const r=i%6===0?1.23:1.32;
+      face(polar(a,r,.09),polar(a,1.39,.09),polar(b,r,.09),cyan);
+      face(polar(b,r,.09),polar(a,1.39,.09),polar(b,1.39,.09),cyan);
+    }
+    for(let i=0;i<4;i++){
+      const a=i*Math.PI/2;
+      face(polar(a,1.45,.09),polar(a-.11,1.65,.23),polar(a+.11,1.65,.23),white);
+    }
+  });
+  let focused=null,moving=null;
+  function focus(id){
+    const tower=id==null?null:pads.get(id);
+    if(focused===tower)return;
+    marker.removeFromParent();
+    focused=tower||null;
+    if(focused)focused.root.add(marker);
+    poseMoving=true;
+  }
   function update(towers) {
-    while(pads.length>towers.length)pads.pop()?.root.removeFromParent();
+    // Tower IDs survive removals and are never indices into the current snapshot.
+    const live=new Set();
     for(const [i,k,level,pos] of towers){
-      const old=pads[i],key=k+":"+level+":"+pos.join(",");
+      live.add(i);
+      const old=pads.get(i),key=k+":"+level+":"+pos.join(",");
       if(old?.key===key)continue;
       old?.root.removeFromParent();
       const root=place(new Group(),pos),pivot=new Group(),far=distant(k);
       root.scale.setScalar(config.unit);
+      root.visible=i!==moving;
       root.add(far,pivot);
       pivot.position.y=elevation(k);
       pivot.rotation.set(inclination(k),old?.pivot.rotation.y??Math.atan2(pos[0]-home[0],pos[2]-home[2]),0,"YXZ");
       far.rotation.y=pivot.rotation.y;
-      pads[i]={root,pivot,far,key,k,level,side:1};
+      pads.set(i,{id:i,root,pivot,far,key,k,level,side:1});
+      poseMoving=true;
     }
+    for(const [id,tower] of pads)if(!live.has(id)){
+      tower.root.removeFromParent();
+      pads.delete(id);
+      poseMoving=true;
+    }
+    if(focused)focus(focused.id);
+    if(moving!=null&&!pads.has(moving))preview(null);
   }
   function detail(tower,near){
     if(near&&!tower.mesh){
@@ -1113,7 +1148,15 @@ window.createDefenseArt = function (kit, config) {
   deadZone.scale.setScalar(9); // Matches the mortar's minimum engagement distance.
   ghost.add(ringMesh,footprint,deadZone);
   ghost.scale.setScalar(config.unit);
-  function preview(kind,position,valid){
+  function preview(kind,position,valid,movingId=null){
+    const next=kind!=null&&pads.has(movingId)?movingId:null;
+    if(next!==moving){
+      const old=pads.get(moving);
+      if(old)old.root.visible=old.inRange!==false;
+      moving=next;
+      if(moving!=null)pads.get(moving).root.visible=false;
+      poseMoving=true;
+    }
     const show=kind!=null&&!!position;
     if(show!==ghost.visible)poseMoving=true;
     ghost.visible=show;
@@ -1122,11 +1165,13 @@ window.createDefenseArt = function (kit, config) {
         ghost.userData.kind!==kind||ghost.userData.valid!==valid)poseMoving=true;
     ghost.userData.valid=valid;
     ghost.position.set(...position);
-    if(ghost.userData.kind!==kind){
+    const level=pads.get(moving)?.level??1;
+    if(ghost.userData.kind!==kind||ghost.userData.level!==level){
       ghost.userData.kind=kind;
+      ghost.userData.level=level;
       ghost.userData.base?.removeFromParent();
       ghost.userData.head?.removeFromParent();
-      const lower=ghost.userData.base=foundation(kind,1),upper=ghost.userData.head=head(kind);
+      const lower=ghost.userData.base=foundation(kind,level),upper=ghost.userData.head=head(kind);
       lower.material=upper.material=ghostMat;upper.position.y=elevation(kind);
       upper.rotation.x=inclination(kind);
       if(kind===SPIKES)upper.scale.y=.29;
@@ -1529,7 +1574,7 @@ window.createDefenseArt = function (kit, config) {
     }
   }
   function shot(id,k,a,b,root,points){
-    const weapon=weapons.get(root),tower=id<0?pads[-id-1]:null;
+    const weapon=weapons.get(root),tower=id<0?pads.get(-id-1):null;
     const start=[a[0],a[1]+(id<0?1.37:.85)*config.unit,a[2]],end=id<0?[b[0],b[1]+.68*config.unit,b[2]]:b;
     if(id<0&&k>=6)return towerFire(tower,k-3,a,end,points);
     if(tower){
@@ -1657,10 +1702,11 @@ window.createDefenseArt = function (kit, config) {
       glints.position.y=home[1]+2.52+Math.sin(now*.0026)*.24;
       glow.position.y=halo.position.y=crystal.position.y=home[1]+2.62+Math.sin(now*.002)*.13;
     }
-    for(const tower of pads)if(tower){
+    for(const tower of pads.values()){
       const p=tower.root.position;
       const d2=(player[0]-p.x)**2+(player[2]-p.z)**2;
-      tower.root.visible=d2<(lean?95:115)**2;
+      tower.inRange=d2<(lean?95:115)**2;
+      tower.root.visible=tower.inRange&&tower.id!==moving;
       if(!tower.root.visible)continue;
       detail(tower,d2<((lean?25:39)+(tower.far.visible?0:4))**2);
       if(tower.kick){
@@ -1734,5 +1780,5 @@ window.createDefenseArt = function (kit, config) {
     ghostMat.dispose();rangeMat.dispose();deadZone.material.dispose();bloom.dispose();
     finish.dispose();grain.dispose();material.dispose();blastMat.dispose();glowTex.dispose();glowMat.dispose();
   }
-  return {pose,update,preview,reload,frame,burst,shot,dispose,monster,freeze};
+  return {pose,update,preview,focus,reload,frame,burst,shot,dispose,monster,freeze};
 };
