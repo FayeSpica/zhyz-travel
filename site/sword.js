@@ -7,9 +7,8 @@
   if (window.__campusSword) return;
   window.__campusSword = true;
 
-  const SWING_MS = 330;
+  const RECOVER_MS = 560;
   const COOLDOWN_MS = 450;
-  const CUT_START_MS = SWING_MS * 0.24;
   const HALF_CONE = Math.PI / 3;
   const COMBO_RESET_MS = 900;
   const FLIP_MS = 430;
@@ -42,68 +41,6 @@
     return geo;
   }
 
-  function sphereGeo(r, ws, hs) {
-    ws = ws || 10;
-    hs = hs || 8;
-    const pos = [];
-    const idx = [];
-    for (let y = 0; y <= hs; y++) {
-      const v = (y / hs) * Math.PI;
-      const sy = Math.cos(v) * r;
-      const sr = Math.sin(v) * r;
-      for (let x = 0; x <= ws; x++) {
-        const u = (x / ws) * Math.PI * 2;
-        pos.push(Math.cos(u) * sr, sy, Math.sin(u) * sr);
-      }
-    }
-    for (let y = 0; y < hs; y++) {
-      for (let x = 0; x < ws; x++) {
-        const a = y * (ws + 1) + x;
-        const b = a + ws + 1;
-        idx.push(a, b, a + 1, b, b + 1, a + 1);
-      }
-    }
-    return makeGeo(pos, idx);
-  }
-
-  function cylGeo(rTop, rBot, h, seg, y0) {
-    seg = seg || 10;
-    y0 = y0 || 0;
-    const pos = [];
-    const idx = [];
-    for (let i = 0; i <= seg; i++) {
-      const a = (i / seg) * Math.PI * 2;
-      const ca = Math.cos(a);
-      const sa = Math.sin(a);
-      pos.push(ca * rBot, y0, sa * rBot, ca * rTop, y0 + h, sa * rTop);
-    }
-    for (let i = 0; i < seg; i++) {
-      const b = i * 2;
-      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
-    }
-    return makeGeo(pos, idx);
-  }
-
-  function boxGeo(w, h, d) {
-    const x = w / 2, y = h / 2, z = d / 2;
-    const v = [
-      [-x, -y, -z], [x, -y, -z], [x, y, -z], [-x, y, -z],
-      [-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z],
-    ];
-    const pos = [];
-    const idx = [];
-    const faces = [
-      [0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7],
-      [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0],
-    ];
-    for (const f of faces) {
-      const base = pos.length / 3;
-      for (const k of f) pos.push(v[k][0], v[k][1], v[k][2]);
-      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
-    return makeGeo(pos, idx);
-  }
-
   function quadGeo(w, h) {
     const K = window.__campusMobKit;
     const hw = w / 2, hh = h / 2;
@@ -113,32 +50,6 @@
     );
     geo.setAttribute("uv", new K.F32([0, 0, 1, 0, 1, 1, 0, 1], 2));
     return geo;
-  }
-
-  // 剑身：菱形截面的细长棱柱 + 剑尖（沿 +y 方向）
-  function bladeGeo(len, width, thick) {
-    const pos = [];
-    const idx = [];
-    const rings = [
-      [0, width, thick],
-      [len * 0.94, width * 0.68, thick * 0.7],
-    ];
-    for (const [y, w, t] of rings) {
-      pos.push(w, y, 0, 0, y, t, -w, y, 0, 0, y, -t);
-    }
-    const tip = pos.length / 3;
-    pos.push(0, len, 0);
-    for (let i = 0; i < 4; i++) {
-      const a = i;
-      const b = (i + 1) % 4;
-      idx.push(a, b, a + 4, b, b + 4, a + 4);
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = i + 4;
-      const b = ((i + 1) % 4) + 4;
-      idx.push(a, b, tip);
-    }
-    return makeGeo(pos, idx);
   }
 
   // 刀光弧：以玩家为中心、朝向前方的扇形环带（XZ 平面）
@@ -158,37 +69,211 @@
     return makeGeo(pos, idx);
   }
 
-  // ────────── 长剑模型 ──────────
+  // 青霜剑。以握持点为原点，剑尖沿 +Y。金属切面、嵌玉和柄缠合批为一个网格。
+  const BLADE_TIP = 0.88;
   function buildSword() {
     const K = window.__campusMobKit;
     if (!K) return null;
-    const mat = (color, extra) =>
-      new K.Basic(Object.assign({ color: color, side: K.DoubleSide }, extra || {}));
     const g = new K.Group();
-    const blade = new K.Mesh(bladeGeo(0.62, 0.045, 0.012), mat(0xeaf4ff));
-    blade.position.y = 0.11;
-    g.add(blade);
-    const ridge = new K.Mesh(bladeGeo(0.6, 0.013, 0.016), mat(0xffffff));
-    ridge.position.y = 0.115;
-    g.add(ridge);
-    // 剑身寒光（挥剑时短暂显示）
-    const glow = new K.Mesh(quadGeo(0.13, 0.66), new K.Basic({
-      color: 0x7fe8ff, side: K.DoubleSide, transparent: true, opacity: 0.0, depthWrite: false, blending: 2,
-    }));
-    glow.position.y = 0.42;
+    g.name = "Qingshuang";
+    const pos = [], colors = [], idx = [];
+    const dark = 0x16323c, jade = 0x167a78, mint = 0x83ffdd;
+    const bronze = 0x75401c, gold = 0xe4a543, light = 0xffedaa;
+    function vertex(x, y, z, tint) {
+      pos.push(x, y, z);
+      for (const c of rgbOf(tint)) colors.push(c ** 2.2);
+    }
+    // 将相邻两行顶点连成切面，闭合时用于剑柄及剑首。
+    function strip(a, b, closed = false) {
+      const base = pos.length / 3;
+      for (let i = 0; i < a.length; i++) {
+        vertex(...a[i]);
+        vertex(...b[i]);
+        if (!i && !closed) continue;
+        const j = base + 2 * i, k = i ? j - 2 : base + 2 * a.length - 2;
+        idx.push(k, j, k + 1, k + 1, j, j + 1);
+      }
+    }
+    function collar(y, top, r, r2, palette, aspect = 1) {
+      const row = (h, radius) => palette.map((color, i) => {
+        const a = i * Math.PI * 2 / palette.length;
+        return [Math.sin(a) * radius, h, Math.cos(a) * radius * aspect, color];
+      });
+      strip(row(y, r), row(top, r2), true);
+    }
+    const metal = [gold, light, gold, bronze, gold, light, gold, bronze];
+    const lacquer = [jade, dark, 0x081d2b, dark, jade, dark, 0x081d2b, dark];
+    collar(-0.135, 0.093, 0.021, 0.023, lacquer);
+    // 两股反向绕柄，在青漆底上露出菱形花纹。
+    for (const sense of [-1, 1]) {
+      const braid = [];
+      for (let i = 0; i <= 48; i++) {
+        const a = sense * i * Math.PI / 6;
+        braid.push([0.024 * Math.sin(a), -0.115 + i * 0.00385, 0.024 * Math.cos(a),
+          sense < 0 ? 0x3da89d : 0x53b5a3]);
+      }
+      strip(braid, braid.map(([x,y,z]) => [x, y+0.009, z, 0x061f2a]));
+    }
+    collar(-0.127,-0.112,0.026,0.026,metal);
+    collar(0.063,0.076,0.026,0.026,metal);
+    collar(-0.19, -0.166, 0.009, 0.043, metal, 0.72);
+    collar(-0.166, -0.143, 0.043, 0.043, lacquer, 0.72);
+    collar(-0.143, -0.124, 0.043, 0.022, metal, 0.72);
+    collar(0.072, 0.115, 0.026, 0.048, metal, 0.7);
+    collar(0.115, 0.165, 0.048, 0.032, lacquer, 0.62);
+    collar(0.158, 0.171, 0.038, 0.035, metal, 0.58);
+
+    for (const face of [-1, 1]) {
+      // 双刃从剑格渐收至一点。剑脊两侧用不同明度，细白边勾出开刃。
+      const line = (y, w, h, shadow, shine) => [
+        [-w,y,0,0xffffff],[-w*0.79,y,h*face*0.36,0xdffaff],
+        [-w*0.73,y,h*face*0.4,shadow],[-w*0.07,y,h*face*0.94,0x81abba],
+        [0,y,h*face,0xffffff],[w*0.08,y,h*face*0.94,shine],
+        [w*0.76,y,h*face*0.38,0xb8e4ed],[w,y,0,0xffffff],
+      ];
+      const rows = [
+        line(0.15,0.037,0.016,0x305c77,0x81b5c3),
+        line(0.31,0.033,0.013,0x52879e,0xcdfbff),
+        line(0.53,0.030,0.011,0x92becc,0xffffff),
+        line(0.79,0.022,0.008,0x46718b,0xb5e0eb),
+        line(BLADE_TIP,0,0,0xffffff,0xffffff),
+      ];
+      for (let i = 1; i < rows.length; i++) strip(rows[i - 1], rows[i]);
+      // 双侧如意云头护手，金边包裹青玉芯。
+      for (const side of [-1, 1]) {
+        let last;
+        for (const [x, y, width, depth] of [
+          [0,0.112,0.037,0.037],[0.046,0.116,0.030,0.031],
+          [0.085,0.101,0.021,0.024],[0.114,0.105,0.017,0.020],
+          [0.131,0.126,0.013,0.014],[0.143,0.153,0,0],
+        ]) {
+          const profile = [[-1,0,bronze],[-0.72,0.85,gold],[-0.55,1,dark],
+            [0.3,1,jade],[0.48,1,light],[0.80,0.86,gold],[1,0,light]]
+            .map(([dy, z, c]) => [x * side, y + dy * width, depth * z * face, c]);
+          if (last) strip(last, profile);
+          last = profile;
+        }
+      }
+      // 菱形镶座、剑根金错与玉质剑首。
+      function jewel(y, z, w, h, inset, rim) {
+        const edge = (x, dy, c) => [x, y + dy, face * z, c];
+        strip([edge(0,-h,rim),edge(0,-h,rim),edge(0,-h,rim)],
+          [edge(-w,0,rim),[0,y,face*(z+0.009),inset],edge(w,0,rim)]);
+        strip([edge(-w,0,rim),[0,y,face*(z+0.009),inset],edge(w,0,rim)],
+          [edge(0,h,light),edge(0,h,light),edge(0,h,light)]);
+      }
+      jewel(0.116,0.038,0.045,0.055,light,bronze);
+      jewel(0.116,0.048,0.029,0.036,mint,0x005359);
+      jewel(0.216,0.016,0.013,0.059,gold,bronze);
+      jewel(0.293,0.014,0.006,0.012,light,gold);
+      // 剑根回纹，左右对称镶金线。
+      for (const sign of [-1,1]) {
+        const scroll = [[0.006,0.355],[0.009,0.276],[0.022,0.232],[0.019,0.193],
+          [0.012,0.184],[0.009,0.201],[0.016,0.209],[0.014,0.201]];
+        const path = scroll.map(([x,y]) => [x*sign,y,face*(0.016-x*0.38),gold]);
+        strip(path,path.map(([x,y,z]) => [x+0.0026*sign,y,z,light]));
+      }
+      jewel(-0.155,0.032,0.016,0.019,mint,jade);
+    }
+    const geo = makeGeo(pos, idx);
+    geo.setAttribute("color", new K.F32(colors, 3));
+    const steel = new K.Mesh(geo, new K.Basic({ vertexColors: true, side: K.DoubleSide, toneMapped: false }));
+    g.add(steel);
+    // 把光晕收在剑刃两侧，避免挥剑时整块矩形变白。
+    const glowPos = [], glowColor = [], glowIdx = [];
+    for (const [y,w] of [[0.17,0.052],[0.55,0.045],[0.79,0.034],[BLADE_TIP,0]]) {
+      const base = glowPos.length / 3;
+      for (const x of [-1.6,-0.62,0.62,1.6]) {
+        glowPos.push(x*w,y,0);
+        const k = Math.abs(x) > 1 ? 0 : 1;
+        glowColor.push(k,k,k);
+      }
+      if (base) for (let i = base; i < base + 3; i++) glowIdx.push(i-4,i,i+1,i-4,i+1,i-3);
+    }
+    const halo = makeGeo(glowPos, glowIdx);
+    halo.setAttribute("color", new K.F32(glowColor, 3));
+    const glow = new K.Mesh(halo, new K.Basic({ vertexColors: true, transparent: true, opacity: 0,
+      side: K.DoubleSide, blending: 2, depthWrite: false }));
     glow.name = "SwordGlow";
+    glow.material.forceSinglePass = true;
+    glow.visible = false;
     g.add(glow);
-    const guard = new K.Mesh(boxGeo(0.18, 0.035, 0.06), mat(0xe8b64c));
-    guard.position.y = 0.095;
-    g.add(guard);
-    const grip = new K.Mesh(cylGeo(0.022, 0.024, 0.18, 8, 0), mat(0x7a2c2c));
-    grip.position.y = -0.085;
-    g.add(grip);
-    const pommel = new K.Mesh(sphereGeo(0.034, 8, 6), mat(0xe8b64c));
-    pommel.position.y = -0.1;
-    g.add(pommel);
     g.userData.glow = glow;
+    g.userData.updateSilk = buildSilk(g, K);
     return g;
+  }
+
+  // 剑穗沿重力下垂。用定长约束求解穗尾惯性，传送或长帧后重置。
+  function buildSilk(group, K) {
+    const sections = 10, length = 0.029;
+    const pos = [], idx = [], colors = [], points = [], old = [];
+    for (let i = 0; i <= sections; i++) {
+      points.push(new K.Vector3());
+      old.push(new K.Vector3());
+      for (let j = 0; j < 12; j++) {
+        pos.push(0,0,0);
+        const tint = i === 2 ? 0xffce55 : [0xeb2534,0x770518,0xff603c,0xb10a21,0x650820,0xff4044][j%6];
+        for (const c of rgbOf(tint)) colors.push(c ** 2.2);
+        const a = i*12+j, b = j%3 === 2 ? a-2 : a+1;
+        if (i) idx.push(a-12,b-12,a,a,b-12,b);
+      }
+    }
+    const geo = makeGeo(pos, idx);
+    geo.setAttribute("color", new K.F32(colors, 3));
+    const silk = new K.Mesh(geo, new K.Basic({vertexColors:true, side:K.DoubleSide}));
+    silk.frustumCulled = false;
+    group.add(silk);
+    const anchor = new K.Vector3(), v = new K.Vector3(), side = new K.Vector3(), up = new K.Vector3();
+    const local = new K.Vector3(), inverse = group.matrixWorld.clone();
+    const circle = Array.from({ length: 12 }, (_, i) => {
+      const a = Math.floor(i/3) * Math.PI/2 + 0.4;
+      const b = i%3 * Math.PI*2/3;
+      return [Math.cos(a), Math.sin(a), Math.cos(b), Math.sin(b)];
+    });
+    let last = 0;
+    return function updateSilk(now) {
+      const elapsed = (now-last)/1000;
+      last = now;
+      group.updateWorldMatrix(true, false);
+      inverse.copy(group.matrixWorld).invert();
+      const len = length * v.setFromMatrixColumn(group.matrixWorld, 1).length();
+      anchor.set(0,-0.19,0).applyMatrix4(group.matrixWorld);
+      if (elapsed > 0.2 || anchor.distanceToSquared(points[0]) > 2.25) {
+        for (let i = 0; i <= sections; i++) {
+          points[i].copy(anchor).y -= i * len;
+          old[i].copy(points[i]);
+        }
+      }
+      points[0].copy(anchor);
+      const dt = Math.min(elapsed, 0.04);
+      const drag = Math.exp(-8 * dt);
+      for (let i = 1; i <= sections; i++) {
+        const p = points[i];
+        v.subVectors(p,old[i]).multiplyScalar(drag);
+        old[i].copy(p);
+        p.add(v);
+        p.y -= 12 * dt * dt;
+        v.subVectors(p,points[i-1]).setLength(len);
+        p.copy(points[i-1]).add(v);
+      }
+      for (let i = 0; i <= sections; i++) {
+        v.subVectors(points[Math.min(i+1,sections)],points[Math.max(i-1,0)]).normalize();
+        side.set(0,0,1);
+        if (Math.abs(v.z) > 0.95) side.set(1,0,0);
+        side.cross(v).normalize();
+        up.crossVectors(v,side);
+        const width = len * (i < 2 ? 0.13 : i === 2 ? 0.47 : 0.27);
+        const spread = len * (i < 3 ? 0.04 : 0.15 + 0.48 * (i/sections)**2);
+        for (let j = 0; j < circle.length; j++) {
+          const [x, y, a, b] = circle[j];
+          local.copy(points[i]).addScaledVector(side, x*spread+a*width).addScaledVector(up, y*spread+b*width);
+          if (i === sections) local.addScaledVector(v, len * (0.46*x + 0.24*a));
+          local.applyMatrix4(inverse);
+          geo.attributes.position.setXYZ(i*12+j, local.x, local.y, local.z);
+        }
+      }
+      geo.attributes.position.needsUpdate = true;
+    };
   }
 
   function ownRoot() {
@@ -265,37 +350,62 @@
   // ────────── 剑身朝向（角色坐标系方向向量） ──────────
   const IDLE_DIR = { x: -0.56, y: 0.16, z: 0.81 };
 
-  // 三连击变招：劈 / 撩 / 横扫
+  // 关键姿势为蓄力、过中线、随势、收势。角度为弧度，位移为模型局部单位。
+  // 每行依次是腰转/前倾/侧倾、右肩俯仰/外展、左肩俯仰/外展、剑尖方位/仰角、沉胯/进步。
+  const REST = [0, 0, 0, -0.012, -0.07, -0.012, 0.07, -0.605, 0.161, 0, 0];
   const COMBOS = [
-    {
-      prep: { x: -0.28, y: 0.92, z: 0.25 },
-      end: { x: 0.08, y: -0.52, z: 0.85 },
-      tilt: -0.34, scale: 1.0, half: 0.94,
-      twistPrep: -0.3, twistEnd: 0.34, lunge: 0.16,
+    { // 提腕过肩，踏步斜劈，剑尖压向左前方
+      windup: 88, cut: 128, tilt: -0.37, scale: 1, half: 0.94,
       color: 0x6fe8ff, color2: 0x2aa8ff,
+      ready: [-0.52,-0.14, 0.14, -1.99,-0.54, -0.80,0.46, -0.99, 0.98, 0.025,-0.026],
+      strike:[ 0.35, 0.23,-0.08, -1.25, 0.17,  0.51,0.97,  0.00, 0.08, 0.055, 0.082],
+      finish:[ 0.78, 0.32,-0.19, -0.65, 0.62,  0.86,0.68,  1.02,-0.35, 0.064, 0.092],
+      guard: [ 0.30, 0.10,-0.05, -0.72, 0.24,  0.12,0.44,  0.48,-0.12, 0.023, 0.024],
     },
-    {
-      prep: { x: -0.52, y: -0.46, z: 0.72 },
-      end: { x: 0.38, y: 0.64, z: 0.67 },
-      tilt: 0.36, scale: 1.05, half: 1.0,
-      twistPrep: 0.32, twistEnd: -0.34, lunge: 0.12,
+    { // 从上一剑落点反手挑起，重心从低到高
+      windup: 75, cut: 145, reverse: true, tilt: -0.43, scale: 1.05, half: 1,
       color: 0xffe066, color2: 0xffa31a,
+      ready: [ 0.65, 0.28,-0.20, -0.54, 0.53,  0.51,0.82,  1.06,-0.31, 0.079, 0.028],
+      strike:[ 0.18, 0.12, 0.08, -1.04, 0.13, -0.08,1.23,  0.00, 0.10, 0.027, 0.068],
+      finish:[-0.55,-0.18, 0.19, -2.22,-0.61, -0.61,0.62, -1.08, 0.91, 0.006, 0.018],
+      guard: [-0.32,-0.06, 0.09, -1.38,-0.83, -0.44,0.41, -0.89, 0.55, 0.017,-0.016],
     },
-    {
-      prep: { x: -0.95, y: 0.14, z: 0.28 },
-      end: { x: 0.95, y: 0.06, z: 0.3 },
-      tilt: 0.0, scale: 1.07, half: HALF_CONE,
-      twistPrep: -0.48, twistEnd: 0.48, finisher: true, lunge: 0.22,
+    { // 开肩蓄力，压低重心横扫，刹住剑势后回锋
+      windup: 116, cut: 142, finisher: true, tilt: 0.07, scale: 1.07, half: HALF_CONE,
       color: 0xcaa8ff, color2: 0x8a55ff,
+      ready: [-0.78, 0.08, 0.14, -1.11,-1.05, -0.93,0.26, -1.39, 0.32, 0.072,-0.046],
+      strike:[ 0.38, 0.30,-0.07, -1.32, 0.10,  0.69,1.14,  0.00, 0.01, 0.073, 0.108],
+      finish:[ 0.95, 0.26,-0.16, -1.08, 0.82,  0.97,0.85,  1.37, 0.16, 0.078, 0.102],
+      guard: [ 0.28, 0.04,-0.09, -0.86, 0.25,  0.26,0.45,  0.28, 0.47, 0.027, 0.029],
     },
   ];
 
-  function lerpDir(a, b, t) {
-    const x = a.x + (b.x - a.x) * t;
-    const y = a.y + (b.y - a.y) * t;
-    const z = a.z + (b.z - a.z) * t;
-    const len = Math.hypot(x, y, z) || 1;
-    return { x: x / len, y: y / len, z: z / len };
+  const pose = REST.slice();
+  const initialPose = REST.slice();
+  const direction = { ...IDLE_DIR };
+  let rig = null;
+  let weight = 0;
+  function smooth(x) {
+    const t = Math.min(1, Math.max(0, x));
+    return t * t * (3 - 2 * t);
+  }
+
+  // 两段三次曲线在中线共享切速，避免挥到目标时停顿。
+  function sampleMove(move, ms, i) {
+    const start = move.windup, end = start + move.cut;
+    if (ms < start) return initialPose[i] + (move.ready[i] - initialPose[i]) * smooth(ms / start);
+    if (ms < end) {
+      const t = (ms - start) / move.cut * 2;
+      const u = t < 1 ? t : t - 1;
+      const a = t < 1 ? move.ready[i] : move.strike[i];
+      const b = t < 1 ? move.strike[i] : move.finish[i];
+      const velocity = (move.finish[i] - move.ready[i]) * 0.82;
+      return a + (b - a) * smooth(u) + velocity * u * (1 - u) * (t < 1 ? -u : 1 - u);
+    }
+    const settle = move.finisher ? 420 : 382;
+    const t = smooth((ms - end - 28) / (settle - end - 28));
+    const guard = move.finish[i] + (move.guard[i] - move.finish[i]) * t;
+    return guard + (REST[i] - guard) * smooth((ms - settle) / (RECOVER_MS - settle));
   }
 
   function setSwordDir(dir) {
@@ -329,48 +439,74 @@
   }
 
   function swingPose(now) {
-    const combo = COMBOS[comboIdx] || COMBOS[0];
-    let dir = IDLE_DIR;
-    let twist = 0;
-    let lunge = 0;
-    let glow = 0;
-    if (swingStart) {
-      const p = (now - swingStart) / SWING_MS;
-      if (p >= 1) {
-        swingStart = 0;
-      } else {
-        if (p < 0.24) {
-          const t = p / 0.24;
-          const ease = t * t * (3 - 2 * t);
-          dir = lerpDir(IDLE_DIR, combo.prep, ease);
-          twist = combo.twistPrep * ease;
-          lunge = combo.lunge * 0.35 * ease;
-          glow = 0.5 * ease;
-        } else if (p < 0.6) {
-          const t = (p - 0.24) / 0.36;
-          const ease = t * t * (3 - 2 * t);
-          dir = lerpDir(combo.prep, combo.end, ease);
-          twist = combo.twistPrep + (combo.twistEnd - combo.twistPrep) * ease;
-          lunge = combo.lunge * (0.35 + 0.65 * Math.sin(ease * Math.PI));
-          glow = 1.0;
-        } else {
-          const t = (p - 0.6) / 0.4;
-          const ease = t * t * (3 - 2 * t);
-          dir = lerpDir(combo.end, IDLE_DIR, ease);
-          twist = combo.twistEnd * (1 - ease);
-          lunge = combo.lunge * (1 - ease);
-          glow = 1 - ease;
-        }
+    const move = COMBOS[comboIdx];
+    const ms = Math.max(0, now - swingStart);
+    // 腿先蹬、腰再转、肩带腕，剑锋最后通过中线。
+    for (let i = 0; i < pose.length; i++) {
+      const lead = i >= 9 ? 27 : i < 3 ? 18 : i < 7 ? 9 : 0;
+      pose[i] = sampleMove(move, ms + lead * smooth(ms / move.windup), i);
+    }
+    weight = smooth(ms / 65) * (1 - smooth((ms - 360) / (RECOVER_MS - 360)));
+    const reach = Math.cos(pose[8]);
+    direction.x = Math.sin(pose[7]) * reach;
+    direction.y = Math.sin(pose[8]);
+    direction.z = Math.cos(pose[7]) * reach;
+    if (swordGroup?.userData.glow) {
+      swordGroup.userData.glow.visible = ms < move.windup + move.cut + 112;
+      swordGroup.userData.glow.material.opacity = 0.72 * smooth(ms / move.windup)
+        * (1 - smooth((ms - move.windup - move.cut) / 112));
+    }
+    if (ms >= RECOVER_MS) {
+      swingStart = 0;
+      setSwordDir(IDLE_DIR);
+    }
+  }
+
+  function getRig(root) {
+    if (rig?.root === root) return rig;
+    const bone = name => root.getObjectByName(name);
+    const leg = side => ({ hip: bone("Hip" + side), knee: bone("Knee" + side), ankle: bone("Ankle" + side) });
+    rig = { root, body: bone("Body"), right: bone("ShoulderR"), left: bone("ShoulderL"),
+      hand: bone("HandR"), lead: leg("R"), rear: leg("L") };
+    return rig;
+  }
+
+  // 以脚踝为支点解两节腿骨，保留走跑时原有步幅。
+  function stance(leg, advance, bend, spread, blend) {
+    const { hip, knee, ankle } = leg;
+    if (!hip || !knee || !ankle) return;
+    const thigh = -advance - bend * 0.5;
+    const shin = thigh + bend;
+    const height = 0.044 + 0.127 * Math.cos(thigh) + 0.02 * Math.sin(thigh)
+      + 0.121 * Math.cos(shin) - 0.013 * Math.sin(shin);
+    hip.position.y += (height - hip.position.y) * blend;
+    hip.rotation.x += (thigh - hip.rotation.x) * blend;
+    hip.rotation.z += (spread - hip.rotation.z) * blend;
+    knee.rotation.x += (bend - knee.rotation.x) * blend;
+    ankle.rotation.x += (-shin - ankle.rotation.x) * blend;
+  }
+
+  // 在基础姿态之后叠加；这些通道每帧由角色动画重置，不累积旋转。
+  function applyStrike(root, running, air) {
+    const { body, right, left, hand, lead, rear } = getRig(root);
+    if (body && right && left) {
+      const planted = air || flip ? 0 : 1 - running;
+      body.rotation.y += pose[0];
+      body.rotation.x += pose[1];
+      body.rotation.z += pose[2];
+      body.position.y -= pose[9] * (0.4 + 0.6 * planted);
+      right.rotation.x += (pose[3] - right.rotation.x) * weight;
+      right.rotation.z += (pose[4] - right.rotation.z) * weight;
+      left.rotation.x += (pose[5] - left.rotation.x) * weight;
+      left.rotation.z += (pose[6] - left.rotation.z) * weight;
+      if (hand) hand.rotation.x += (pose[8] * 0.32 - hand.rotation.x) * weight;
+      if (planted > 0) {
+        const step = pose[10];
+        stance(lead, 0.19 + step * 3.1, 0.48 + pose[9] * 6, -0.20, weight * planted);
+        stance(rear, -0.24 - step * 2, 0.40 + pose[9] * 3, 0.23, weight * planted);
       }
-    } else {
-      const t = now / 1000;
-      dir = { x: IDLE_DIR.x, y: IDLE_DIR.y + Math.sin(t * 1.6) * 0.02, z: IDLE_DIR.z };
     }
-    setSwordDir(dir);
-    if (swordGroup && swordGroup.userData.glow) {
-      swordGroup.userData.glow.material.opacity = 0.95 * Math.max(0, Math.min(1, glow));
-    }
-    return { twist: twist, lunge: lunge };
+    setSwordDir(direction);
   }
 
   // 收集角色腿部骨骼（用于翻滚收腿），并记录原始旋转
@@ -413,12 +549,12 @@
     flipObj.legs = null;
   }
 
-  // ────────── 角色身体动作：前空翻 + 挥剑拧身 ──────────
-  function updateBodyMotion(now, swingInfo) {
+  // ────────── 角色身体动作：前空翻 ──────────
+  function updateBodyMotion(now) {
     const root = ownRoot();
     const wrap = ensureBodyWrap(root);
     if (!wrap) return;
-    let rotX = 0, rotY = 0, posY = 0, posZ = 0;
+    let rotX = 0, posY = 0, posZ = 0;
     if (flip) {
       const p = (now - flip.start) / flip.dur;
       if (p >= 1) {
@@ -443,12 +579,7 @@
         }
       }
     }
-    if (swingInfo) {
-      rotY = swingInfo.twist;
-      posZ += swingInfo.lunge;
-    }
     wrap.rotation.x = rotX;
-    wrap.rotation.y = rotY;
     wrap.position.y = posY;
     wrap.position.z = posZ;
   }
@@ -623,7 +754,7 @@
     const span = combo.half * 2;
     for (let i = 0; i <= steps; i++) {
       const u = i / steps;
-      const a = (u - 0.5) * span;
+      const a = (u - 0.5) * span * (combo.reverse ? -1 : 1);
       for (const r of [1.35, 2.95]) {
         pos.push(Math.sin(a) * r, combo.finisher ? 0.48 * (u - 0.5) : 0, Math.cos(a) * r);
       }
@@ -661,16 +792,16 @@
     pivot.visible = flash.visible = false;
     K.scene.add(pivot);
     K.scene.add(flash);
-    addEffect({ kind: "blade", blade, combo, born: swingStart + CUT_START_MS,
+    addEffect({ kind: "blade", blade, combo, born: swingStart + combo.windup,
       dur: combo.finisher ? 330 : 285 });
   }
 
   function updateBlade(e, p) {
     const { arc, pivot, flash, steps, span } = e.blade;
     const { combo } = e;
-    const cut = Math.min(1, p * e.dur / (SWING_MS * 0.36));
-    const sweep = 1 - (1 - cut) ** 2;
-    const fade = Math.max(0, (p - 0.38) / 0.62);
+    const cut = Math.min(1, p * e.dur / combo.cut);
+    const sweep = smooth(cut);
+    const fade = Math.max(0, (p * e.dur - combo.cut) / (e.dur - combo.cut));
     const start = Math.floor(steps * fade * fade);
     const end = Math.ceil(steps * sweep);
     arc.geometry.setDrawRange(start * 6, (end - start) * 6);
@@ -682,7 +813,7 @@
     // 锋尖闪光跟随弧面前缘，在收剑前熄灭。
     flash.visible = cut < 1;
     if (flash.visible) {
-      const angle = (sweep - 0.5) * span;
+      const angle = (sweep - 0.5) * span * (combo.reverse ? -1 : 1);
       flash.position.set(Math.sin(angle) * 2.4, combo.finisher ? 0.48 * (sweep - 0.5) : 0, Math.cos(angle) * 2.4);
       arc.localToWorld(flash.position);
       const camera = window.__campusMobKit.camera;
@@ -740,14 +871,15 @@
 
   function updateTrail(now) {
     if (!trail) return false;
-    const LIFE = 160;
+    const LIFE = 135;
     if (swingStart && swordGroup) {
-      const t = (now - swingStart) / SWING_MS;
-      if (t > 0.17 && t < 0.74) {
+      const move = COMBOS[comboIdx];
+      const t = now - swingStart - move.windup;
+      if (t > -20 && t < move.cut + 30 && trail.samples[trail.samples.length - 1]?.t !== now) {
         try {
           swordGroup.updateWorldMatrix(true, false);
           const vi = trail.vi.set(0, 0.14, 0);
-          const vo = trail.vo.set(0, 0.76, 0);
+          const vo = trail.vo.set(0, BLADE_TIP, 0);
           swordGroup.localToWorld(vi);
           swordGroup.localToWorld(vo);
           trail.samples.push({ ix: vi.x, iy: vi.y, iz: vi.z, ox: vo.x, oy: vo.y, oz: vo.z, t: now });
@@ -952,10 +1084,12 @@
     if (now - comboAt > COMBO_RESET_MS) comboIdx = 0;
     else comboIdx = (comboIdx + 1) % COMBOS.length;
     comboAt = now;
+    for (let i = 0; i < pose.length; i++) initialPose[i] = pose[i];
     swingStart = now;
+    swordGroup?.userData.glow.material.color.setHex(COMBOS[comboIdx].color);
     spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
     startTrail(comboIdx);
-    window.__campusActionAudio?.play("cut" + comboIdx, CUT_START_MS / 1000);
+    window.__campusActionAudio?.play("cut" + comboIdx, COMBOS[comboIdx].windup / 1000);
     try { window.__campusScreenShake?.(0.05 + comboIdx * 0.025); } catch (e) {}
     try {
       const n = ensureNet();
@@ -968,8 +1102,17 @@
     if (window.__campusRequestRender) window.__campusRequestRender();
   }
 
-  // 主程序每帧角色 pose 之后立即收腿，避免被走路/跳跃姿态覆盖
-  window.__campusAfterActorPose = function () {
+  // 与主程序的步行和跳跃共用同一帧，先处理肩腕再更新剑穗和拖尾。
+  window.__campusAfterActorPose = function (running = 0, air = false) {
+    const root = ownRoot();
+    if (swingStart && root) {
+      swingPose(document.timeline?.currentTime ?? performance.now());
+      applyStrike(root, running, air);
+    } else if (swordGroup) {
+      setSwordDir(IDLE_DIR);
+    }
+    swordGroup?.userData.updateSilk(performance.now());
+    if (trail && swingStart) updateTrail(document.timeline?.currentTime ?? performance.now());
     if (flip && flip.legs) applyFlipTuck(flip, flip.currentTuck || 0);
   };
 
@@ -1028,7 +1171,7 @@
       // 服务端确认命中：火花爆发 + 微震屏 + 金属声
       // 低延迟下确认可能早于出剑，命中声与火花等到剑锋展开再播放。
       const strike = lastStrike;
-      const delay = lastAttackAt + CUT_START_MS + 46 - performance.now();
+      const delay = lastAttackAt + COMBOS[comboIdx].windup + COMBOS[comboIdx].cut * 0.5 - performance.now();
       const impact = () => {
         try { spawnHitBurst(strike); } catch (e) {}
         try { window.__campusScreenShake?.(0.14); } catch (e) {}
@@ -1128,27 +1271,21 @@
     lastTs = now;
     let active = false;
     const root = ownRoot();
-    if (root && (swordRoot !== root || swordHand !== findRightHand(root))) {
+    if (root && (swordRoot !== root || !swordGroup?.parent || swordHand !== findRightHand(root))) {
       ensureSword();
       active = true;
     }
-    let swingInfo = null;
     if (swingStart) {
-      swingInfo = swingPose(now);
+      if (now - swingStart >= RECOVER_MS) swingPose(now);
       active = true;
     }
-    if (updateTrail(now)) active = true;
+    if (flip || bodyWrap?.rotation.x) {
+      updateBodyMotion(now);
+      active = true;
+    }
+    if (!swingStart && updateTrail(now)) active = true;
     if (effects.length) {
       updateEffects(now, dt);
-      active = true;
-    }
-    if (flip) {
-      updateBodyMotion(now, swingInfo);
-      active = true;
-    } else if (swingInfo) {
-      updateBodyMotion(now, swingInfo);
-    } else if (bodyWrap && (bodyWrap.rotation.x || bodyWrap.rotation.y || bodyWrap.position.y || bodyWrap.position.z)) {
-      updateBodyMotion(now, null);
       active = true;
     }
     if (active) {
