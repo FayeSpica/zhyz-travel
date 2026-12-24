@@ -251,7 +251,7 @@
         }
         const a = sample(7), b = sample(8);
         setSwordDir({x:Math.sin(a)*Math.cos(b),y:Math.sin(b),z:Math.cos(a)*Math.cos(b)},entry.held,state.hand,root);
-      } else setSwordDir(IDLE_DIR,entry.held,state.hand,root);
+      } else setSwordDir(carryDirection(entry.glide),entry.held,state.hand,root);
     }
     if (now - state.swing < RECOVER_MS || now - state.thrown < 420) return true;
   };
@@ -498,6 +498,11 @@
       const wrap = new K.Group();
       root.add(wrap);
       wrap.add(body);
+      // 两条腿的蒙皮是根节点的直接子级，随躯干一起翻转。
+      for (const name of ["LegR","LegL"]) {
+        const leg = root.getObjectByName(name);
+        if (leg?.parent === root) wrap.add(leg);
+      }
       bodyWrap = wrap;
       bodyWrapRoot = root;
     } else {
@@ -537,6 +542,16 @@
 
   // ────────── 剑身朝向（角色坐标系方向向量） ──────────
   const IDLE_DIR = { x: -0.56, y: 0.16, z: 0.81 };
+  // 平飞时把剑沿右臂向后带。按角度过渡，避免剑锋从身体中间穿过。
+  const glideDir = { ...IDLE_DIR };
+  function carryDirection(glide) {
+    if (!glide) return IDLE_DIR;
+    const yaw = -.605 - 2.26 * glide;
+    glideDir.x = Math.sin(yaw);
+    glideDir.y = .16 + .08 * glide;
+    glideDir.z = Math.cos(yaw);
+    return glideDir;
+  }
 
   // 关键姿势为蓄力、过中线、随势、收势。角度为弧度，位移为模型局部单位。
   // 每行依次是腰转/前倾/侧倾、右肩俯仰/外展、左肩俯仰/外展、剑尖方位/仰角、沉胯/进步。
@@ -753,14 +768,21 @@
     const wrap = ensureBodyWrap(root);
     if (!wrap) return;
     let rotX = 0, posY = 0, posZ = 0;
-    if (flip) {
-      const p = (now - flip.start) / flip.dur;
+    if (flip?.exit) {
+      // 翻滚途中转入平飞，沿最近的角度回正，由步行骨架接管俯身。
+      const u = smooth((now - flip.exit) / 100);
+      rotX = flip.from * (1-u);
+      posY = FLIP_CENTER_H * (1-Math.cos(rotX));
+      posZ = -FLIP_CENTER_H * Math.sin(rotX);
+      if (u >= 1) flip = null;
+    } else if (flip) {
+      const p = Math.max(0, (now - flip.start) / flip.dur);
       if (p >= 1) {
         restoreFlipLegs(flip);
         flip = null;
       } else {
         const ease = p * p * (3 - 2 * p);
-        const ang = ease * Math.PI * 2;
+        const ang = flip.from + ease * (Math.PI * 2 - flip.from);
         rotX = ang;
         posY = FLIP_CENTER_H * (1 - Math.cos(ang));
         posZ = -FLIP_CENTER_H * Math.sin(ang);
@@ -1527,7 +1549,7 @@
   }
 
   // 与主程序的步行和跳跃共用同一帧，先处理肩腕再更新剑穗和拖尾。
-  window.__campusAfterActorPose = function (running = 0, air = false) {
+  window.__campusAfterActorPose = function (running = 0, air = false, glide = 0) {
     const root = ownRoot();
     if (weapon === "firecracker" && root && !window.__campusWorld?.isCarMode?.()) {
       if (!cracker) cracker = newCracker();
@@ -1543,20 +1565,23 @@
       swingPose(document.timeline?.currentTime ?? performance.now());
       applyStrike(root, running, air);
     } else if (swordGroup?.visible) {
-      setSwordDir(IDLE_DIR);
+      setSwordDir(carryDirection(glide));
     }
+    if (glide || wake?.visible) updateWake(glide,root);
     if (swordGroup?.visible) swordGroup.userData.updateSilk(performance.now());
     if (trail && swingStart) updateTrail(document.timeline?.currentTime ?? performance.now());
     if (flip && flip.legs) applyFlipTuck(flip, flip.currentTuck || 0);
   };
 
   // ────────── 二段跳：轻功前空翻 ──────────
-  window.__campusOnDoubleJump = function (dx, dz, wall = false) {
+  window.__campusOnDoubleJump = function (dx, dz, wall = false, lean = 0) {
     const now = performance.now();
     // 二段跳紧接蹬墙时保留正在进行的空翻，避免骨骼瞬间跳回起始姿势。
-    if (!flip || now - flip.start >= flip.dur) {
+    if (!flip || flip.exit || now - flip.start >= flip.dur) {
       if (flip) restoreFlipLegs(flip);
-      flip = { start: now, dur: wall ? 360 : FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
+      const from = 1.22*lean + (flip?.exit ? bodyWrap?.rotation.x || 0 : 0);
+      flip = { start: now, from, dur: wall ? 360 : FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
+      updateBodyMotion(now);
     }
     window.__campusActionAudio?.play("flight");
     spawnWindArc(ownRoot(), Math.atan2(dx, dz), wall);
@@ -1678,8 +1703,52 @@
     addEffect({kind:"blade",blade,combo,pool,born:now+combo.windup,dur:combo.finisher ? 330 : 285});
   }
 
+  // 两侧掠过的细风线合并成一个网格，沿飞行方向拉长。每次冲刺复用。
+  let wake, wakeYaw;
+  function updateWake(glide,root) {
+    if (!glide || !root || window.__campusWorld?.firstPerson) {
+      if (wake) wake.visible = false;
+      return;
+    }
+    if (!wake) {
+      const K = window.__campusMobKit;
+      const pos = [], colors = [], indices = [];
+      for (const side of [-1,1]) for (let layer=0; layer<3; layer++) {
+        for (let i=0; i<=16; i++) {
+          const u = i/16, taper = Math.sin(u*Math.PI)**.62;
+          const x = side*(.31 + layer*.082 + .17*Math.sin(u*2.4));
+          const y = layer*.15 + .095*Math.sin(4*u + layer) - .07;
+          const z = .24 - layer*.13 - u*(2.05 - layer*.35);
+          const width = taper*(layer===1 ? .027 : .014);
+          const j = pos.length / 3;
+          pos.push(x-side*width,y-width,z, x,y,z, x+side*width,y+width,z);
+          colors.push(0,0,0, .5*taper,taper,taper, 0,0,0);
+          if (i) indices.push(j-3,j,j+1,j-3,j+1,j-2,j-2,j+1,j+2,j-2,j+2,j-1);
+        }
+      }
+      const geo = makeGeo(pos,indices);
+      geo.setAttribute("color",new K.F32(colors,3));
+      wake = new K.Mesh(geo,new K.Basic({vertexColors:true,side:K.DoubleSide,
+        transparent:true,blending:2,depthWrite:false}));
+      wake.material.forceSinglePass = true;
+      wake.renderOrder = 19;
+      wake.name = "GlideWake";
+      K.scene.add(wake);
+    }
+    wake.visible = true;
+    wake.position.copy(root.position);
+    wake.position.y += .82;
+    wake.rotation.y = wakeYaw;
+    wake.scale.z = .15 + glide*.85;
+    wake.material.opacity = .86*glide;
+  }
   window.__campusOnDash = function (yaw) {
-    spawnWindArc(ownRoot(),yaw,false);
+    wakeYaw = yaw;
+    if (flip) {
+      restoreFlipLegs(flip);
+      const angle = bodyWrap?.rotation.x || 0;
+      flip = {exit:performance.now(), from:Math.atan2(Math.sin(angle),Math.cos(angle))};
+    }
     window.__campusActionAudio?.play("flight");
   };
 

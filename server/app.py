@@ -693,7 +693,7 @@ class Player:
     y: int | None = None
     z: int | None = None
     yaw: int = 0
-    air: bool = False
+    air: int = 0  # 移动包末字节，0 落地，1 腾空，2..255 为平飞姿态权重。
     last_say: float = 0.0
     last_fire: float = 0.0
     last_rocket: float = 0.0
@@ -738,7 +738,7 @@ class Player:
             self.y or 0,
             self.z or 0,
             self.yaw,
-            1 if self.air else 0,
+            self.air,
         )
 
 
@@ -3453,7 +3453,7 @@ class CampusHub:
             player.y = None
             player.z = None
             player.yaw = 0
-            player.air = False
+            player.air = 0
             player.gas_active = False
             player.gas_last_emit_at = 0.0
             player.car_mode = False
@@ -3983,15 +3983,15 @@ class CampusHub:
                 x, y, z, yaw, air = (int(value) for value in data[1:6])
             except (TypeError, ValueError):
                 return
-            if not all(-32768 <= value <= 32767 for value in (x, y, z, yaw)):
+            if not 0 <= air <= 255 or not all(-32768 <= value <= 32767 for value in (x, y, z, yaw)):
                 return
             async with self.lock:
                 changed = (player.x, player.y, player.z, player.yaw, player.air) != (
-                    x, y, z, yaw, bool(air)
+                    x, y, z, yaw, air
                 )
                 player.x, player.y, player.z = x, y, z
                 player.yaw = yaw
-                player.air = bool(air)
+                player.air = air
                 if changed:
                     await self.broadcast_movement(player)
                 if player.gas_active:
