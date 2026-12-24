@@ -646,7 +646,8 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     window.addEventListener("campus-enter", resolve, {once:true});
   });
   window.__campusActionReady = window.__campusEntry.then(function(){
-    return window.__campusActionAudio?.preload(actionRemote, actionPath);
+    return Promise.all([window.__campusActionAudio?.preload(actionRemote, actionPath),
+      window.__campusRoomId===2 && window.__campusActionAudio?.loadGuns()]);
   });
   var cover = document.getElementById("cover");
   var carMeta = document.querySelector('meta[name="car-model"]');
@@ -831,7 +832,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>新增校园守晶！从南门到三拱内院，架塔、换枪，迎战感染者、外星哨兵和异种巢母。经典姜诗模式也会沿楼梯追击，修复隔层受伤。</span>
+      <span>校园守晶缩短跑图距离，南、东、西三门进攻。枪械改为手动瞄准，加入独立枪声，减少持枪跑动晃动。经典姜诗模式也会沿楼梯追击，修复隔层受伤。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>

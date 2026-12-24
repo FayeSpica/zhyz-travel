@@ -77,6 +77,13 @@ class ClimbTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(app._nav_walkable(gate[0], gate[2]))
 
 
+def sight(player, z):
+    x, y, b = player.position()
+    origin = [x, y + 1.3, b]
+    delta = [z["x"] - x, z["y"] + 1.0 - origin[1], z["z"] - b]
+    return [*origin, *(v / math.hypot(*delta) for v in delta), 110]
+
+
 class DefenseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.h, self.r, self.p = setup(2)
@@ -90,10 +97,53 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_road(self):
         self.assertEqual(df.sample(0)[0], [-77.2, 0.08, 291.96])
-        self.assertEqual(df.sample(df.END)[0], [-106.64, 2.18, -211.4])
-        for i in range(int(df.LENGTHS[-3] * 4)):
-            x, _y, z = df.sample(i / 4)[0]
-            self.assertTrue(app._nav_walkable(x, z), (i, x, z))
+        for lane, points in enumerate(df.DISTANCES):
+            self.assertEqual(df.sample(points[-1], lane)[0], list(df.ROAD[-1]))
+            for i in range(int(points[-3] * 4)):
+                x, _y, z = df.sample(i / 4, lane)[0]
+                self.assertTrue(app._nav_walkable(x, z), (lane, i, x, z))
+
+    async def test_lanes(self):
+        await self.cmd("df_start")
+        for i in range(df.WAVES[0]):
+            df.spawn(self.r)
+        self.assertEqual({z["lane"] for z in self.r.zombies}, {0, 1, 2})
+        self.assertEqual(df.status(self.r)["lane"], 1)
+        self.h._send_text = AsyncMock()
+        await self.cmd("df_travel", 1)
+        dest = json.loads(self.h._send_text.call_args.args[1])[1]
+        self.assertLess(math.dist(dest, df.EAST[0]), 25)
+        for z in self.r.zombies:
+            z["d"] = df.ENDS[z["lane"]] - 3
+        self.assertLessEqual(df.status(self.r)["distance"], 3)
+
+    async def test_manual_aim(self):
+        await self.cmd("df_start")
+        df.spawn(self.r)
+        z = self.r.zombies[0]
+        put(self.p, df.sample(25)[0])
+        ray = sight(self.p, z)
+        for bad in [
+            [],
+            [z["id"]],
+            [*ray[:3], 0, 0, 0, 99],
+            [999, *ray[1:]],
+            [*ray[:-1], 5],
+            [*ray[:3], 0, 0, 1, 80],
+            [*ray[:3], 0, 1, 0, 80],
+        ]:
+            await self.cmd("df_fire", *bad)
+            self.p.mode_stats.pop("ready", None)
+            self.assertEqual(z["hp"], z["max_hp"])
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(z["hp"], z["max_hp"] - 17)
+        self.p.mode_stats.update(gun=2, ready=0)
+        await self.cmd("df_fire", *ray)
+        point = self.s["shots"][0][1]
+        self.assertLess(math.dist(point, df.position(z)), 2)
+        z["d"] = 30
+        await self.m.tick(self.h, self.r, 1, 0.4)
+        self.assertEqual(z["hp"], z["max_hp"] - 17)
 
     async def test_cooperation_and_bounds(self):
         await self.cmd("df_build", 4, 0, 0)
@@ -116,15 +166,16 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         z = self.r.zombies[0]
         hp = z["hp"]
         put(self.p, df.ROAD[-1])
-        await df.shoot(self.h, self.r, self.p, z["id"], 1)
+        await df.shoot(self.h, self.r, self.p, sight(self.p, z), 1)
         self.assertEqual(z["hp"], hp)
         put(self.p, df.sample(18)[0])
-        self.p.yaw = 3141
-        await df.shoot(self.h, self.r, self.p, z["id"], 2)
+        reverse = sight(self.p, z)
+        reverse[3:6] = [-v for v in reverse[3:6]]
+        await df.shoot(self.h, self.r, self.p, reverse, 2)
         self.assertEqual(z["hp"], hp)
-        self.p.yaw = 0
+
         for _ in range(5):
-            await df.shoot(self.h, self.r, self.p, z["id"], 3)
+            await df.shoot(self.h, self.r, self.p, sight(self.p, z), 3)
         self.assertEqual(z["hp"], hp - 17)
         for command in ("wave", "sword", "equip", "car"):
             self.assertTrue(await self.m.handle_command(self.h, self.r, self.p, [command]))
@@ -137,11 +188,11 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.p.mode_stats["gun"] = 1
         for z in self.r.zombies:
             z["hp"] = 200
-        await df.shoot(self.h, self.r, self.p, 64001, 1)
+        await df.shoot(self.h, self.r, self.p, sight(self.p, self.r.zombies[0]), 1)
         self.assertEqual([z["hp"] for z in self.r.zombies], [95] * 3)
         self.p.mode_stats["gun"] = 2
         await self.m.tick(self.h, self.r, 1, 0.1)
-        await df.shoot(self.h, self.r, self.p, 64001, 2)
+        await df.shoot(self.h, self.r, self.p, sight(self.p, self.r.zombies[0]), 2)
         self.assertEqual(self.s["kills"], 0)
         for _ in range(5):
             await self.m.tick(self.h, self.r, 2, 0.1)
@@ -166,12 +217,13 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             df.spawn(self.r)
         mob = {m["type"]: m for m in self.r.zombies}
         self.assertEqual(len(mob), 7)
+        mob["infected"]["lane"] = mob["herald"]["lane"]
         await self.m.tick(self.h, self.r, 1, 0.1)
         self.assertGreater(mob["scout"]["y"], 0.75)
-        self.assertGreater(mob["infected"]["velocity"], 16)
+        self.assertGreater(mob["infected"]["velocity"], 16 * df.UNIT)
         mob["herald"]["dead"] = True
         await self.m.tick(self.h, self.r, 1.1, 0.1)
-        self.assertEqual(mob["infected"]["velocity"], 16)
+        self.assertEqual(mob["infected"]["velocity"], 16 * df.UNIT)
         self.s["towers"][6] = {"kind": 1, "level": 1, "ready": 0}
         for z in self.r.zombies:
             z["x"], z["y"], z["z"] = df.PADS[6]
@@ -187,7 +239,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
     async def test_full_game(self):
         placements = [(5, 1), (4, 2), (6, 0), (3, 0), (2, 0), (1, 0)]
         t = 0
-        pos = df.sample(df.END - 4)[0]
+        pos = df.sample(df.ENDS[0] - 4)[0]
         put(self.p, pos)
         for wave in range(1, 6):
             while placements and self.s["cash"] >= df.TOWERS[placements[0][1]][0]:
@@ -200,9 +252,9 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
                 await self.m.tick(self.h, self.r, t, 0.1)
                 self.assertLessEqual(len(self.r.zombies), df.MAX_LIVE)
                 if self.r.zombies:
-                    z = max(self.r.zombies, key=lambda m: m["d"])
+                    z = min(self.r.zombies, key=df.remaining)
                     self.p.yaw = round(math.atan2(z["x"] - pos[0], z["z"] - pos[2]) * 1000)
                     if math.dist(df.position(z), pos) < 60:
-                        await df.shoot(self.h, self.r, self.p, z["id"], t)
+                        await df.shoot(self.h, self.r, self.p, sight(self.p, z), t)
         self.assertEqual(self.s["phase"], "won")
         self.assertEqual(self.s["kills"], sum(df.WAVES))

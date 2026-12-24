@@ -29,6 +29,13 @@ window.__createTouchCamera = function (hud, axis, input, render) {
     get observing() { return eyeId !== null || !!returning; },
     get manual() { return manual || view.observing; },
     reset, pan, update,
+    dragSight(dx, dy) {
+      if (eyeId !== null) return;
+      const rate = Math.PI / clamp(Math.min(innerWidth, innerHeight) * 1.55, 490, 940);
+      rotation.y -= dx * rate;
+      rotation.x = clamp(rotation.x - dy * rate * .72, -1.01, .63);
+      render();
+    },
     onStrike: deferFollow
   };
 
@@ -104,7 +111,7 @@ window.__createTouchCamera = function (hud, axis, input, render) {
       tilt = fromPitch * weight;
       if (t === 1) returning = 0;
     }
-    const aiming = document.body.classList.contains("fc-aiming") || document.body.classList.contains("bb-aiming");
+    const aiming = window.__defense?.active || document.body.classList.contains("fc-aiming") || document.body.classList.contains("bb-aiming");
     const kick = motor.wallJump && motor.air && moved;
     let centering = false;
     if (!view.manual && !aiming && !guide && now >= resumeAt && (!motor.air || kick)) {

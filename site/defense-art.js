@@ -268,14 +268,7 @@ window.createDefenseArt = function (kit, config) {
   }
   function armor(){
     return model("patrol",(part,box,oval)=>{
-      oval(0,.96,.055,.149,.116,.146,webbing,0,22);
-      oval(0,.937,.065,.155,.052,.16,phosphate,0,22);
-      oval(0,.951,.06,.154,.046,.159,webbing,0,22);
-      box(0,.953,-.093,.106,.044,.033,gunmetal);
-      for(const x of [-.027,0,.027])box(x,.953,-.111,.017,.009,.006,aqua);
       for(const sign of [-1,1]){
-        box(sign*.134,.895,.041,.046,.112,.099,black);
-        box(sign*.149,.897,.041,.034,.083,.082,webbing);
         oval(sign*.123,.646,-.1,.062,.114,.071,webbing,-sign*.38);
         box(sign*.132,.52,-.132,.052,.316,.092,grip);
       }
@@ -361,7 +354,7 @@ window.createDefenseArt = function (kit, config) {
     const skin=brute?0x9a806e:0x9ca899, bone=0xc4cdb6;
     const light=flying?0x81fdff:caller?0xff4fc3:boss?0xff932b:red;
     const group=new Group(),body=new Group(),limbs=[];
-    const scale=boss?2.32:brute?1.44:runner?.89:1;
+    const scale=config.unit*(boss?2.32:brute?1.44:runner?.89:1);
     group.add(body);body.scale.setScalar(scale);
     group.userData.barHeight=scale*(flying?1.32:crawler?1.45:2.06);
     const core=model("mob"+type,(part,box,oval,face,ring)=>{
@@ -466,7 +459,7 @@ window.createDefenseArt = function (kit, config) {
     return {group,actor};
   }
   function place(object,pos) {object.position.set(...pos);base.add(object);return object}
-  const home=config.road.at(-1);
+  const home=config.roads[0].at(-1);
   const aqua=0x6bfff2, jade=0x008caa, gilt=0xffde80, pearl=0xfff9cf;
   const polar=(a,r,y)=>[Math.cos(a)*r,y,Math.sin(a)*r];
   place(model("altar",(part,box,oval,face,ring)=>{
@@ -550,6 +543,7 @@ window.createDefenseArt = function (kit, config) {
       part(0,.25,0,1.78,.04,1.78,gunmetal,12);
       box(0,.28,0,1,.03,.2,white);box(0,.28,0,.2,.03,1,white);
     }),pos);
+    pad.scale.setScalar(config.unit);
     pads.push({pad});
   }
   function update(towers) {
@@ -560,7 +554,7 @@ window.createDefenseArt = function (kit, config) {
       p.mesh?.removeFromParent();
       p.mesh=null;
       p.pad.visible=!t;
-      if(t) p.mesh=place(tower(t[1],t[2]),config.pads[i]);
+      if(t){p.mesh=place(tower(t[1],t[2]),config.pads[i]);p.mesh.scale.setScalar(config.unit)}
     });
   }
   function pose(root,k,visible) {
@@ -574,7 +568,9 @@ window.createDefenseArt = function (kit, config) {
       if(!gear.parent)(root.getObjectByName("Pear")||root).add(gear);
       hand.add(mesh);
       if(hand===root)mesh.position.set(.28,.74,.28);
-      state={mesh,k,hand,gear,equip:performance.now(),right:root.getObjectByName("ShoulderR"),left:root.getObjectByName("ShoulderL"),
+      const scale=state?.scale||root.scale.clone();
+      root.scale.copy(scale).multiplyScalar(config.unit);
+      state={mesh,k,hand,gear,scale,equip:performance.now(),right:root.getObjectByName("ShoulderR"),left:root.getObjectByName("ShoulderL"),
              inv:root.quaternion.clone(),q:root.quaternion.clone()};
       weapons.set(root,state);
     }
@@ -585,12 +581,13 @@ window.createDefenseArt = function (kit, config) {
     mesh.quaternion.copy(hand.getWorldQuaternion(inv).invert()).multiply(root.getWorldQuaternion(q));
     const now=performance.now(),kick=Math.max(0,((state.kick||0)-now)/140);
     const draw=Math.max(0,1-(now-state.equip)/505);
-    const firing=now<(state.kick||0)+1180 || (root===window.__campusWorld.getActorRoot() && window.__defense.aimYaw!=null);
+    const firing=now<(state.kick||0)+1180 || (root===window.__campusWorld.getActorRoot() && window.__defense.aiming);
     const elapsed=Math.min(60,now-(state.lastPose||now));
     state.lastPose=now;
     state.ready=(state.ready??0)+((firing?1:0)-(state.ready??0))*(1-Math.exp(-elapsed*(firing?.038:.008)));
     const rest=(1-state.ready)*(.57+draw*.57);
-    mesh.rotateX(-kick*.142+rest*.31);
+    const pitch=root===window.__campusWorld.getActorRoot()?kit.camera.rotation.x-.157:0;
+    mesh.rotateX(-kick*[.039,.112,.085][k]+rest*.31-state.ready*pitch);
     mesh.rotateY(-rest);
     mesh.rotateZ(rest*.24);
     if(draw||kick||Math.abs(state.ready-(firing?1:0))>.005)poseMoving=true;
@@ -617,7 +614,7 @@ window.createDefenseArt = function (kit, config) {
   function shot(id,k,a,b,root){
     const weapon=weapons.get(root);
     if(weapon){weapon.kick=performance.now()+140;weapon.ready=1}
-    const start=[a[0],a[1]+(id<0?1.84:.85),a[2]],end=[b[0],b[1]+.68,b[2]];
+    const start=[a[0],a[1]+(id<0?1.84:.85)*config.unit,a[2]],end=id<0?[b[0],b[1]+.68*config.unit,b[2]]:b;
     if(id<0 && pads[-id-1]?.mesh)pads[-id-1].mesh.rotation.y=Math.atan2(b[0]-a[0],b[2]-a[2]);
     if(weapon?.mesh.visible)weapon.mesh.localToWorld(new Vector3(0,.12,[.834,.78,.73][k])).toArray(start);
     if(k!==4){
@@ -626,7 +623,12 @@ window.createDefenseArt = function (kit, config) {
     }
     for(let i=0;i<(k===1?5:1);i++){
       const target=end.slice();
-      if(i){target[0]+=Math.sin(i*2.4)*1.85;target[1]+=.8*Math.cos(i*2.4)}
+      if(i){
+        const spread=Math.hypot(b[0]-a[0],b[2]-a[2])*.085,theta=Math.atan2(b[0]-a[0],b[2]-a[2]);
+        target[0]+=Math.sin(i*2.4)*Math.cos(theta)*spread;
+        target[2]-=Math.sin(i*2.4)*Math.sin(theta)*spread;
+        target[1]+=spread*Math.cos(i*2.4);
+      }
       const bottle=model("bottle"+k,(part,box)=>{
         const color=colors[k],w=k===2?.38:k===1?.19:.15;
         part(0,0,0,w,.32,w,color,8,1,true);
@@ -676,7 +678,7 @@ window.createDefenseArt = function (kit, config) {
   }
   function dispose(){
     base.removeFromParent();
-    for(const w of weapons.values()){w.mesh.removeFromParent();w.gear.removeFromParent()}
+    for(const [root,w] of weapons){root.scale.copy(w.scale);w.mesh.removeFromParent();w.gear.removeFromParent()}
     for(const g of models.values())g.dispose();
     finish.dispose();grain.dispose();material.dispose();blastMat.dispose();glowTex.dispose();glowMat.dispose();
   }

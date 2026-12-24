@@ -22,11 +22,41 @@ ROAD = [
     (-102.2, 2.15, -197.7),
     (-106.64, 2.18, -211.4),
 ]
-LENGTHS = [0.0]
-for a, b in zip(ROAD, ROAD[1:]):
-    LENGTHS.append(LENGTHS[-1] + math.dist(a, b))
-END = LENGTHS[-1]
-# South to north. Build from anywhere so a phone player can keep moving.
+EAST = [
+    (-34.96, 0.08, -205.64),
+    (-78.87, 0.08, -191.05),
+    (-81.87, 0.08, -191.05),
+    (-99.87, 0.06, -193.05),
+    *ROAD[-3:],
+]
+WEST = [
+    (-180.88, 0.08, 160.12),
+    (-178.87, 0.08, 151.95),
+    (-178.87, 0.08, 149.95),
+    (-182.87, 0.08, 136.95),
+    (-181.87, 0.08, -100.05),
+    (-178.87, 0.08, -109.05),
+    (-120.87, 0.08, -174.05),
+    (-107.87, 0.06, -178.05),
+    (-104.87, 0.06, -184.05),
+    (-104.87, 0.06, -190.05),
+    *ROAD[-3:],
+]
+ROADS = (ROAD, EAST, WEST)
+# One combat metre in campus coordinates. Keep geometry and navigation in their native space.
+UNIT = 1.3
+
+
+def lengths(road):
+    result = [0.0]
+    for a, b in zip(road, road[1:]):
+        result.append(result[-1] + math.dist(a, b))
+    return result
+
+
+DISTANCES = tuple(map(lengths, ROADS))
+ENDS = tuple(d[-1] for d in DISTANCES)
+# South, shared approach, east and west. Construction is available from anywhere.
 PADS = [
     (-97, 0.08, 177),
     (-101, 0.08, 79),
@@ -35,19 +65,29 @@ PADS = [
     (-106, 0.06, -183),
     (-99.4, 2.15, -201.5),
     (-108.7, 2.18, -206),
+    (-67, 0.08, -192),
+    (-81, 0.08, -194),
+    (-178, 0.08, 40),
+    (-151, 0.08, -135),
+    (-116, 0.08, -172),
 ]
 # cooldown, reach, damage
 GUNS = ((0.13, 68, 17), (0.68, 24, 105), (1.24, 76, 146))
 TOWERS = ((65, 24, 0.52, 14), (55, 16, 1.2, 4), (90, 21, 1.85, 35))
 WAVES = (9, 13, 17, 21, 26)
 MAX_LIVE = 28
-CONFIG = {"road": ROAD, "pads": PADS, "guns": GUNS, "towers": TOWERS, "waves": len(WAVES)}
+CONFIG = {"roads": ROADS, "unit": UNIT, "pads": PADS, "guns": GUNS, "towers": TOWERS, "waves": len(WAVES)}
 
 
-def sample(distance):
-    i = min(len(ROAD) - 2, bisect_right(LENGTHS, distance) - 1)
-    a, b = ROAD[i : i + 2]
-    t = (distance - LENGTHS[i]) / (LENGTHS[i + 1] - LENGTHS[i])
+def remaining(z):
+    return ENDS[z["lane"]] - z["d"]
+
+
+def sample(distance, lane=0):
+    road, points = ROADS[lane], DISTANCES[lane]
+    i = min(len(road) - 2, bisect_right(points, distance) - 1)
+    a, b = road[i : i + 2]
+    t = (distance - points[i]) / (points[i + 1] - points[i])
     return [round(v + (w - v) * t, 2) for v, w in zip(a, b)], math.atan2(b[0] - a[0], b[2] - a[2])
 
 
@@ -77,7 +117,7 @@ def fresh(room):
 def status(room):
     s = room.mode_state
     alive = [z for z in room.zombies if not z.get("dead")]
-    lead = max((z["d"] for z in alive), default=0)
+    lead = min(alive, key=remaining, default=None)
     return {
         "phase": s["phase"],
         "wave": s["wave"],
@@ -86,7 +126,8 @@ def status(room):
         "kills": s["kills"],
         "remaining": len(alive) + s["left"],
         "wait": math.ceil(s["wait"]),
-        "distance": round(END - lead),
+        "distance": round(remaining(lead) / UNIT) if lead else None,
+        "lane": lead["lane"] if lead else None,
         "towers": [[i, t["kind"], t["level"]] for i, t in s["towers"].items()],
     }
 
@@ -110,7 +151,15 @@ def spawn(room):
         "brute": ("重装感染者", 2.35, 0.8, 22),
     }[kind]
     hp = round((66 + w * 35) * scale * s["scale"])
-    x, y, z = ROAD[0]
+    # Release the short eastern flank in the second half. No extra enemies per wave.
+    index = WAVES[w - 1] - s["left"]
+    if boss or index < 3:
+        lane = 0
+    elif index >= WAVES[w - 1] // 2 and index % 3 == 0:
+        lane = 1
+    else:
+        lane = 2 if index % 2 else 0
+    (x, y, z), yaw = sample(0, lane)
     room.zombies.append(
         {
             "id": 64000 + n,
@@ -122,7 +171,8 @@ def spawn(room):
             "y": y,
             "z": z,
             "d": 0,
-            "yaw": math.pi,
+            "lane": lane,
+            "yaw": yaw,
             "jump_start": 0,
             "speed": speed,
             "damage": damage,
@@ -148,7 +198,34 @@ async def hit(hub, room, z, damage):
     return actual
 
 
-async def shoot(hub, room, player, target, now):
+def ray_hit(z, origin, direction, limit, scatter):
+    """Intersect the fixed sight line with the monster silhouette, expanded only for buckshot."""
+    kind = z["type"]
+    low = kind in ("stalker", "leaper", "brood", "scout", "herald")
+    scale = UNIT * {"brood": 2.32, "brute": 1.44, "sprinter": 0.89}.get(kind, 1)
+    x, y, depth_z = position(z)
+    delta = (x - origin[0], y + (0.64 if low else 0.89) * scale - origin[1], depth_z - origin[2])
+    depth = sum(a * b for a, b in zip(delta, direction))
+    if depth <= 0 or depth > limit + scale:
+        return None
+    spread = 0.115 * depth if scatter else 0
+    width = (0.53 if low else 0.42) * scale + spread
+    height = (0.59 if low else 0.93) * scale + spread
+    radii = (width, height, width)
+    a = b = 0
+    c = -1
+    for offset, axis, radius in zip(delta, direction, radii):
+        a += (axis / radius) ** 2
+        b += offset * axis / radius**2
+        c += (offset / radius) ** 2
+    disc = b * b - a * c
+    if disc < 0:
+        return None
+    entry = max(0, (b - math.sqrt(disc)) / a)
+    return entry if entry <= limit else None
+
+
+async def shoot(hub, room, player, ray, now):
     s, stats = room.mode_state, player.mode_stats
     pos = player.position()
     if (
@@ -157,37 +234,36 @@ async def shoot(hub, room, player, target, now):
         or player.hp <= 0
         or player.car_mode
         or now < stats.get("ready", 0) - 0.025
+        or not isinstance(ray, list)
+        or len(ray) != 7
+        or not all(type(v) in (float, int) and -5000 < v < 5000 for v in ray)
     ):
+        return
+    origin, direction, limit = ray[:3], ray[3:6], ray[6]
+    offset = math.dist(origin, pos)
+    if offset > 8 * UNIT or abs(math.hypot(*direction) - 1) > 0.001 or limit < 0:
         return
     k = stats["gun"]
     delay, reach, damage = GUNS[k]
-    yaw = player.yaw * 0.001
-    dx, dz = math.sin(yaw), math.cos(yaw)
-
-    def in_cone(z, cosine):
-        x, y, b = position(z)
-        r = math.hypot(x - pos[0], b - pos[2])
-        return (
-            not z.get("dead")
-            and math.hypot(r, y - pos[1]) <= reach + 1.5
-            and (x - pos[0]) * dx + (b - pos[2]) * dz >= r * cosine
-        )
-
-    z = next((m for m in room.zombies if m["id"] == target and in_cone(m, 0.86)), None)
+    limit = min(limit, reach * UNIT + offset)
     stats["ready"] = max(now, stats.get("ready", 0)) + delay
-    end = list(position(z)) if z else [pos[0] + dx * reach, pos[1], pos[2] + dz * reach]
+    impacts = []
+    for m in room.zombies:
+        if m.get("dead") or math.dist(pos, position(m)) > reach * UNIT + 1:
+            continue
+        contact = ray_hit(m, origin, direction, limit, k == 1)
+        if contact is not None:
+            impacts.append((contact, m))
+    impacts.sort(key=lambda pair: pair[0])
+    depth = impacts[0][0] if impacts and k != 1 else limit
+    end = [v + d * depth for v, d in zip(origin, direction)]
     hits = []
     if k == 2:
-        # Store the impact position, not the victim. Enemies can move out of the blast.
-        if z:
-            end, _ = sample(min(END, z["d"] + z.get("velocity", 0) * 0.4))
+        # Ballistic delay, fixed point of impact. Leading a moving target is up to the player.
         s["shots"].append((s["clock"] + 0.4, end, damage, player.id))
     else:
-        victims = [z] if z else []
-        if k == 1:
-            victims = [m for m in room.zombies if in_cone(m, 0.91)][:6]
-        for m in victims:
-            amount = damage if k == 0 or math.dist(position(m), pos) < 13 else 65
+        for _, m in impacts[: 6 if k == 1 else 1]:
+            amount = damage if k == 0 or math.dist(position(m), pos) < 13 * UNIT else 65
             hits.append([m["id"], await hit(hub, room, m, amount)])
     await hub.broadcast_fun(["df_shot", player.id, k, pos, end, hits], room_id=room.id)
 
@@ -199,10 +275,12 @@ async def fire_towers(hub, room, s):
             continue
         pos, k, level = PADS[index], t["kind"], t["level"]
         _, reach, delay, power = TOWERS[k]
-        targets = [z for z in room.zombies if not z.get("dead") and math.dist(pos, position(z)) <= reach]
+        targets = [
+            z for z in room.zombies if not z.get("dead") and math.dist(pos, position(z)) <= reach * UNIT
+        ]
         if not targets:
             continue
-        target = max(targets, key=lambda z: z["d"])
+        target = min(targets, key=remaining)
         end = position(target)
         t["ready"] = now + delay
         for m in targets:
@@ -210,7 +288,7 @@ async def fire_towers(hub, room, s):
                 continue
             if k == 1 and m["type"] != "scout":
                 m["slow"] = now + 1.3
-            if k == 2 and math.dist(position(m), end) > 6:
+            if k == 2 and math.dist(position(m), end) > 6 * UNIT:
                 continue
             await hit(hub, room, m, round(power * (1 + 0.58 * (level - 1))))
         await hub.broadcast_fun(["df_shot", -index - 1, k + 3, pos, end, []], room_id=room.id)
@@ -246,7 +324,7 @@ class Defense:
             stats = player.mode_stats
             value = data[1] if len(data) > 1 and type(data[1]) is int else -1
             if cmd == "df_fire":
-                await shoot(hub, room, player, value, now)
+                await shoot(hub, room, player, data[1:], now)
                 return True
             if cmd == "df_gun" and 0 <= value < len(GUNS):
                 if stats["gun"] != value and now >= stats.get("switch", 0):
@@ -255,8 +333,12 @@ class Defense:
                 return True
             if cmd == "df_travel" and now >= stats.get("travel", 0):
                 stats["travel"] = now + 3
-                d = max([z["d"] for z in room.zombies if not z.get("dead")] + [0])
-                pos, yaw = sample(min(END - 8, d + (38 if d < END - 100 else 20)) if value == 1 else END - 8)
+                lead = min((z for z in room.zombies if not z.get("dead")), key=remaining, default=None)
+                lane = lead["lane"] if lead and value else 0
+                end = ENDS[lane]
+                d = lead["d"] if lead and value else 0
+                ahead = 32 if end - d > 90 * UNIT else 18
+                pos, yaw = sample(min(end - 2.5, d + ahead * UNIT) if value else end - 2.5, lane)
                 await hub._send_text(player.ws, json.dumps(["df_move", pos, yaw + math.pi]))
                 return True
             if now < stats.get("action", 0):
@@ -319,23 +401,23 @@ class Defense:
             if s["left"] and s["spawn"] <= 0 and len(room.zombies) < MAX_LIVE:
                 spawn(room)
                 dirty = True
-            heralds = [m["d"] for m in room.zombies if m["type"] == "herald" and not m.get("dead")]
+            heralds = [position(m) for m in room.zombies if m["type"] == "herald" and not m.get("dead")]
             for z in room.zombies:
                 if z.get("dead"):
                     continue
-                remaining = END - z["d"]
-                base = 16 if remaining > 110 else 7 if remaining > 52 else 3.6
+                left = remaining(z) / UNIT
+                base = 16 if left > 110 else 7 if left > 52 else 3.6
                 slow = 0.55 if z["slow"] > clock else 1
-                boost = z["type"] != "herald" and any(abs(d - z["d"]) <= 13 for d in heralds)
+                boost = z["type"] != "herald" and any(math.dist(d, position(z)) <= 13 * UNIT for d in heralds)
                 slow = max(0.8, slow) if z["boss"] else slow
-                z["velocity"] = base * z["speed"] * slow * (1.22 if boost else 1)
+                z["velocity"] = base * UNIT * z["speed"] * slow * (1.22 if boost else 1)
                 z["d"] += dt * z["velocity"]
-                if z["d"] >= END - 1:
+                if remaining(z) <= UNIT:
                     s["hp"] = max(0, s["hp"] - z["damage"])
                     z["dead"] = True
                     await hub.broadcast_fun(["df_leak", z["damage"]], room_id=room.id)
                     continue
-                (z["x"], z["y"], z["z"]), z["yaw"] = sample(z["d"])
+                (z["x"], z["y"], z["z"]), z["yaw"] = sample(z["d"], z["lane"])
                 if z["type"] == "leaper":
                     z["y"] += 0.55 * abs(math.sin(clock * 4))
                 elif z["type"] == "scout":
@@ -346,7 +428,7 @@ class Defense:
                 _, point, power, owner = s["shots"].pop(0)
                 hits = []
                 for z in room.zombies:
-                    if not z.get("dead") and math.dist(point, position(z)) <= 8:
+                    if not z.get("dead") and math.dist(point, position(z)) <= 8 * UNIT:
                         hits.append([z["id"], await hit(hub, room, z, power)])
                 await hub.broadcast_fun(["df_burst", owner, point, hits], room_id=room.id)
             await fire_towers(hub, room, s)
