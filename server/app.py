@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import os
 import ipaddress
 import json
 import logging
@@ -32,7 +33,7 @@ import subprocess
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,7 @@ SITE_DIR = ROOT / "site"
 OSS_URLS_FILE = Path(__file__).resolve().with_name("oss_urls.json")
 SCHEDULE_FILE = Path(__file__).resolve().with_name("schedule.json")
 VERSION_FILE = Path(__file__).resolve().with_name("version.txt")
+TEST_SERVER_MARKER = Path(__file__).resolve().with_name("TEST_SERVER")  # 测试服标记文件（不进 Git）
 ADMIN_FILE = Path(__file__).resolve().with_name("admin.json")
 NPC_POINTS_FILE = Path(__file__).resolve().with_name("npc_points.json")
 CHAT_HISTORY_FILE = Path(__file__).resolve().with_name("chat_history.jsonl")
@@ -77,6 +79,7 @@ def _new_admin_config() -> dict[str, Any]:
         "npcCount": 0,
         "npcWeights": dict(NPC_DEFAULT_WEIGHTS),
         "teamMax": TEAM_MAX_DEFAULT,
+        "zombieConfig": dict(ZOMBIE_DEFAULT_CONFIG),
     }
 
 
@@ -296,6 +299,124 @@ NPC_CELL = 2.4
 NPC_MIN_SPAWN_GAP = 1.8
 # NPC 存活满 3 分钟后自然死亡，3 秒后走正常复活流程
 NPC_AUTO_DIE_S = 180.0
+
+# ── 房间 / 模式（多模式与用户自建房架构预留）──
+ROOM_DEFAULT_ID = 0
+ROOM_JIANGSHI_ID = 1
+USER_ROOMS_ENABLED = False  # 用户自建房：架构已预留，本期不开放入口
+ROOM_IDLE_DESTROY_S = 600.0
+
+# ── 姜诗模式（清代小僵尸）──
+ZOMBIE_ID_BASE = 64000
+ZOMBIE_NAME_PREFIX = "姜诗"
+ZOMBIE_TYPES: dict[str, dict[str, Any]] = {
+    "normal": {"label": "小姜诗", "desc": "均衡型：只会普通追击与扑击",
+               "hp": 1.0, "speed": 1.0, "damage": 1.0, "reward": 1.0, "range": 1.0,
+               "jump_dur": 1.0, "jump_h": 1.0, "jump_gap": 1.0},
+    "hopper": {"label": "跳跳姜诗", "desc": "蓄力大跳：短暂下蹲后高高跃起扑向玩家（约 6.5 米跳距），血量 0.7 倍",
+               "hp": 0.7, "speed": 1.15, "damage": 1.0, "reward": 1.0, "range": 1.0,
+               "jump_dur": 0.7, "jump_h": 1.35, "jump_gap": 0.65},
+    "tank": {"label": "胖姜诗", "desc": "震地重击：攻击会波及身边约 3 米内所有玩家，血厚（2.2 倍）伤害 1.5 倍、行动缓慢、奖励 2 倍",
+             "hp": 2.2, "speed": 0.7, "damage": 1.5, "reward": 2.0, "range": 1.2,
+             "jump_dur": 1.2, "jump_h": 0.85, "jump_gap": 1.4},
+    "runner": {"label": "疾风姜诗", "desc": "疾风冲刺：定时沿直线高速冲刺追击（约 2.2 倍冲刺速度），血量 0.55 倍、奖励 1.5 倍",
+               "hp": 0.55, "speed": 1.25, "damage": 0.8, "reward": 1.5, "range": 1.0,
+               "jump_dur": 0.85, "jump_h": 1.0, "jump_gap": 0.8},
+}
+# 各类型特殊能力参数
+ZOMBIE_ABILITY: dict[str, dict[str, float]] = {
+    "hopper": {"pounce_min": 3.5, "pounce_max": 14.0, "pounce_cd": 3.5, "windup": 0.35,
+               "leap_dur": 0.34, "leap_dist": 6.5, "leap_arc": 1.6},
+    "tank": {"slam_radius_mult": 1.8, "interval_mult": 1.6},
+    "runner": {"dash_min": 4.0, "dash_max": 20.0, "dash_cd": 4.5, "dash_dur": 0.55, "dash_speed_mult": 2.2},
+}
+ZOMBIE_DEFAULT_WEIGHTS: dict[str, int] = {"normal": 50, "hopper": 20, "tank": 15, "runner": 15}
+ZOMBIE_DEFAULT_CONFIG: dict[str, Any] = {
+    "minAlive": 4, "maxAlive": 32, "perPlayer": 4,
+    "hp": 80, "walkSpeed": 1.8, "chaseSpeed": 3.4,
+    "attackDamage": 6, "attackInterval": 1.0, "attackRange": 1.5,
+    "aggroRadius": 28.0, "deaggroRadius": 40.0,
+    "reward": 5, "respawnS": 6.0, "spawnMinDist": 25.0,
+    "weights": dict(ZOMBIE_DEFAULT_WEIGHTS),
+}
+ZOMBIE_CONFIG_LIMITS: dict[str, tuple[float, float]] = {
+    "minAlive": (0, 100), "maxAlive": (1, 100), "perPlayer": (1, 20),
+    "hp": (10, 2000), "walkSpeed": (0.5, 6.0), "chaseSpeed": (0.5, 8.0),
+    "attackDamage": (1, 50), "attackInterval": (0.3, 5.0), "attackRange": (0.5, 4.0),
+    "aggroRadius": (5.0, 60.0), "deaggroRadius": (5.0, 80.0),
+    "reward": (0, 100), "respawnS": (1.0, 60.0), "spawnMinDist": (5.0, 80.0),
+}
+
+
+def _normalize_zombie_weights(raw: Any) -> dict[str, int] | None:
+    """校验僵尸类型权重：4 种类型均为 0~1000 的整数且总和 > 0，缺失取默认。"""
+    if raw is None:
+        return dict(ZOMBIE_DEFAULT_WEIGHTS)
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, int] = {}
+    for name, default in ZOMBIE_DEFAULT_WEIGHTS.items():
+        val = raw.get(name, default)
+        if isinstance(val, bool):
+            return None
+        try:
+            iv = int(val)
+        except (TypeError, ValueError):
+            return None
+        if iv < 0 or iv > 1000:
+            return None
+        out[name] = iv
+    if sum(out.values()) <= 0:
+        return None
+    return out
+
+
+def _pick_zombie_type(weights: dict[str, Any] | None) -> str:
+    w = _normalize_zombie_weights(weights) or dict(ZOMBIE_DEFAULT_WEIGHTS)
+    total = sum(w.values())
+    if total <= 0:
+        return "normal"
+    r = secrets.randbelow(total)
+    acc = 0
+    for name in ZOMBIE_TYPES:
+        acc += w.get(name, 0)
+        if r < acc:
+            return name
+    return "normal"
+
+
+def _normalize_zombie_config(raw: Any) -> dict[str, Any] | None:
+    """校验姜诗模式配置：缺失字段取默认值，返回完整配置；非法返回 None。"""
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    for key, default in ZOMBIE_DEFAULT_CONFIG.items():
+        if key == "weights":
+            continue
+        val = raw.get(key, default)
+        if isinstance(val, bool):
+            return None
+        try:
+            fv = float(val)
+        except (TypeError, ValueError):
+            return None
+        lo, hi = ZOMBIE_CONFIG_LIMITS[key]
+        if not (lo <= fv <= hi):
+            return None
+        if key in ("minAlive", "maxAlive", "perPlayer", "hp", "attackDamage", "reward"):
+            out[key] = int(round(fv))
+        else:
+            out[key] = round(fv, 2)
+    weights = _normalize_zombie_weights(raw.get("weights"))
+    if weights is None:
+        return None
+    out["weights"] = weights
+    if out["deaggroRadius"] < out["aggroRadius"]:
+        out["deaggroRadius"] = out["aggroRadius"]
+    if out["maxAlive"] < out["minAlive"]:
+        out["maxAlive"] = out["minAlive"]
+    return out
+
 def _load_npc_points() -> list[tuple[float, float, float]]:
     """NPC 随机目的点池：由校园 GLB 地面网格（道路/步道/广场/运动场）均匀采样得到。"""
     try:
@@ -317,6 +438,34 @@ def _load_npc_points() -> list[tuple[float, float, float]]:
 
 
 NPC_POINTS = _load_npc_points() or [(x, y, z) for x, y, z, _hr in NPC_ANCHORS]
+_ZOMBIE_POINT_CELL = 8.0
+_ZOMBIE_POINT_GRID: dict[tuple[int, int], list[tuple[float, float, float]]] = {}
+for _px, _py, _pz in NPC_POINTS:
+    _ZOMBIE_POINT_GRID.setdefault(
+        (int(math.floor(_px / _ZOMBIE_POINT_CELL)), int(math.floor(_pz / _ZOMBIE_POINT_CELL))), []
+    ).append((_px, _py, _pz))
+
+
+def nearest_walkable_point(x: float, z: float) -> tuple[float, float, float]:
+    """在可行走点池中找离 (x, z) 最近的点（3x3 网格查找，找不到再扩圈），用于贴地高度。"""
+    cx, cz = int(math.floor(x / _ZOMBIE_POINT_CELL)), int(math.floor(z / _ZOMBIE_POINT_CELL))
+    best: tuple[float, float, float] | None = None
+    best_d = float("inf")
+    for ring in range(0, 4):
+        found = False
+        for ix in range(cx - ring, cx + ring + 1):
+            for iz in range(cz - ring, cz + ring + 1):
+                if ring and abs(ix - cx) != ring and abs(iz - cz) != ring:
+                    continue
+                for px, py, pz in _ZOMBIE_POINT_GRID.get((ix, iz), ()):
+                    found = True
+                    d = (px - x) ** 2 + (pz - z) ** 2
+                    if d < best_d:
+                        best_d = d
+                        best = (px, py, pz)
+        if found:
+            break
+    return best if best is not None else (x, 0.08, z)
 
 
 def _rand_between(lo: float, hi: float) -> float:
@@ -433,6 +582,9 @@ class Player:
     gas_seq: int = 0
     team_id: int | None = None
     last_team: float = 0.0
+    room_id: int = 0
+    hp: int = 100
+    mode_stats: dict[str, Any] = field(default_factory=dict)
 
     def position(self) -> list[float] | None:
         if self.x is None or self.y is None or self.z is None:
@@ -461,6 +613,7 @@ class GasSegment:
     created_at: float
     expires_at: float
     seq: int
+    room_id: int = 0
 
 
 @dataclass
@@ -474,6 +627,92 @@ class Coin:
     expires_at: float
 
 
+class Room:
+    """一个独立的玩法空间：玩家、实体与模式状态都按房间隔离。房间 0 为默认自由漫游。"""
+
+    def __init__(self, rid: int, name: str, mode_id: str, *, system: bool = True,
+                 owner_id: int | None = None, owner_name: str = "") -> None:
+        self.id = rid
+        self.name = name
+        self.mode_id = mode_id
+        self.system = system
+        self.owner_id = owner_id
+        self.owner_name = owner_name
+        self.visibility = "public"
+        self.password_hash: str | None = None
+        self.max_players = MAX_PLAYERS
+        self.created_at = time.time()
+        self.empty_since: float | None = None
+        # 世界状态容器（房间 0 通过 Hub 属性兼容访问）
+        self.npcs: list[dict[str, Any]] = []
+        self.zombies: list[dict[str, Any]] = []
+        self.coins: dict[int, Any] = {}
+        self.next_coin_id = 1
+        self.coin_cycle_start: float | None = None
+        self.coin_cycle_quota = 1
+        self.coin_cycle_spawned = 0
+        self.coin_next_spawn = 0.0
+        self.gas_segments: dict[int, Any] = {}
+        self.next_gas_id = 1
+        self.mode_state: dict[str, Any] = {}
+
+
+class GameMode:
+    """玩法模式接口：自由漫游 / 姜诗模式各实现一份，后续新模式插拔即可。"""
+
+    id = ""
+    name = ""
+    allow_teams = True
+    allow_items = True
+    allow_coins = True
+    allow_npcs = True
+
+    def snapshot(self, hub: "CampusHub", room: Room) -> list[list[Any]] | None:
+        return None
+
+    async def on_join(self, hub: "CampusHub", room: Room, player: "Player") -> None:
+        pass
+
+    async def on_leave(self, hub: "CampusHub", room: Room, player: "Player") -> None:
+        pass
+
+    async def tick(self, hub: "CampusHub", room: Room, now: float, dt: float) -> bytes:
+        return b""
+
+    async def handle_command(self, hub: "CampusHub", room: Room, player: "Player", data: list[Any]) -> bool:
+        return False
+
+    def info(self, hub: "CampusHub", room: Room) -> dict[str, Any]:
+        return {}
+
+
+class FreeMode(GameMode):
+    id = "free"
+    name = "自由漫游"
+
+
+class JiangshiMode(GameMode):
+    id = "jiangshi"
+    name = "姜诗模式"
+    allow_coins = False
+    allow_npcs = False
+
+    def snapshot(self, hub: "CampusHub", room: Room) -> list[list[Any]] | None:
+        return hub._jiangshi_snapshot_locked(room)
+
+    async def on_join(self, hub: "CampusHub", room: Room, player: "Player") -> None:
+        await hub._jiangshi_on_join_locked(room, player)
+
+    async def tick(self, hub: "CampusHub", room: Room, now: float, dt: float) -> bytes:
+        return await hub._jiangshi_tick_locked(room, now, dt)
+
+    def info(self, hub: "CampusHub", room: Room) -> dict[str, Any]:
+        return {
+            "zombies": sum(1 for z in room.zombies if not z.get("dead")),
+            "leaderboard": hub._jiangshi_leaderboard_locked(room),
+        }
+
+
 class CampusHub:
     def __init__(self) -> None:
         self.clients: dict[web.WebSocketResponse, Player] = {}
@@ -483,6 +722,9 @@ class CampusHub:
         self.last_event: dict[str, Any] | None = None
         self.blast_tasks: set[asyncio.Task] = set()
         self.ball_tasks: set[asyncio.Task] = set()
+        self.rooms: dict[int, Room] = {}
+        self.modes: dict[str, GameMode] = {"free": FreeMode(), "jiangshi": JiangshiMode()}
+        self._init_rooms()
         self.coins: dict[int, Coin] = {}
         self.next_coin_id = 1
         self.coin_cycle_start: float | None = None
@@ -501,6 +743,101 @@ class CampusHub:
             log("teams restored: %d", len(self.teams))
         self.npcs: list[dict[str, Any]] = []
         self._apply_npc_count_locked(int(self.admin_config.get("npcCount") or 0))
+
+    def _init_rooms(self) -> None:
+        self.rooms[ROOM_DEFAULT_ID] = Room(ROOM_DEFAULT_ID, "自由漫游", "free")
+        room = Room(ROOM_JIANGSHI_ID, "姜诗模式", "jiangshi")
+        self.rooms[ROOM_JIANGSHI_ID] = room
+        log("rooms initialized: %s", [(r.id, r.name, r.mode_id) for r in self.rooms.values()])
+
+    # ── 房间 0 世界状态兼容属性（原有 self.npcs / self.coins / self.gas_segments 访问方式不变）──
+    @property
+    def _room0(self) -> Room:
+        return self.rooms[ROOM_DEFAULT_ID]
+
+    @property
+    def npcs(self) -> list[dict[str, Any]]:
+        return self._room0.npcs
+
+    @npcs.setter
+    def npcs(self, value: list[dict[str, Any]]) -> None:
+        self._room0.npcs = value
+
+    @property
+    def coins(self) -> dict[int, Any]:
+        return self._room0.coins
+
+    @coins.setter
+    def coins(self, value: dict[int, Any]) -> None:
+        self._room0.coins = value
+
+    @property
+    def next_coin_id(self) -> int:
+        return self._room0.next_coin_id
+
+    @next_coin_id.setter
+    def next_coin_id(self, value: int) -> None:
+        self._room0.next_coin_id = value
+
+    @property
+    def coin_cycle_start(self) -> float | None:
+        return self._room0.coin_cycle_start
+
+    @coin_cycle_start.setter
+    def coin_cycle_start(self, value: float | None) -> None:
+        self._room0.coin_cycle_start = value
+
+    @property
+    def coin_cycle_quota(self) -> int:
+        return self._room0.coin_cycle_quota
+
+    @coin_cycle_quota.setter
+    def coin_cycle_quota(self, value: int) -> None:
+        self._room0.coin_cycle_quota = value
+
+    @property
+    def coin_cycle_spawned(self) -> int:
+        return self._room0.coin_cycle_spawned
+
+    @coin_cycle_spawned.setter
+    def coin_cycle_spawned(self, value: int) -> None:
+        self._room0.coin_cycle_spawned = value
+
+    @property
+    def coin_next_spawn(self) -> float:
+        return self._room0.coin_next_spawn
+
+    @coin_next_spawn.setter
+    def coin_next_spawn(self, value: float) -> None:
+        self._room0.coin_next_spawn = value
+
+    @property
+    def gas_segments(self) -> dict[int, GasSegment]:
+        return self._room0.gas_segments
+
+    @gas_segments.setter
+    def gas_segments(self, value: dict[int, GasSegment]) -> None:
+        self._room0.gas_segments = value
+
+    @property
+    def next_gas_id(self) -> int:
+        return self._room0.next_gas_id
+
+    @next_gas_id.setter
+    def next_gas_id(self, value: int) -> None:
+        self._room0.next_gas_id = value
+
+    def _room_of(self, player: "Player") -> Room:
+        return self.rooms.get(player.room_id) or self._room0
+
+    def _mode_of_room(self, room: Room) -> GameMode:
+        return self.modes.get(room.mode_id) or self.modes["free"]
+
+    def _room_players(self, room_id: int) -> list["Player"]:
+        return self._joined_players(self, room_id)
+
+    def _init_mode_state(self) -> None:
+        pass
 
     @staticmethod
     def _load_coin_scores() -> dict[str, dict[str, Any]]:
@@ -576,7 +913,7 @@ class CampusHub:
         return True
 
     def _pick_coin_anchor_locked(self) -> tuple[str, float, float, float] | None:
-        positions = [pos for player in self._joined_players(self) if (pos := player.position()) is not None]
+        positions = [pos for player in self._joined_players(self, ROOM_DEFAULT_ID) if (pos := player.position()) is not None]
         candidates: list[tuple[str, float, float, float]] = []
         for anchor in COIN_ANCHORS:
             _, x, _, z = anchor
@@ -591,7 +928,7 @@ class CampusHub:
 
     def _coin_players_per_minute(self) -> int:
         """每分钟投放金币数：在线玩家数 / 3 向下取整，至少 1 枚。"""
-        online = len(self._joined_players(self))
+        online = len(self._joined_players(self, ROOM_DEFAULT_ID))
         return max(1, online // COIN_PLAYERS_PER_COIN)
 
     async def coin_tick_locked(self) -> None:
@@ -611,7 +948,7 @@ class CampusHub:
             self.coin_next_spawn = now + 0.5
             log(
                 "coin cycle reset players=%s quota=%s/min",
-                len(self._joined_players(self)),
+                len(self._joined_players(self, ROOM_DEFAULT_ID)),
                 self.coin_cycle_quota,
             )
 
@@ -667,7 +1004,7 @@ class CampusHub:
         for seg_id in expired:
             self.gas_segments.pop(seg_id, None)
 
-    def _gas_state_event_locked(self, now: float) -> list[Any]:
+    def _gas_state_event_locked(self, now: float, room_id: int = 0) -> list[Any]:
         self._prune_gas_locked(now)
         segments = [
             [
@@ -681,18 +1018,21 @@ class CampusHub:
                 seg.seq,
             ]
             for seg in self.gas_segments.values()
+            if seg.room_id == room_id
         ]
         return ["gas_state", segments]
 
     def _create_gas_segment_locked(
         self, player: Player, pos: list[float], now: float
     ) -> GasSegment:
-        own = [seg for seg in self.gas_segments.values() if seg.owner_id == player.id]
+        rid = player.room_id
+        own = [seg for seg in self.gas_segments.values() if seg.owner_id == player.id and seg.room_id == rid]
         if len(own) >= GAS_MAX_PER_PLAYER:
             oldest = min(own, key=lambda seg: seg.id)
             self.gas_segments.pop(oldest.id, None)
-        if len(self.gas_segments) >= GAS_MAX_GLOBAL:
-            oldest = min(self.gas_segments.values(), key=lambda seg: seg.id)
+        room_segs = [seg for seg in self.gas_segments.values() if seg.room_id == rid]
+        if len(room_segs) >= GAS_MAX_GLOBAL:
+            oldest = min(room_segs, key=lambda seg: seg.id)
             self.gas_segments.pop(oldest.id, None)
         seg = GasSegment(
             id=self.next_gas_id,
@@ -704,6 +1044,7 @@ class CampusHub:
             created_at=now,
             expires_at=now + GAS_TTL_S,
             seq=player.gas_seq,
+            room_id=rid,
         )
         player.gas_seq = 1 if player.gas_seq >= 2147483647 else player.gas_seq + 1
         self.next_gas_id = 1 if self.next_gas_id >= 2147483647 else self.next_gas_id + 1
@@ -740,7 +1081,8 @@ class CampusHub:
                             seg.z,
                             round(GAS_TTL_S * 1000),
                             seg.seq,
-                        ]
+                        ],
+                        room_id=player.room_id,
                     )
 
     def _new_id(self) -> int:
@@ -815,7 +1157,7 @@ class CampusHub:
                         last_key = key
                         await self.broadcast_fun(["bell", "class_start", current["name"],
                                                   next_p["name"] if next_p else "",
-                                                  current.get("music", "")])
+                                                  current.get("music", "")], room_id=None)
                         log("bell class_start %s", current["name"])
                 if current:
                     eh, em = map(int, current["end"].split(":"))
@@ -825,7 +1167,7 @@ class CampusHub:
                         if ekey != last_key:
                             last_key = ekey
                             await self.broadcast_fun(["bell", "class_end", current["name"],
-                                                      next_p["name"] if next_p else "", ""])
+                                                      next_p["name"] if next_p else "", ""], room_id=None)
                             log("bell class_end %s", current["name"])
             except Exception as exc:
                 log("schedule_loop error: %s", exc)
@@ -886,6 +1228,7 @@ class CampusHub:
                 cfg.setdefault("npcCount", 0)
                 cfg["npcWeights"] = _normalize_npc_weights(cfg.get("npcWeights")) or dict(NPC_DEFAULT_WEIGHTS)
                 cfg["teamMax"] = _normalize_team_max(cfg.get("teamMax")) or TEAM_MAX_DEFAULT
+                cfg["zombieConfig"] = _normalize_zombie_config(cfg.get("zombieConfig")) or dict(ZOMBIE_DEFAULT_CONFIG)
                 return cfg
         except Exception:
             pass
@@ -930,6 +1273,7 @@ class CampusHub:
             "npcMax": NPC_MAX,
             "npcWeights": self.admin_config.get("npcWeights") or dict(NPC_DEFAULT_WEIGHTS),
             "teamMax": self._team_max(),
+            "zombieConfig": self._zombie_config(),
         })
 
     async def api_admin_login(self, request: web.Request) -> web.Response:
@@ -998,7 +1342,8 @@ class CampusHub:
         for p in self._joined_players(self):
             pos = p.position()
             area = _area_name_for_position(pos[0], pos[2]) if pos else "未知区域"
-            players.append({"id": p.id, "name": p.name, "area": area})
+            room = self.rooms.get(p.room_id)
+            players.append({"id": p.id, "name": p.name, "area": area, "room": room.name if room else ""})
         return web.json_response({"ok": True, "players": players, "npcCount": len(self.npcs)})
 
     async def api_admin_kick(self, request: web.Request) -> web.Response:
@@ -1104,8 +1449,14 @@ class CampusHub:
 
     async def api_teams(self, request: web.Request) -> web.Response:
         max_n = self._team_max()
+        try:
+            room_id = int(request.query.get("room", ROOM_DEFAULT_ID))
+        except (TypeError, ValueError):
+            room_id = ROOM_DEFAULT_ID
         teams = []
         for team in self.teams.values():
+            if int(team.get("roomId", 0)) != room_id:
+                continue
             members = self._team_members_payload(team)
             if not members:
                 continue
@@ -1125,6 +1476,579 @@ class CampusHub:
             })
         teams.sort(key=lambda x: (-x["score"], x["id"]))
         return web.json_response({"ok": True, "teamMax": max_n, "teams": teams})
+
+    def _zombie_config(self) -> dict[str, Any]:
+        return _normalize_zombie_config(self.admin_config.get("zombieConfig")) or dict(ZOMBIE_DEFAULT_CONFIG)
+
+    async def api_admin_zombie_config(self, request: web.Request) -> web.Response:
+        sess, err = self._admin_guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"ok": False, "error": "bad_request"}, status=400)
+        raw = body.get("config") if isinstance(body, dict) and isinstance(body.get("config"), dict) else body
+        cfg = _normalize_zombie_config(raw)
+        if cfg is None:
+            return web.json_response({"ok": False, "error": "invalid_config"}, status=400)
+        self.admin_config["zombieConfig"] = cfg
+        self._save_admin_config()
+        log("admin zombie config: %s", cfg)
+        return web.json_response({"ok": True, "zombieConfig": cfg})
+
+    # ────────── 姜诗模式（清代小僵尸）服务端逻辑 ──────────
+
+    def _jiangshi_leaderboard_locked(self, room: Room) -> list[list[Any]]:
+        kills: dict[str, int] = room.mode_state.get("kills") or {}
+        rows = sorted(kills.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+        return [[name, cnt] for name, cnt in rows if cnt > 0]
+
+    @staticmethod
+    def _zombie_target_count(online: int, cfg: dict[str, Any]) -> int:
+        if online <= 0:
+            return 0
+        return max(int(cfg["minAlive"]), min(int(cfg["maxAlive"]), online * int(cfg["perPlayer"])))
+
+    def _jiangshi_state_payload_locked(self, room: Room) -> str:
+        cfg = self._zombie_config()
+        alive = sum(1 for z in room.zombies if not z.get("dead") and not z.get("hidden"))
+        return compact_json(["mode_state", "jiangshi", {
+            "zombies": alive,
+            "target": self._zombie_target_count(len(self._joined_players(self, room.id)), cfg),
+            "kills": self._jiangshi_leaderboard_locked(room),
+            "reward": int(cfg["reward"]),
+            "attackDamage": int(cfg["attackDamage"]),
+        }])
+
+    async def _broadcast_jiangshi_state_locked(self, room: Room) -> None:
+        payload = self._jiangshi_state_payload_locked(room)
+        for p in self._joined_players(self, room.id):
+            await self._send_text(p.ws, payload)
+
+    def _jiangshi_snapshot_locked(self, room: Room) -> list[list[Any]]:
+        return [json.loads(self._jiangshi_state_payload_locked(room))]
+
+    async def _jiangshi_on_join_locked(self, room: Room, player: Player) -> None:
+        await self._send_text(player.ws, self._jiangshi_state_payload_locked(room))
+
+    def _pick_zombie_spawn_point(self, room: Room, cfg: dict[str, Any]) -> tuple[float, float, float]:
+        positions = [pos for p in self._joined_players(self, room.id) if (pos := p.position()) is not None]
+        min_dist = float(cfg["spawnMinDist"])
+        best: tuple[float, float, float] | None = None
+        best_score = -1.0
+        for _ in range(16):
+            if not NPC_POINTS:
+                break
+            px, py, pz = NPC_POINTS[secrets.randbelow(len(NPC_POINTS))]
+            score = min((math.hypot(px - pos[0], pz - pos[2]) for pos in positions), default=min_dist)
+            if any(
+                (z["x"] - px) ** 2 + (z["z"] - pz) ** 2 < 1.5 * 1.5
+                for z in room.zombies if not z.get("dead")
+            ):
+                score *= 0.5
+            if score > best_score:
+                best_score = score
+                best = (px, py, pz)
+            if score >= min_dist:
+                break
+        return best if best is not None else (0.0, 0.08, 0.0)
+
+    def _spawn_zombie_locked(self, room: Room, now: float) -> dict[str, Any]:
+        cfg = self._zombie_config()
+        st = room.mode_state
+        used = {z["id"] for z in room.zombies}
+        idx = int(st.get("next_idx") or 0)
+        for _ in range(600):
+            if ZOMBIE_ID_BASE + idx < 65535 and ZOMBIE_ID_BASE + idx not in used:
+                break
+            idx = 0 if ZOMBIE_ID_BASE + idx >= 65535 else idx + 1
+        st["next_idx"] = idx + 1
+        x, y, z = self._pick_zombie_spawn_point(room, cfg)
+        tkey = _pick_zombie_type(cfg.get("weights"))
+        tinfo = ZOMBIE_TYPES.get(tkey, ZOMBIE_TYPES["normal"])
+        hp = max(1, int(round(int(cfg["hp"]) * float(tinfo["hp"]))))
+        zombie = {
+            "id": ZOMBIE_ID_BASE + idx,
+            "name": f"{tinfo['label']}·{idx + 1:03d}",
+            "type": tkey,
+            "color": secrets.randbelow(COLOR_COUNT),
+            "x": x, "y": y, "z": z, "yaw": secrets.randbelow(628) / 100.0, "air": 0,
+            "hp": hp, "max_hp": hp,
+            "dead": False, "hidden": False, "dead_at": 0.0, "respawn_at": 0.0,
+            "state": "idle", "target_id": 0, "lose_at": 0.0,
+            "wx": x, "wy": y, "wz": z, "next_goal_at": now + _rand_between(0.6, 2.2),
+            "cur_speed": 0.0, "last_attack_at": 0.0, "last_hit_by": "", "last_hit_at": 0.0,
+            "last_gas_at": 0.0, "jump_start": 0.0, "jump_dur": 0.5, "jump_h": 0.32,
+            "next_jump_at": now + _rand_between(0.5, 2.0), "spawned_at": now,
+            "leap_phase": "", "leap_until": 0.0, "leap_start": 0.0,
+            "leap_fx": 0.0, "leap_fz": 0.0, "leap_tx": 0.0, "leap_tz": 0.0,
+            "next_pounce_at": 0.0, "dash_until": 0.0, "dash_x": 0.0, "dash_z": 0.0,
+            "next_dash_at": 0.0,
+        }
+        room.zombies.append(zombie)
+        return zombie
+
+    def _award_points_locked(self, player: Player, points: int) -> None:
+        pid = player.coin_player_id
+        if not pid or points == 0:
+            return
+        record = self.coin_scores.get(pid)
+        if record is None:
+            record = {"name": player.name or "玩家", "score": 0}
+            self.coin_scores[pid] = record
+        elif player.name:
+            record["name"] = player.name
+        record["score"] = int(record.get("score", 0)) + int(points)
+        self._save_coin_scores()
+
+    async def _zombie_slam_locked(
+        self, room: Room, z: dict[str, Any], cfg: dict[str, Any],
+        players: list[Player], alive_players: dict[int, list[float]], attack_range: float,
+    ) -> None:
+        """胖姜诗震地重击：对身边范围内所有存活玩家造成伤害。"""
+        tinfo = ZOMBIE_TYPES.get(z.get("type") or "normal", ZOMBIE_TYPES["normal"])
+        dmg = max(1, int(round(float(cfg["attackDamage"]) * float(tinfo["damage"]))))
+        radius = attack_range * float(ZOMBIE_ABILITY["tank"]["slam_radius_mult"])
+        await self.broadcast_fun(["zombie_action", z["id"], "slam"], room_id=room.id)
+        for p in players:
+            pos = alive_players.get(p.id)
+            if pos is None:
+                continue
+            if math.hypot(pos[0] - z["x"], pos[2] - z["z"]) > radius:
+                continue
+            payload = compact_json(["zombie_attack", z["id"], z["name"], p.id, p.name, dmg])
+            for q in players:
+                await self._send_text(q.ws, payload)
+
+    async def _zombie_attack_locked(self, room: Room, z: dict[str, Any], target: Player, cfg: dict[str, Any]) -> None:
+        tinfo = ZOMBIE_TYPES.get(z.get("type") or "normal", ZOMBIE_TYPES["normal"])
+        dmg = max(1, int(round(float(cfg["attackDamage"]) * float(tinfo["damage"]))))
+        payload = compact_json([
+            "zombie_attack", z["id"], z["name"], target.id, target.name, dmg,
+        ])
+        for p in self._joined_players(self, room.id):
+            await self._send_text(p.ws, payload)
+
+    async def _reward_zombie_kill_locked(self, room: Room, z: dict[str, Any], killer_name: str) -> None:
+        cfg = self._zombie_config()
+        tinfo = ZOMBIE_TYPES.get(z.get("type") or "normal", ZOMBIE_TYPES["normal"])
+        reward = max(0, int(round(int(cfg["reward"]) * float(tinfo["reward"]))))
+        killer = next((p for p in self._joined_players(self, room.id) if p.name == killer_name), None)
+        if killer is None:
+            return
+        killer.mode_stats["zombie_kills"] = int(killer.mode_stats.get("zombie_kills") or 0) + 1
+        kills: dict[str, int] = room.mode_state.setdefault("kills", {})
+        kills[killer.name] = int(kills.get(killer.name) or 0) + 1
+        scored = reward > 0 and bool(killer.coin_player_id)
+        if scored:
+            self._award_points_locked(killer, reward)
+        text = f"{killer.name} 击败了 {z['name']}" + (f"，+{reward} 分" if scored else "")
+        self._record_chat("system", "", text)
+        payload = compact_json(["system_say", text])
+        for p in self._joined_players(self, room.id):
+            await self._send_text(p.ws, payload)
+        team = self._team_of(killer)
+        if team:
+            await self._broadcast_team_state_locked(team)
+        await self._broadcast_jiangshi_state_locked(room)
+        await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
+
+    async def _apply_zombie_damage_locked(
+        self, room: Room, z: dict[str, Any], amount: int, attacker: str = ""
+    ) -> None:
+        if z.get("dead"):
+            return
+        hp = max(0, int(z.get("hp", 0)) - max(0, int(round(amount))))
+        z["hp"] = hp
+        now = time.monotonic()
+        if attacker:
+            z["last_hit_by"] = attacker[:24]
+            z["last_hit_at"] = now
+        await self.broadcast_fun(["hp", z["id"], z["name"], hp], room_id=room.id)
+        if hp > 0:
+            if attacker:
+                attacker_p = next((p for p in self._joined_players(self, room.id) if p.name == attacker), None)
+                if attacker_p is not None:
+                    z["target_id"] = attacker_p.id
+                    z["lose_at"] = 0.0
+                    if z.get("state") != "attack":
+                        z["state"] = "chase"
+            return
+        cfg = self._zombie_config()
+        z["dead"] = True
+        z["dead_at"] = now
+        z["respawn_at"] = now + float(cfg["respawnS"])
+        z["state"] = "idle"
+        z["target_id"] = 0
+        z["cur_speed"] = 0.0
+        z["jump_start"] = 0.0
+        killer_name = attacker or z.get("last_hit_by") or ""
+        log("zombie %s killed by %s", z["name"], killer_name or "?")
+        await self._reward_zombie_kill_locked(room, z, killer_name)
+
+    async def _blast_room_entities_locked(
+        self, room_id: int, target: list[float], damage: int, attacker: str
+    ) -> None:
+        room = self.rooms.get(room_id)
+        if room is None or room_id == ROOM_DEFAULT_ID:
+            return
+        for z in list(room.zombies):
+            if z.get("dead"):
+                continue
+            if math.dist((z["x"], z["y"], z["z"]), target) >= BLAST_RADIUS_M:
+                continue
+            await self._apply_zombie_damage_locked(room, z, damage, attacker)
+
+    async def _basketball_room_entities_locked(
+        self, room: Room, x: float, y: float, z: float, hit_ids: set[int], attacker: str
+    ) -> None:
+        for zb in list(room.zombies):
+            if zb.get("dead") or zb["id"] in hit_ids:
+                continue
+            dx = x - zb["x"]
+            dz = z - zb["z"]
+            if dx * dx + dz * dz > 1.0:
+                continue
+            if y < zb["y"] - 0.25 or y > zb["y"] + 1.75:
+                continue
+            hit_ids.add(zb["id"])
+            await self._apply_zombie_damage_locked(room, zb, 10, attacker)
+
+    def _schedule_rocket_blast(self, room_id: int, point: list[float], attacker: str) -> None:
+        if room_id == ROOM_DEFAULT_ID:
+            return
+        task = asyncio.create_task(self._rocket_blast_later(room_id, point, attacker))
+        self.blast_tasks.add(task)
+        task.add_done_callback(self.blast_tasks.discard)
+
+    async def _rocket_blast_later(self, room_id: int, point: list[float], attacker: str) -> None:
+        await asyncio.sleep(1.0)
+        async with self.lock:
+            room = self.rooms.get(room_id)
+            if room is None or room_id == ROOM_DEFAULT_ID:
+                return
+            for z in list(room.zombies):
+                if z.get("dead"):
+                    continue
+                if math.dist((z["x"], z["y"], z["z"]), point) >= 4.0:
+                    continue
+                await self._apply_zombie_damage_locked(room, z, 50, attacker)
+
+    @staticmethod
+    def _zombie_separate(room: Room) -> None:
+        alive = [z for z in room.zombies if not z.get("dead")]
+        n = len(alive)
+        for i in range(n):
+            a = alive[i]
+            for j in range(i + 1, n):
+                b = alive[j]
+                dx = b["x"] - a["x"]
+                dz = b["z"] - a["z"]
+                d2 = dx * dx + dz * dz
+                if d2 >= 0.81:
+                    continue
+                if d2 < 1e-6:
+                    dx, dz, d2 = 1.0, 0.0, 1.0
+                d = math.sqrt(d2)
+                push = (0.9 - d) * 0.5
+                ux, uz = dx / d, dz / d
+                a["x"] -= ux * push
+                a["z"] -= uz * push
+                b["x"] += ux * push
+                b["z"] += uz * push
+
+    async def _jiangshi_tick_locked(self, room: Room, now: float, dt: float) -> bytes:
+        cfg = self._zombie_config()
+        players = self._joined_players(self, room.id)
+        online = len(players)
+        target = self._zombie_target_count(online, cfg)
+        st = room.mode_state
+        if online == 0:
+            if room.zombies:
+                room.zombies.clear()
+                await self.broadcast_roster()
+            st["next_spawn_at"] = 0.0
+            return b""
+        dirty_roster = False
+        if len(room.zombies) > target:
+            while len(room.zombies) > target:
+                idx = next(
+                    (i for i in range(len(room.zombies) - 1, -1, -1) if room.zombies[i].get("state") == "idle"),
+                    len(room.zombies) - 1,
+                )
+                room.zombies.pop(idx)
+            dirty_roster = True
+        elif len(room.zombies) < target and now >= float(st.get("next_spawn_at") or 0.0):
+            self._spawn_zombie_locked(room, now)
+            st["next_spawn_at"] = now + 0.35
+            dirty_roster = True
+
+        pbyid = {p.id: p for p in players}
+        alive_players: dict[int, list[float]] = {}
+        for p in players:
+            pos = p.position()
+            if pos is not None and p.hp > 0:
+                alive_players[p.id] = pos
+
+        # 未名气体对僵尸持续掉血
+        if self.gas_segments:
+            self._prune_gas_locked(now)
+            segs = [seg for seg in self.gas_segments.values() if seg.room_id == room.id and seg.expires_at > now]
+            if segs:
+                for z in room.zombies:
+                    if z.get("dead") or now - z.get("last_gas_at", 0.0) < 0.5:
+                        continue
+                    for seg in segs:
+                        if abs(seg.y - z["y"]) > 2.5:
+                            continue
+                        dx = seg.x - z["x"]
+                        dz = seg.z - z["z"]
+                        if dx * dx + dz * dz <= 1.3 * 1.3:
+                            z["last_gas_at"] = now
+                            await self._apply_zombie_damage_locked(room, z, 1, seg.owner_name)
+                            break
+
+        aggro = float(cfg["aggroRadius"])
+        deaggro = float(cfg["deaggroRadius"])
+        attack_range_base = float(cfg["attackRange"])
+        attack_interval = float(cfg["attackInterval"])
+        walk_speed_base = float(cfg["walkSpeed"])
+        chase_speed_base = float(cfg["chaseSpeed"])
+        for z in list(room.zombies):
+            if z.get("dead"):
+                if z.get("hidden") is False and now >= z.get("dead_at", 0.0) + 1.2:
+                    z["hidden"] = True
+                    dirty_roster = True
+                if z.get("hidden") and now >= z.get("respawn_at", 0.0) and target > 0:
+                    x, y, zz = self._pick_zombie_spawn_point(room, cfg)
+                    tinfo0 = ZOMBIE_TYPES.get(z.get("type") or "normal", ZOMBIE_TYPES["normal"])
+                    hp = max(1, int(round(int(cfg["hp"]) * float(tinfo0["hp"]))))
+                    z.update({
+                        "x": x, "y": y, "z": zz, "yaw": 0.0, "hp": hp, "max_hp": hp,
+                        "dead": False, "hidden": False, "dead_at": 0.0, "respawn_at": 0.0,
+                        "state": "idle", "target_id": 0, "lose_at": 0.0,
+                        "wx": x, "wy": y, "wz": zz, "next_goal_at": now + _rand_between(0.6, 2.0),
+                        "cur_speed": 0.0, "last_attack_at": 0.0, "last_hit_by": "", "last_gas_at": 0.0,
+                        "jump_start": 0.0, "next_jump_at": now + _rand_between(0.4, 1.4), "spawned_at": now,
+                        "leap_phase": "", "leap_until": 0.0, "leap_start": 0.0,
+                        "leap_fx": 0.0, "leap_fz": 0.0, "leap_tx": 0.0, "leap_tz": 0.0,
+                        "next_pounce_at": 0.0, "dash_until": 0.0, "dash_x": 0.0, "dash_z": 0.0,
+                        "next_dash_at": 0.0,
+                    })
+                    dirty_roster = True
+                    await self.broadcast_fun(["hp", z["id"], z["name"], hp], room_id=room.id)
+                continue
+
+            # 目标选择：追击中目标在脱战半径内继续追，否则丢失 3 秒后放弃；空闲时在仇恨半径内找最近玩家
+            cur = pbyid.get(z.get("target_id") or 0)
+            tgt: Player | None = None
+            if cur is not None and cur.id in alive_players:
+                dcur = math.hypot(alive_players[cur.id][0] - z["x"], alive_players[cur.id][2] - z["z"])
+                if dcur <= deaggro:
+                    tgt = cur
+                    z["lose_at"] = 0.0
+                elif not z.get("lose_at"):
+                    z["lose_at"] = now
+                    tgt = cur
+                elif now - z["lose_at"] < 3.0:
+                    tgt = cur
+                else:
+                    z["target_id"] = 0
+                    z["lose_at"] = 0.0
+            if tgt is None:
+                best_d = aggro
+                for p in players:
+                    pos = alive_players.get(p.id)
+                    if pos is None:
+                        continue
+                    d = math.hypot(pos[0] - z["x"], pos[2] - z["z"])
+                    if d <= best_d:
+                        best_d = d
+                        tgt = p
+                if tgt is not None:
+                    z["target_id"] = tgt.id
+                    z["lose_at"] = 0.0
+
+            ztype = z.get("type") or "normal"
+            tinfo = ZOMBIE_TYPES.get(ztype, ZOMBIE_TYPES["normal"])
+            ab = ZOMBIE_ABILITY.get(ztype) or {}
+            scale_spd = float(tinfo["speed"])
+            walk_speed = walk_speed_base * scale_spd
+            chase_speed = chase_speed_base * scale_spd
+            attack_range = attack_range_base * float(tinfo.get("range", 1.0))
+
+            # 跳跳姜诗：蓄力下蹲阶段（原地不动）
+            if ztype == "hopper" and z.get("leap_phase") == "windup":
+                z["state"] = "chase"
+                z["cur_speed"] = 0.0
+                if now < z.get("leap_until", 0.0):
+                    continue
+                if tgt is not None:
+                    tpos = alive_players[tgt.id]
+                    dx2 = tpos[0] - z["x"]
+                    dz2 = tpos[2] - z["z"]
+                    d2 = math.hypot(dx2, dz2)
+                    if d2 > 1e-4:
+                        leap_d = min(float(ab["leap_dist"]), max(1.5, d2 - 0.6))
+                        z["leap_fx"], z["leap_fz"] = z["x"], z["z"]
+                        z["leap_tx"] = z["x"] + dx2 / d2 * leap_d
+                        z["leap_tz"] = z["z"] + dz2 / d2 * leap_d
+                        z["yaw"] = math.atan2(dx2, dz2)
+                        z["leap_phase"] = "leap"
+                        z["leap_start"] = now
+                        z["leap_until"] = now + float(ab["leap_dur"])
+                        z["next_pounce_at"] = now + float(ab["pounce_cd"])
+                        z["jump_start"] = 0.0
+                        await self.broadcast_fun(["zombie_action", z["id"], "hop_leap"], room_id=room.id)
+                        continue
+                z["leap_phase"] = ""
+                z["next_pounce_at"] = now + 1.5
+
+            # 跳跳姜诗：腾空阶段（沿抛物线飞向落点）
+            if ztype == "hopper" and z.get("leap_phase") == "leap":
+                l0 = z.get("leap_start", now)
+                l1 = z.get("leap_until", now)
+                dur = max(0.05, l1 - l0)
+                p = min(1.0, max(0.0, (now - l0) / dur))
+                z["x"] = z.get("leap_fx", z["x"]) + (z.get("leap_tx", z["x"]) - z.get("leap_fx", z["x"])) * p
+                z["z"] = z.get("leap_fz", z["z"]) + (z.get("leap_tz", z["z"]) - z.get("leap_fz", z["z"])) * p
+                z["cur_speed"] = chase_speed * 2.0
+                wy0 = nearest_walkable_point(z["x"], z["z"])[1]
+                if p >= 1.0:
+                    z["leap_phase"] = ""
+                    z["y"] = wy0
+                else:
+                    z["y"] = wy0 + math.sin(p * math.pi) * float(ab.get("leap_arc", 1.5))
+                continue
+
+            # 疾风姜诗：冲刺阶段（沿锁定方向高速直线移动）
+            if ztype == "runner" and z.get("dash_until", 0.0) > now:
+                dash_spd = chase_speed * float(ab["dash_speed_mult"])
+                step = dash_spd * dt
+                nx = z["x"] + z.get("dash_x", 0.0) * step
+                nz = z["z"] + z.get("dash_z", 0.0) * step
+                z["x"], z["z"] = nx, nz
+                z["state"] = "chase"
+                z["cur_speed"] = dash_spd
+                wy = nearest_walkable_point(nx, nz)[1]
+                z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                continue
+
+            if tgt is not None:
+                pos = alive_players[tgt.id]
+                dx = pos[0] - z["x"]
+                dz = pos[2] - z["z"]
+                dist = math.hypot(dx, dz)
+                if dist <= attack_range:
+                    z["state"] = "attack"
+                    z["cur_speed"] = 0.0
+                    if dist > 1e-4:
+                        z["yaw"] = math.atan2(dx, dz)
+                    if ztype == "tank":
+                        atk_iv = attack_interval * float(ab["interval_mult"])
+                    else:
+                        atk_iv = attack_interval
+                    if now - z.get("last_attack_at", 0.0) >= atk_iv:
+                        z["last_attack_at"] = now
+                        if ztype == "tank":
+                            await self._zombie_slam_locked(room, z, cfg, players, alive_players, attack_range)
+                        else:
+                            await self._zombie_attack_locked(room, z, tgt, cfg)
+                else:
+                    z["state"] = "chase"
+                    if dist > 1e-4:
+                        if (
+                            ztype == "hopper"
+                            and float(ab.get("pounce_min", 1e9)) <= dist <= float(ab.get("pounce_max", 0.0))
+                            and now >= z.get("next_pounce_at", 0.0)
+                        ):
+                            # 原地蓄力，随后大跳突进
+                            z["leap_phase"] = "windup"
+                            z["leap_until"] = now + float(ab["windup"])
+                            z["cur_speed"] = 0.0
+                            z["yaw"] = math.atan2(dx, dz)
+                            await self.broadcast_fun(["zombie_action", z["id"], "hop_windup"], room_id=room.id)
+                        elif (
+                            ztype == "runner"
+                            and float(ab.get("dash_min", 1e9)) <= dist <= float(ab.get("dash_max", 0.0))
+                            and now >= z.get("next_dash_at", 0.0)
+                        ):
+                            z["dash_x"] = dx / dist
+                            z["dash_z"] = dz / dist
+                            z["dash_until"] = now + float(ab["dash_dur"])
+                            z["next_dash_at"] = now + float(ab["dash_cd"])
+                            z["yaw"] = math.atan2(dx, dz)
+                            await self.broadcast_fun(["zombie_action", z["id"], "dash"], room_id=room.id)
+                            step = chase_speed * float(ab["dash_speed_mult"]) * dt
+                            nx = z["x"] + z["dash_x"] * step
+                            nz = z["z"] + z["dash_z"] * step
+                            z["x"], z["z"] = nx, nz
+                            z["cur_speed"] = chase_speed * float(ab["dash_speed_mult"])
+                            wy = nearest_walkable_point(nx, nz)[1]
+                            z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+                        else:
+                            nx = z["x"] + dx / dist * chase_speed * dt
+                            nz = z["z"] + dz / dist * chase_speed * dt
+                            z["x"], z["z"] = nx, nz
+                            z["yaw"] = math.atan2(dx, dz)
+                            z["cur_speed"] = chase_speed
+                            wy = nearest_walkable_point(nx, nz)[1]
+                            z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+            else:
+                z["state"] = "idle"
+                dx = z["wx"] - z["x"]
+                dz = z["wz"] - z["z"]
+                dist_goal = math.hypot(dx, dz)
+                if dist_goal < 1.0 or now >= z.get("next_goal_at", 0.0):
+                    gx, gy, gz = NPC_POINTS[secrets.randbelow(len(NPC_POINTS))]
+                    z["wx"], z["wy"], z["wz"] = gx, gy, gz
+                    z["next_goal_at"] = now + _rand_between(4.0, 9.0)
+                    dx = gx - z["x"]
+                    dz = gz - z["z"]
+                    dist_goal = math.hypot(dx, dz)
+                if dist_goal > 1e-4:
+                    step = min(walk_speed * dt, dist_goal)
+                    nx = z["x"] + dx / dist_goal * step
+                    nz = z["z"] + dz / dist_goal * step
+                    z["x"], z["z"] = nx, nz
+                    z["yaw"] = math.atan2(dx, dz)
+                    z["cur_speed"] = walk_speed
+                    wy = nearest_walkable_point(nx, nz)[1]
+                    z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
+
+        # 蹦跳节奏：追击时跳得快，空闲时慢慢蹦；不同姜诗类型跳跃幅度不同
+        for z in room.zombies:
+            if z.get("dead") or z.get("leap_phase"):
+                continue
+            if not z.get("jump_start") and now >= z.get("next_jump_at", 0.0):
+                tinfo = ZOMBIE_TYPES.get(z.get("type") or "normal", ZOMBIE_TYPES["normal"])
+                jd = float(tinfo.get("jump_dur", 1.0))
+                jh = float(tinfo.get("jump_h", 1.0))
+                jg = float(tinfo.get("jump_gap", 1.0))
+                if z.get("state") == "chase":
+                    z["jump_start"] = now
+                    z["jump_dur"] = (0.36 + secrets.randbelow(8) / 100.0) * jd
+                    z["jump_h"] = 0.42 * jh
+                    z["next_jump_at"] = now + _rand_between(0.45, 0.8) * jg
+                elif z.get("state") == "idle":
+                    z["jump_start"] = now
+                    z["jump_dur"] = (0.5 + secrets.randbelow(15) / 100.0) * jd
+                    z["jump_h"] = 0.32 * jh
+                    z["next_jump_at"] = now + _rand_between(1.4, 2.8) * jg
+                else:
+                    z["next_jump_at"] = now + 0.5
+        self._zombie_separate(room)
+        if dirty_roster:
+            await self.broadcast_roster()
+        alive_now = sum(1 for z in room.zombies if not z.get("dead") and not z.get("hidden"))
+        if alive_now != st.get("last_alive") or now - float(st.get("last_state_at") or 0.0) >= 2.0:
+            st["last_alive"] = alive_now
+            st["last_state_at"] = now
+            await self._broadcast_jiangshi_state_locked(room)
+        return self._npc_move_packet_locked([
+            z for z in room.zombies if not z.get("dead") and not z.get("hidden")
+        ])
 
     def _pick_spawn_point(self) -> tuple[float, float, float]:
         """在全校园可行走地面上随机出生：目的点池里采样，选离其他 NPC 最远的一个，
@@ -1222,12 +2146,13 @@ class CampusHub:
             self.npcs.append(self._spawn_npc_locked(idx))
         return count
 
-    def _npc_move_packet_locked(self) -> bytes:
-        if not self.npcs:
+    def _npc_move_packet_locked(self, entities: list[dict[str, Any]] | None = None) -> bytes:
+        items = self.npcs if entities is None else entities
+        if not items:
             return b""
         now = time.monotonic()
         parts: list[bytes] = []
-        for n in self.npcs:
+        for n in items:
             y = n["y"]
             air = 0
             if n["jump_start"]:
@@ -1465,7 +2390,7 @@ class CampusHub:
                 text = f"{attacker} 击败了 {npc['name']}"
                 self._record_chat("system", "", text)
                 payload = compact_json(["system_say", text])
-                for recipient in self._joined_players(self):
+                for recipient in self._joined_players(self, ROOM_DEFAULT_ID):
                     await self._send_text(recipient.ws, payload)
 
     async def _npc_tick_locked(self) -> bytes:
@@ -1545,12 +2470,12 @@ class CampusHub:
         self._apply_npc_repulsion(dt)
         return self._npc_move_packet_locked()
 
-    def _schedule_basketball_task(self, start, target, duration, attacker):
-        task = asyncio.create_task(self._basketball_hits_task(start, target, duration, attacker))
+    def _schedule_basketball_task(self, start, target, duration, attacker, room_id: int = 0):
+        task = asyncio.create_task(self._basketball_hits_task(start, target, duration, attacker, room_id))
         self.ball_tasks.add(task)
         task.add_done_callback(self.ball_tasks.discard)
 
-    async def _basketball_hits_task(self, start, target, duration, attacker):
+    async def _basketball_hits_task(self, start, target, duration, attacker, room_id: int = 0):
         g = 9.8
         d = max(0.4, min(3.0, float(duration)))
         vx = (target[0] - start[0]) / d
@@ -1568,20 +2493,51 @@ class CampusHub:
             z = start[2] + vz * elapsed
             try:
                 async with self.lock:
-                    for n in self.npcs:
-                        if n.get("dead") or n["id"] in hit_ids:
-                            continue
-                        dx = x - n["x"]
-                        dz = z - n["z"]
-                        if dx * dx + dz * dz > 1.0:
-                            continue
-                        if y < n["y"] - 0.25 or y > n["y"] + 1.75:
-                            continue
-                        hit_ids.add(n["id"])
-                        await self._apply_npc_damage_locked(n, 10, attacker)
+                    if room_id == ROOM_DEFAULT_ID:
+                        for n in self.npcs:
+                            if n.get("dead") or n["id"] in hit_ids:
+                                continue
+                            dx = x - n["x"]
+                            dz = z - n["z"]
+                            if dx * dx + dz * dz > 1.0:
+                                continue
+                            if y < n["y"] - 0.25 or y > n["y"] + 1.75:
+                                continue
+                            hit_ids.add(n["id"])
+                            await self._apply_npc_damage_locked(n, 10, attacker)
+                    else:
+                        room = self.rooms.get(room_id)
+                        if room is not None:
+                            await self._basketball_room_entities_locked(room, x, y, z, hit_ids, attacker)
             except Exception as exc:
                 log("basketball npc task error: %r", exc)
                 break
+
+    async def mode_loop(self) -> None:
+        """非自由漫游房间的模式 tick（当前为姜诗模式僵尸模拟），约 10Hz。"""
+        last = time.monotonic()
+        while True:
+            await asyncio.sleep(0.1)
+            now = time.monotonic()
+            dt = max(0.02, min(0.5, now - last))
+            last = now
+            try:
+                packets: list[tuple[bytes, list[web.WebSocketResponse]]] = []
+                async with self.lock:
+                    for room in list(self.rooms.values()):
+                        mode = self._mode_of_room(room)
+                        if mode.id == "free":
+                            continue
+                        packet = await mode.tick(self, room, now, dt)
+                        if packet:
+                            targets = [p.ws for p in self._joined_players(self, room.id) if not p.ws.closed]
+                            if targets:
+                                packets.append((packet, targets))
+                for packet, targets in packets:
+                    for ws in targets:
+                        await self._send_bytes(ws, packet)
+            except Exception as exc:
+                log("mode_loop error: %r", exc)
 
     async def npc_loop(self) -> None:
         while True:
@@ -1589,7 +2545,7 @@ class CampusHub:
                 if self.npcs:
                     async with self.lock:
                         packet = await self._npc_tick_locked()
-                        targets = [p.ws for p in self._joined_players(self) if not p.ws.closed]
+                        targets = [p.ws for p in self._joined_players(self, ROOM_DEFAULT_ID) if not p.ws.closed]
                     if packet:
                         for ws in targets:
                             await self._send_bytes(ws, packet)
@@ -1598,8 +2554,10 @@ class CampusHub:
             await asyncio.sleep(0.1)
 
     @staticmethod
-    def _joined_players(hub: "CampusHub") -> list[Player]:
-        return [player for player in hub.clients.values() if player.joined]
+    def _joined_players(hub: "CampusHub", room_id: int | None = None) -> list[Player]:
+        if room_id is None:
+            return [player for player in hub.clients.values() if player.joined]
+        return [player for player in hub.clients.values() if player.joined and player.room_id == room_id]
 
     async def _send_text(self, ws: web.WebSocketResponse, payload: str) -> bool:
         if ws.closed:
@@ -1622,12 +2580,15 @@ class CampusHub:
     def _team_max(self) -> int:
         return _normalize_team_max(self.admin_config.get("teamMax")) or TEAM_MAX_DEFAULT
 
-    def _teams_payload(self) -> dict[str, Any]:
+    def _teams_payload(self, room_id: int | None = None) -> dict[str, Any]:
         teams = []
         for team in self.teams.values():
+            if room_id is not None and int(team.get("roomId", 0)) != room_id:
+                continue
             teams.append({
                 "id": team["id"],
                 "name": team["name"],
+                "roomId": int(team.get("roomId", 0)),
                 "leaderName": team.get("leaderName", ""),
                 "members": [
                     {"name": m["name"], "coin_id": m.get("coin_id", "")}
@@ -1712,9 +2673,14 @@ class CampusHub:
                 base_set_at = float(item.get("baseSetAt") or 0.0)
             except (TypeError, ValueError):
                 base_set_at = 0.0
+            try:
+                room_id = int(item.get("roomId") or 0)
+            except (TypeError, ValueError):
+                room_id = 0
             teams[tid] = {
                 "id": tid,
                 "name": name,
+                "roomId": room_id,
                 "leaderName": leader_name,
                 "members": members,
                 "joinApproval": bool(item.get("joinApproval")),
@@ -1730,9 +2696,11 @@ class CampusHub:
         tid = player.team_id
         return self.teams.get(tid) if tid else None
 
-    def _team_by_name(self, name: str) -> dict[str, Any] | None:
+    def _team_by_name(self, name: str, room_id: int | None = None) -> dict[str, Any] | None:
         folded = name.casefold()
         for team in self.teams.values():
+            if room_id is not None and int(team.get("roomId", 0)) != room_id:
+                continue
             if team["name"].casefold() == folded:
                 return team
         return None
@@ -1848,6 +2816,8 @@ class CampusHub:
     async def _team_restore_on_join_locked(self, player: Player) -> None:
         """重连恢复：名字匹配到离线队伍席位则重新上线（3 分钟宽限期内）。"""
         for team in self.teams.values():
+            if int(team.get("roomId", 0)) != player.room_id:
+                continue
             m = self._team_member_by_name(team, player.name)
             if not m or m.get("online"):
                 continue
@@ -1901,31 +2871,47 @@ class CampusHub:
             await asyncio.sleep(2.0)
 
     async def broadcast_roster(self) -> None:
-        entries = []
-        for player in self._joined_players(self):
-            team = self._team_of(player)
-            entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else ""])
-        entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in self.npcs)
-        payload = compact_json(["list", entries, MAX_PLAYERS])
-        for player in self._joined_players(self):
-            await self._send_text(player.ws, payload)
+        for rid in list(self.rooms.keys()):
+            room = self.rooms[rid]
+            players = self._joined_players(self, rid)
+            if not players:
+                continue
+            entries = []
+            for player in players:
+                team = self._team_of(player)
+                entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else ""])
+            entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in room.npcs)
+            # 姜诗等模式实体：第 6 字段 kind="zombie"，客户端在线名单中跳过、渲染为专属模型
+            entries.extend(
+                [z["id"], z["name"], z.get("color", 0), 0, "", "zombie", z.get("type", "normal")]
+                for z in room.zombies
+                if not z.get("dead") and not z.get("hidden")
+            )
+            payload = compact_json(["list", entries, room.max_players])
+            for player in players:
+                await self._send_text(player.ws, payload)
 
     async def send_snapshots(self, target: Player) -> None:
-        """Give a newly joined client the most recent position of everyone else."""
-        for player in self._joined_players(self):
+        """Give a newly joined client the most recent position of everyone else in the same room."""
+        rid = target.room_id
+        room = self.rooms.get(rid) or self._room0
+        for player in self._joined_players(self, rid):
             if player is target or player.x is None:
                 continue
             await self._send_bytes(target.ws, player.movement_bytes())
-        if self.npcs:
-            packet = self._npc_move_packet_locked()
+        entities = list(room.npcs) + [
+            z for z in room.zombies if not z.get("dead") and not z.get("hidden")
+        ]
+        if entities:
+            packet = self._npc_move_packet_locked(entities)
             if packet:
                 await self._send_bytes(target.ws, packet)
-            for n in self.npcs:
+            for n in entities:
                 await self._send_text(target.ws, compact_json(["hp", n["id"], n["name"], int(n.get("hp", 100))]))
 
     async def broadcast_movement(self, sender: Player) -> None:
         payload = sender.movement_bytes()
-        for player in self._joined_players(self):
+        for player in self._joined_players(self, sender.room_id):
             if player is not sender:
                 await self._send_bytes(player.ws, payload)
 
@@ -1939,6 +2925,8 @@ class CampusHub:
     def is_near(self, sender: Player, recipient: Player) -> bool:
         if recipient is sender:
             return True
+        if sender.room_id != recipient.room_id:
+            return False
         if None in (sender.x, sender.z, recipient.x, recipient.z):
             return False
         return (
@@ -1949,12 +2937,21 @@ class CampusHub:
             <= NEAR_DISTANCE_M
         )
 
-    async def broadcast_fun(self, event: list[Any], exclude: web.WebSocketResponse | None = None) -> int:
+    async def broadcast_fun(self, event: list[Any], exclude: web.WebSocketResponse | None = None,
+                            room_id: int | None = 0) -> int:
+        """广播道具/玩法事件。room_id 默认 0（自由漫游房）；None 表示全房间广播。"""
         payload = compact_json(event)
-        listeners = [ws for ws in list(self.fun_listeners) if not ws.closed and ws is not exclude]
         for ws in list(self.fun_listeners):
             if ws.closed:
                 self.fun_listeners.discard(ws)
+
+        def in_room(ws: web.WebSocketResponse) -> bool:
+            if room_id is None:
+                return True
+            owner = self.clients.get(ws)
+            return (owner.room_id if owner is not None else 0) == room_id
+
+        listeners = [ws for ws in list(self.fun_listeners) if not ws.closed and ws is not exclude and in_room(ws)]
         if not listeners:
             return 0
         results = await asyncio.gather(*(self._send_text(ws, payload) for ws in listeners))
@@ -2008,7 +3005,7 @@ class CampusHub:
             had_spray = self._reset_spray(player)
             if not had_spray:
                 return {"delivered": 0, "broadcast": False}
-            delivered = await self.broadcast_fun(["spray", player.id, player.name, False])
+            delivered = await self.broadcast_fun(["spray", player.id, player.name, False], room_id=player.room_id)
             log("spray stop %s (%s)", player.name, player.id)
             return {"delivered": delivered, "broadcast": True}
 
@@ -2027,7 +3024,7 @@ class CampusHub:
             player.spray_last_broadcast = now
             player.spray_pending = None
             delivered = await self.broadcast_fun(
-                ["spray", player.id, player.name, True, start, target]
+                ["spray", player.id, player.name, True, start, target], room_id=player.room_id
             )
             log("spray start %s (%s)", player.name, player.id)
             return {"delivered": delivered, "broadcast": True}
@@ -2044,7 +3041,7 @@ class CampusHub:
             player.spray_last_broadcast = now
             player.spray_pending = None
             delivered = await self.broadcast_fun(
-                ["spray", player.id, player.name, True, start, target]
+                ["spray", player.id, player.name, True, start, target], room_id=player.room_id
             )
             return {"delivered": delivered, "broadcast": True}
 
@@ -2085,7 +3082,7 @@ class CampusHub:
             player.spray_anchor_target = target
             player.spray_last_broadcast = now
             await self.broadcast_fun(
-                ["spray", player.id, player.name, True, start, target]
+                ["spray", player.id, player.name, True, start, target], room_id=player.room_id
             )
 
     async def _leave_live_locked(self, player: Player) -> None:
@@ -2094,6 +3091,9 @@ class CampusHub:
             return
         if player.joined:
             log("live leave id=%s name=%s", player.id, player.name)
+            rid = player.room_id
+            room = self.rooms.get(rid) or self._room0
+            mode = self._mode_of_room(room)
             player.joined = False
             had_spray = self._reset_spray(player)
             player.x = None
@@ -2104,10 +3104,15 @@ class CampusHub:
             player.gas_active = False
             player.gas_last_emit_at = 0.0
             player.car_mode = False
+            was_in_team = self._team_of(player) is not None
             await self._team_player_offline_locked(player)
+            if was_in_team:
+                await self._send_text(player.ws, compact_json(["team_state", None]))
             if had_spray:
-                await self.broadcast_fun(["spray", player.id, player.name, False])
+                await self.broadcast_fun(["spray", player.id, player.name, False], room_id=rid)
+            await mode.on_leave(self, room, player)
             await self.broadcast_roster()
+            player.room_id = ROOM_DEFAULT_ID
 
     async def handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         """Unified single WebSocket: live player state + weapon/fun events."""
@@ -2119,7 +3124,7 @@ class CampusHub:
 
         async with self.lock:
             joined_count = len(self._joined_players(self))
-            if joined_count >= MAX_PLAYERS:
+            if joined_count >= sum(r.max_players for r in self.rooms.values()):
                 await ws.close(code=4013, message=b"full")
                 return ws
             if unified:
@@ -2141,6 +3146,9 @@ class CampusHub:
                 removed = self.clients.pop(ws, None)
                 if removed and removed.joined:
                     log("live disconnected id=%s name=%s", removed.id, removed.name)
+                    rid = removed.room_id
+                    room = self.rooms.get(rid) or self._room0
+                    mode = self._mode_of_room(room)
                     had_spray = self._reset_spray(removed)
                     removed.joined = False
                     removed.gas_active = False
@@ -2148,8 +3156,10 @@ class CampusHub:
                     removed.car_mode = False
                     await self._team_player_offline_locked(removed)
                     if had_spray:
-                        await self.broadcast_fun(["spray", removed.id, removed.name, False])
+                        await self.broadcast_fun(["spray", removed.id, removed.name, False], room_id=rid)
+                    await mode.on_leave(self, room, removed)
                     await self.broadcast_roster()
+                    removed.room_id = ROOM_DEFAULT_ID
             if not ws.closed:
                 await ws.close()
         return ws
@@ -2172,6 +3182,18 @@ class CampusHub:
             await self._send_text(player.ws, compact_json(["pong", token]))
             return
 
+        if command == "room_list":
+            async with self.lock:
+                await self._send_text(player.ws, compact_json(["room_list", self._rooms_list_payload()]))
+            return
+
+        if command in ("room_create", "room_join", "room_leave"):
+            if not USER_ROOMS_ENABLED:
+                await self._send_text(player.ws, compact_json(["room_error", "disabled"]))
+                return
+            await self._handle_room_command(player, data)
+            return
+
         if command == "leave":
             async with self.lock:
                 await self._leave_live_locked(player)
@@ -2180,34 +3202,54 @@ class CampusHub:
         if command == "join":
             requested = data[1] if len(data) > 1 else ""
             color = self._valid_color(data[2] if len(data) > 2 else 0)
+            room_id = ROOM_DEFAULT_ID
+            if len(data) > 3:
+                try:
+                    room_id = int(data[3])
+                except (TypeError, ValueError):
+                    room_id = -1
             async with self.lock:
                 if player.ws.closed or player.joined:
                     return
+                room = self.rooms.get(room_id)
+                if room is None:
+                    await self._send_text(player.ws, compact_json(["error", "bad_room"]))
+                    return
+                if len(self._joined_players(self, room_id)) >= room.max_players:
+                    await self._send_text(player.ws, compact_json(["error", "full"]))
+                    return
                 if self.clients.get(player.ws) is not player:
-                    if len(self._joined_players(self)) >= MAX_PLAYERS:
-                        await self._send_text(player.ws, compact_json(["error", "full"]))
-                        return
                     self.clients[player.ws] = player
+                mode = self._mode_of_room(room)
                 player.name = self._unique_name(requested, player)
                 player.color = color
+                player.room_id = room_id
+                player.hp = 100
+                player.mode_stats = {}
                 player.joined = True
                 player.gas_active = False
                 player.gas_last_emit_at = 0.0
                 player.car_mode = False
                 player.team_id = None
-                await self._team_restore_on_join_locked(player)
-                log("live join id=%s name=%s", player.id, player.name)
+                if mode.allow_teams:
+                    await self._team_restore_on_join_locked(player)
+                log("live join id=%s name=%s room=%s(%s)", player.id, player.name, room_id, mode.id)
                 # 统一 WS 下同一条连接可能多次 join/leave，每次 join 都回传 self。
                 await self._send_text(player.ws, compact_json(["self", player.id]))
+                await self._send_text(
+                    player.ws,
+                    compact_json(["room_info", room.id, mode.id, mode.name, room.max_players]),
+                )
                 if self._coin_sync_name_locked(player):
-                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
-                if player.coin_player_id:
+                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
+                if mode.allow_coins and player.coin_player_id:
                     await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
                 await self.broadcast_roster()
                 await self.send_snapshots(player)
                 await self._send_text(
-                    player.ws, compact_json(self._gas_state_event_locked(time.monotonic()))
+                    player.ws, compact_json(self._gas_state_event_locked(time.monotonic(), room_id))
                 )
+                await mode.on_join(self, room, player)
             return
 
         if command == "coin_who":
@@ -2222,12 +3264,15 @@ class CampusHub:
                     if m:
                         m["coin_id"] = player_id
                 if self._coin_sync_name_locked(player):
-                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
-                await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
+                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
+                if self._mode_of_room(self._room_of(player)).allow_coins:
+                    await self._send_text(player.ws, compact_json(self._coin_state_event(player)))
             return
 
         if command == "spray":
             if not player.joined:
+                return
+            if not self._mode_of_room(self._room_of(player)).allow_items:
                 return
             if len(data) < 2 or not isinstance(data[1], bool):
                 return
@@ -2273,7 +3318,7 @@ class CampusHub:
                 player.last_fire = now
                 variant = secrets.randbelow(4)
                 event = ["throw", player.id, player.name, start, target, duration, variant]
-                delivered = await self.broadcast_fun(event)
+                delivered = await self.broadcast_fun(event, room_id=player.room_id)
                 self.last_event = {
                     "kind": "throw",
                     "at": time.time(),
@@ -2321,9 +3366,9 @@ class CampusHub:
                     )
                     return
                 player.last_basketball = now
-                self._schedule_basketball_task(start, target, duration, player.name)
+                self._schedule_basketball_task(start, target, duration, player.name, player.room_id)
                 event = ["basketball", player.id, player.name, start, target, duration, token]
-                delivered = await self.broadcast_fun(event)
+                delivered = await self.broadcast_fun(event, room_id=player.room_id)
                 self.last_event = {
                     "kind": "basketball",
                     "at": time.time(),
@@ -2361,7 +3406,8 @@ class CampusHub:
                 player.last_rocket = now
                 variant = secrets.randbelow(4)
                 event = ["rocket", player.id, player.name, point[0], point[1], point[2], variant]
-                delivered = await self.broadcast_fun(event)
+                delivered = await self.broadcast_fun(event, room_id=player.room_id)
+                self._schedule_rocket_blast(player.room_id, point, player.name)
                 self.last_event = {
                     "kind": "rocket",
                     "at": time.time(),
@@ -2383,6 +3429,21 @@ class CampusHub:
             return
 
         if not player.joined:
+            return
+
+        room_ctx = self._room_of(player)
+        mode_ctx = self._mode_of_room(room_ctx)
+        if await mode_ctx.handle_command(self, room_ctx, player, data):
+            return
+        if not mode_ctx.allow_items and command in ("throw", "basketball", "rocket", "gas"):
+            err_name = {
+                "throw": "throw_error", "basketball": "basketball_error",
+                "rocket": "rocket_error", "gas": "gas_error",
+            }[command]
+            await self._send_text(player.ws, compact_json([err_name, "disabled"]))
+            return
+        if command.startswith("team_") and not mode_ctx.allow_teams:
+            await self._send_text(player.ws, compact_json(["team_error", "disabled"]))
             return
 
         if command == "gas":
@@ -2413,7 +3474,8 @@ class CampusHub:
                             seg.z,
                             round(GAS_TTL_S * 1000),
                             seg.seq,
-                        ]
+                        ],
+                        room_id=player.room_id,
                     )
             return
 
@@ -2425,7 +3487,7 @@ class CampusHub:
                 if player.car_mode == car_on:
                     return
                 player.car_mode = car_on
-                await self.broadcast_fun(["car", player.id, 1 if car_on else 0])
+                await self.broadcast_fun(["car", player.id, 1 if car_on else 0], room_id=player.room_id)
             return
 
         if command in ("shield", "laser"):
@@ -2435,7 +3497,7 @@ class CampusHub:
             async with self.lock:
                 pos = player.position()
                 yaw = player.yaw
-                await self.broadcast_fun([command, player.id, player.name, on, pos, yaw], exclude=player.ws)
+                await self.broadcast_fun([command, player.id, player.name, on, pos, yaw], exclude=player.ws, room_id=player.room_id)
             return
 
         if command == "hp":
@@ -2449,7 +3511,8 @@ class CampusHub:
                 return
             hpval = max(0, min(100, hpval))
             async with self.lock:
-                await self.broadcast_fun(["hp", player.id, player.name, hpval], exclude=player.ws)
+                player.hp = hpval
+                await self.broadcast_fun(["hp", player.id, player.name, hpval], exclude=player.ws, room_id=player.room_id)
             return
 
         if command == "kill":
@@ -2468,7 +3531,7 @@ class CampusHub:
                 text = f"{killer} 击败了 {player.name}"
                 self._record_chat("system", "", text)
                 payload = compact_json(["system_say", text])
-                for recipient in self._joined_players(self):
+                for recipient in self._joined_players(self, player.room_id):
                     await self._send_text(recipient.ws, payload)
             return
 
@@ -2511,7 +3574,8 @@ class CampusHub:
                                 seg.z,
                                 round(GAS_TTL_S * 1000),
                                 seg.seq,
-                            ]
+                            ],
+                            room_id=player.room_id,
                         )
             return
 
@@ -2522,7 +3586,7 @@ class CampusHub:
                 if len(data) > 2:
                     player.color = self._valid_color(data[2])
                 if self._coin_sync_name_locked(player):
-                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()])
+                    await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
                 await self.broadcast_roster()
             return
 
@@ -2532,6 +3596,9 @@ class CampusHub:
             try:
                 coin_id = int(data[1])
             except (TypeError, ValueError):
+                return
+            if not self._mode_of_room(self._room_of(player)).allow_coins:
+                await self._send_text(player.ws, compact_json(["coin_error", "disabled", coin_id]))
                 return
             async with self.lock:
                 player_id = player.coin_player_id
@@ -2600,7 +3667,7 @@ class CampusHub:
                 player.last_say = now
                 self._record_chat("say", player.name, text, scope)
                 payload = compact_json(["say", player.id, scope, text])
-                for recipient in self._joined_players(self):
+                for recipient in self._joined_players(self, player.room_id):
                     if scope == "all" or self.is_near(player, recipient):
                         await self._send_text(recipient.ws, payload)
             return
@@ -2622,7 +3689,7 @@ class CampusHub:
                 if not TEAM_NAME_PATTERN.fullmatch(name):
                     await self._send_text(player.ws, compact_json(["team_error", "invalid_name"]))
                     return
-                if self._team_by_name(name):
+                if self._team_by_name(name, player.room_id):
                     await self._send_text(player.ws, compact_json(["team_error", "name_taken"]))
                     return
                 tid = self.next_team_id
@@ -2633,6 +3700,7 @@ class CampusHub:
                 team = {
                     "id": tid,
                     "name": name,
+                    "roomId": player.room_id,
                     "leaderName": player.name,
                     "members": [member],
                     "joinApproval": False,
@@ -2667,7 +3735,7 @@ class CampusHub:
                     await self._send_text(player.ws, compact_json(["team_error", "already_in_team"]))
                     return
                 team = self.teams.get(tid)
-                if not team:
+                if not team or int(team.get("roomId", 0)) != player.room_id:
                     await self._send_text(player.ws, compact_json(["team_error", "not_found"]))
                     return
                 if len(team["members"]) >= self._team_max():
@@ -2741,7 +3809,7 @@ class CampusHub:
                     await self._send_text(player.ws, compact_json(["team_error", "member_not_found"]))
                     return
                 team["members"].pop(idx)
-                target = next((p for p in self._joined_players(self) if p.name == target_name), None)
+                target = next((p for p in self._joined_players(self, player.room_id) if p.name == target_name), None)
                 if target:
                     target.team_id = None
                     await self._send_text(target.ws, compact_json(["team_state", None]))
@@ -2768,7 +3836,7 @@ class CampusHub:
                     return
                 if command == "team_reject":
                     pend.remove(target_name)
-                    target = next((p for p in self._joined_players(self) if p.name == target_name), None)
+                    target = next((p for p in self._joined_players(self, player.room_id) if p.name == target_name), None)
                     if target:
                         await self._send_text(target.ws, compact_json(["team_error", "rejected"]))
                     await self._broadcast_team_state_locked(team)
@@ -2776,7 +3844,7 @@ class CampusHub:
                 if len(team["members"]) >= self._team_max():
                     await self._send_text(player.ws, compact_json(["team_error", "full"]))
                     return
-                target = next((p for p in self._joined_players(self) if p.name == target_name and not p.team_id), None)
+                target = next((p for p in self._joined_players(self, player.room_id) if p.name == target_name and not p.team_id), None)
                 pend.remove(target_name)
                 if not target:
                     await self._send_text(player.ws, compact_json(["team_error", "member_not_found"]))
@@ -2822,7 +3890,7 @@ class CampusHub:
                 if not TEAM_NAME_PATTERN.fullmatch(new_name):
                     await self._send_text(player.ws, compact_json(["team_error", "invalid_name"]))
                     return
-                existing = self._team_by_name(new_name)
+                existing = self._team_by_name(new_name, int(team.get("roomId", 0)))
                 if existing and existing["id"] != team["id"]:
                     await self._send_text(player.ws, compact_json(["team_error", "name_taken"]))
                     return
@@ -2891,7 +3959,7 @@ class CampusHub:
                 return
             payload = compact_json(["emote", player.id, emoji])
             async with self.lock:
-                for recipient in self._joined_players(self):
+                for recipient in self._joined_players(self, player.room_id):
                     await self._send_text(recipient.ws, payload)
             return
 
@@ -2900,9 +3968,11 @@ class CampusHub:
         await asyncio.sleep(max(0.05, duration))
         async with self.lock:
             affected: list[str] = []
-            thrower_name = next((p.name for p in self._joined_players(self) if p.id == thrower_id), "")
+            thrower = next((p for p in self._joined_players(self) if p.id == thrower_id), None)
+            thrower_name = thrower.name if thrower else ""
+            blast_room = thrower.room_id if thrower else ROOM_DEFAULT_ID
             now = time.monotonic()
-            for player in self._joined_players(self):
+            for player in self._joined_players(self, blast_room):
                 if player.id == thrower_id:
                     continue
                 pos = player.position()
@@ -2932,12 +4002,14 @@ class CampusHub:
                     compact_json(["knockback", round(dx, 4), round(dz, 4), round(push, 3), BLAST_PUSH_DURATION_S, thrower_name]),
                 )
                 affected.append(player.name)
-            for npc in self.npcs:
-                if npc.get("dead"):
-                    continue
-                if math.dist((npc["x"], npc["y"], npc["z"]), target) >= BLAST_RADIUS_M:
-                    continue
-                await self._apply_npc_damage_locked(npc, 25, thrower_name)
+            if blast_room == ROOM_DEFAULT_ID:
+                for npc in self.npcs:
+                    if npc.get("dead"):
+                        continue
+                    if math.dist((npc["x"], npc["y"], npc["z"]), target) >= BLAST_RADIUS_M:
+                        continue
+                    await self._apply_npc_damage_locked(npc, 25, thrower_name)
+            await self._blast_room_entities_locked(blast_room, target, 25, thrower_name)
             if affected:
                 log("blast at (%.1f, %.1f, %.1f) knocked: %s", target[0], target[1], target[2], ", ".join(affected))
 
@@ -3119,7 +4191,7 @@ class CampusHub:
                         and now - player.spray_seen > 1.8
                     ):
                         self._reset_spray(player)
-                        await self.broadcast_fun(["spray", player.id, player.name, False])
+                        await self.broadcast_fun(["spray", player.id, player.name, False], room_id=player.room_id)
                         log("spray timeout %s (%s)", player.name, player.id)
 
     async def api_coin_status(self, request: web.Request) -> web.Response:
@@ -3159,6 +4231,65 @@ class CampusHub:
                 }
             )
 
+    def _room_info_payload(self, room: Room) -> dict[str, Any]:
+        mode = self._mode_of_room(room)
+        return {
+            "id": room.id,
+            "name": room.name,
+            "modeId": mode.id,
+            "modeName": mode.name,
+            "online": len(self._joined_players(self, room.id)),
+            "max": room.max_players,
+            "system": room.system,
+            "visibility": room.visibility,
+            "owner": room.owner_name,
+            "info": mode.info(self, room),
+        }
+
+    def _rooms_list_payload(self) -> list[dict[str, Any]]:
+        return [self._room_info_payload(room) for room in self.rooms.values()]
+
+    async def api_rooms(self, request: web.Request) -> web.Response:
+        async with self.lock:
+            return web.json_response({
+                "ok": True,
+                "roomsEnabled": USER_ROOMS_ENABLED,
+                "rooms": self._rooms_list_payload(),
+            })
+
+    async def _handle_room_command(self, player: Player, data: list[Any]) -> None:
+        """用户自建房指令（架构预留，受 USER_ROOMS_ENABLED 开关控制）。"""
+        command = data[0]
+        async with self.lock:
+            if command == "room_create":
+                if not USER_ROOMS_ENABLED:
+                    await self._send_text(player.ws, compact_json(["room_error", "disabled"]))
+                    return
+                name = data[1].strip()[:16] if len(data) > 1 and isinstance(data[1], str) else ""
+                if not name:
+                    await self._send_text(player.ws, compact_json(["room_error", "invalid_name"]))
+                    return
+                rid = max(self.rooms.keys()) + 1
+                room = Room(rid, name, "free", system=False, owner_id=player.id, owner_name=player.name)
+                self.rooms[rid] = room
+                log("room created id=%s name=%s owner=%s", rid, name, player.name)
+                await self._send_text(player.ws, compact_json(["room_created", rid, name]))
+                return
+            if command == "room_join":
+                try:
+                    rid = int(data[1])
+                except (TypeError, ValueError, IndexError):
+                    return
+                if rid not in self.rooms:
+                    await self._send_text(player.ws, compact_json(["room_error", "not_found"]))
+                    return
+                # 客户端收到 room_hint 后自行 leave + join(roomId) 完成切换
+                await self._send_text(player.ws, compact_json(["room_hint", rid]))
+                return
+            if command == "room_leave":
+                await self._send_text(player.ws, compact_json(["room_hint", ROOM_DEFAULT_ID]))
+                return
+
     async def api_status(self, request: web.Request) -> web.Response:
         async with self.lock:
             return web.json_response(
@@ -3169,10 +4300,12 @@ class CampusHub:
                             "id": player.id,
                             "name": player.name,
                             "color": player.color,
+                            "room": player.room_id,
                             "position": player.position(),
                         }
                         for player in self._joined_players(self)
                     ],
+                    "rooms": self._rooms_list_payload(),
                     "sprays": [
                         player.name for player in self._joined_players(self) if player.spray_start is not None
                     ],
@@ -3191,9 +4324,22 @@ async def admin_page(_: web.Request) -> web.StreamResponse:
     return web.FileResponse(SITE_DIR / "admin.html", headers={"Cache-Control": "no-store"})
 
 
+def _server_env() -> str:
+    """服务器环境：test（测试服）/ prod（正式服）。优先级：环境变量 CAMPUS_ENV > 标记文件 TEST_SERVER。"""
+    env = os.environ.get("CAMPUS_ENV", "").strip().lower()
+    if env in ("test", "prod"):
+        return env
+    try:
+        if TEST_SERVER_MARKER.exists():
+            return "test"
+    except OSError:
+        pass
+    return "prod"
+
+
 async def deploy_config(_: web.Request) -> web.Response:
     """运行期本地配置（OSS 签名地址等），不进 Git 仓库。"""
-    payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version()}
+    payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version(), "env": _server_env()}
     return web.Response(
         text="window.__DEPLOY_CONFIG__=" + json.dumps(payload, ensure_ascii=False) + ";",
         content_type="application/javascript",
@@ -3277,6 +4423,7 @@ def make_app() -> web.Application:
     app.router.add_get("/api/coin/status", hub.api_coin_status)
     app.router.add_get("/api/schedule", hub.api_schedule)
     app.router.add_get("/api/teams", hub.api_teams)
+    app.router.add_get("/api/rooms", hub.api_rooms)
     app.router.add_get("/admin", admin_page)
     app.router.add_get("/admin/", admin_page)
     app.router.add_get("/api/admin/status", hub.api_admin_status)
@@ -3290,6 +4437,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/admin/npc", hub.api_admin_npc)
     app.router.add_post("/api/admin/npc-weights", hub.api_admin_npc_weights)
     app.router.add_post("/api/admin/team-max", hub.api_admin_team_max)
+    app.router.add_post("/api/admin/zombie-config", hub.api_admin_zombie_config)
     app.router.add_get("/local-assets/campus-29745ccb16c05480.glb", campus_model)
     app.router.add_get("/local-assets/car-benchi.glb", car_model)
     app.router.add_get("/local-assets/ice-shield.glb", ice_shield_model)
@@ -3302,9 +4450,10 @@ def make_app() -> web.Application:
         application["schedule_loop"] = asyncio.create_task(hub.schedule_loop())
         application["npc_loop"] = asyncio.create_task(hub.npc_loop())
         application["team_loop"] = asyncio.create_task(hub._team_loop())
+        application["mode_loop"] = asyncio.create_task(hub.mode_loop())
 
     async def stop_background_tasks(application: web.Application) -> None:
-        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop", "team_loop"):
+        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop", "team_loop", "mode_loop"):
             task = application.get(key)
             if task is not None:
                 task.cancel()

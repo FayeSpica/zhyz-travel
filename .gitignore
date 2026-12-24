@@ -10,3 +10,11 @@ server/admin.json
 server/chat_history.jsonl
 server/teams.json
 server/teams.json.tmp
+# Claude / AI 工具本地配置与记忆，禁止提交
+.claude/
+.agents/
+skills-lock.json
+CLAUDE.md
+CLAUDE.local.md
+**/memory/
+server/TEST_SERVER

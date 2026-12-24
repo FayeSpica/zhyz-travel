@@ -48,6 +48,10 @@
   .chat-row{padding:2px 0;border-bottom:1px dashed #17323c;word-break:break-all}
   .chat-row:last-child{border-bottom:0}
   .chat-meta{color:#7fa5aa}
+  .modeTabs{display:flex;gap:8px;margin:6px 0 0;border-bottom:1px solid #23434d}
+  .modeTab{padding:8px 18px;border-radius:10px 10px 0 0;background:#0c242d;color:#9fc3c8;border:1px solid #23434d;border-bottom:none;cursor:pointer;font-weight:600}
+  .modeTab.active{background:#12343f;color:#eaf4f2;border-color:#2c5560}
+  .tab-pane.hidden{display:none!important}
 </style>
 </head>
 <body>
@@ -87,6 +91,12 @@
     <button class="ghost" id="logoutBtn" type="button">退出登录</button>
   </div>
 
+  <div class="modeTabs" role="tablist">
+    <button class="modeTab active" type="button" data-tab="free" role="tab">常规模式</button>
+    <button class="modeTab" type="button" data-tab="jiangshi" role="tab">姜诗模式</button>
+  </div>
+
+  <div id="tabFree" class="tab-pane">
   <div class="section">
     <h2>在线玩家 <span id="playerCount" style="font-weight:400;color:#7fa5aa"></span></h2>
     <div id="playerList"><div class="hint">加载中…</div></div>
@@ -150,6 +160,59 @@
       <div style="margin-top:6px;color:#7fa5aa">所有 NPC 存活满 3 分钟后会自动死亡，3 秒后在原地附近随机复活（满血重新计时）。</div>
     </div>
   </div>
+  </div>
+
+  <div id="tabJiangshi" class="tab-pane hidden">
+    <div class="section">
+      <h2>姜诗数量与节奏</h2>
+      <div class="row" style="margin-top:0;flex-wrap:wrap">
+        <label style="margin:0;color:#9fc3c8">最少数量 <input id="zp_minAlive" type="number" min="0" max="100" step="1" style="width:64px"></label>
+        <label style="margin:0;color:#9fc3c8">最多同时 <input id="zp_maxAlive" type="number" min="1" max="100" step="1" style="width:64px"></label>
+        <label style="margin:0;color:#9fc3c8">每玩家 <input id="zp_perPlayer" type="number" min="1" max="20" step="1" style="width:56px"></label>
+        <label style="margin:0;color:#9fc3c8">重生秒数 <input id="zp_respawnS" type="number" min="1" max="60" step="0.5" style="width:64px"></label>
+        <label style="margin:0;color:#9fc3c8">刷新距离(m) <input id="zp_spawnMinDist" type="number" min="6" max="80" step="1" style="width:64px"></label>
+      </div>
+      <div class="hint">数量 = clamp(在线人数 × 每玩家, 最少数量, 最多同时)；刷新距离为刷新点与玩家的最小距离</div>
+    </div>
+
+    <div class="section">
+      <h2>姜诗属性</h2>
+      <div class="row" style="margin-top:0;flex-wrap:wrap">
+        <label style="margin:0;color:#9fc3c8">血量 <input id="zp_hp" type="number" min="10" max="2000" step="1" style="width:74px"></label>
+        <label style="margin:0;color:#9fc3c8">巡逻速度 <input id="zp_walkSpeed" type="number" min="0.5" max="6" step="0.1" style="width:64px"></label>
+        <label style="margin:0;color:#9fc3c8">追击速度 <input id="zp_chaseSpeed" type="number" min="0.5" max="8" step="0.1" style="width:64px"></label>
+        <label style="margin:0;color:#9fc3c8">攻击伤害 <input id="zp_attackDamage" type="number" min="1" max="50" step="1" style="width:60px"></label>
+        <label style="margin:0;color:#9fc3c8">攻击间隔(s) <input id="zp_attackInterval" type="number" min="0.3" max="5" step="0.1" style="width:64px"></label>
+        <label style="margin:0;color:#9fc3c8">击杀奖励 <input id="zp_reward" type="number" min="0" max="100" step="1" style="width:64px"></label>
+        <button id="zombieApply" type="button">保存参数</button>
+        <span id="zombieMsg" class="msg"></span>
+      </div>
+      <div class="hint">基础数值，实际按僵尸类型倍率结算（如胖姜诗血量 2.2 倍、疾风姜诗速度 1.7 倍）；击杀奖励为金币积分（队伍积分自动汇总）</div>
+    </div>
+
+    <div class="section">
+      <h2>僵尸类型分布</h2>
+      <div class="weights">
+        <label for="zw_normal">小姜诗<input id="zw_normal" type="number" min="0" max="1000" step="1"><span class="pct" id="zwp_normal"></span></label>
+        <label for="zw_hopper">跳跳姜诗<input id="zw_hopper" type="number" min="0" max="1000" step="1"><span class="pct" id="zwp_hopper"></span></label>
+        <label for="zw_tank">胖姜诗<input id="zw_tank" type="number" min="0" max="1000" step="1"><span class="pct" id="zwp_tank"></span></label>
+        <label for="zw_runner">疾风姜诗<input id="zw_runner" type="number" min="0" max="1000" step="1"><span class="pct" id="zwp_runner"></span></label>
+      </div>
+      <div class="row">
+        <button id="zombieWeightApply" type="button">应用权重</button>
+        <button class="ghost" id="zombieWeightHelpBtn" type="button">类型说明</button>
+        <span id="zombieWeightMsg" class="msg"></span>
+      </div>
+      <div class="hint">权重按比例随机抽取类型，对之后新刷新/重生的姜诗生效</div>
+      <div id="zombieWeightHelp" class="weight-help hidden">
+        <div><b>小姜诗</b>：均衡型，只会普通追击与扑击；经典藏青官服 + 红顶珠官帽 + 小辫子，补子「姜」</div>
+        <div><b>跳跳姜诗</b>：<b>蓄力大跳</b>——追击时短暂下蹲蓄力，随后高高跃起扑向玩家（约 6.5 米跳距，3.5 秒冷却）；血量 0.7 倍、速度 1.15 倍；矮小体型、歪戴小帽 + 两条红色飘带，补子「跳」</div>
+        <div><b>胖姜诗</b>：<b>震地重击</b>——每 1.6 秒举锤砸地，波及身边约 3 米内所有玩家；血量 2.2 倍、伤害 1.5 倍、速度 0.7 倍、击败奖励 2 倍；大肚子 + 粗黑眉 + 大官帽绿顶珠 + 手持木槌，补子「胖」</div>
+        <div><b>疾风姜诗</b>：<b>疾风冲刺</b>——定时沿直线高速冲刺（约 2.2 倍冲刺速度，4.5 秒冷却）；血量 0.55 倍、基础速度 1.25 倍、伤害 0.8 倍、击败奖励 1.5 倍；瘦高体型 + 青色官服 + 长青色飘带 + 腰间小葫芦 + 细长眼，补子「风」</div>
+        <div style="margin-top:6px;color:#7fa5aa">不同姜诗的名字会带上类型前缀（如「胖姜诗·003」），每种类型有独立的模型外观、特殊能力与体型。</div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -159,6 +222,38 @@
   const views = { login: $("viewLogin"), change: $("viewChange"), panel: $("viewPanel") };
   let npcMax = 200;
   const PERSONALITY_KEYS = ["sprinter", "stroller", "explorer", "jumper", "loafer"];
+  const ZOMBIE_WEIGHT_KEYS = ["normal", "hopper", "tank", "runner"];
+  const ZOMBIE_CFG_DEFAULT = {
+    minAlive: 4, maxAlive: 32, perPlayer: 4, respawnS: 6, spawnMinDist: 25,
+    hp: 80, walkSpeed: 1.8, chaseSpeed: 3.4, attackDamage: 6, attackInterval: 1, reward: 5,
+    weights: { normal: 50, hopper: 20, tank: 15, runner: 15 },
+  };
+  const ZOMBIE_NUM_KEYS = ["minAlive", "maxAlive", "perPlayer", "respawnS", "spawnMinDist",
+    "hp", "walkSpeed", "chaseSpeed", "attackDamage", "attackInterval", "reward"];
+
+  function updateZombieWeightPercents() {
+    let total = 0;
+    const vals = {};
+    for (const k of ZOMBIE_WEIGHT_KEYS) {
+      const v = Math.max(0, Number($("zw_" + k).value) || 0);
+      vals[k] = v;
+      total += v;
+    }
+    for (const k of ZOMBIE_WEIGHT_KEYS) {
+      $("zwp_" + k).textContent = total > 0 ? Math.round(vals[k] / total * 100) + "%" : "—";
+    }
+  }
+  function fillZombieWeights(weights) {
+    for (const k of ZOMBIE_WEIGHT_KEYS) {
+      const v = weights && weights[k] != null ? weights[k] : ZOMBIE_CFG_DEFAULT.weights[k];
+      $("zw_" + k).value = String(v);
+      $("zwp_" + k).textContent = "";
+    }
+    updateZombieWeightPercents();
+  }
+  for (const k of ZOMBIE_WEIGHT_KEYS) {
+    $("zw_" + k).addEventListener("input", updateZombieWeightPercents);
+  }
 
   function updateWeightPercents() {
     let total = 0;
@@ -222,6 +317,15 @@
     $("npcHint").textContent = "NPC 会在校园里随机走动、停留、跳跃；数量范围 0~" + npcMax;
     const teamMaxInput = $("teamMax");
     if (document.activeElement !== teamMaxInput) teamMaxInput.value = String(status.teamMax ?? 4);
+    const zc = status.zombieConfig || {};
+    window.__zombieCfg = Object.assign({}, ZOMBIE_CFG_DEFAULT, zc, {
+      weights: Object.assign({}, ZOMBIE_CFG_DEFAULT.weights, zc.weights || {}),
+    });
+    for (const k of ZOMBIE_NUM_KEYS) {
+      const el = $("zp_" + k);
+      if (el && document.activeElement !== el) el.value = String(window.__zombieCfg[k]);
+    }
+    fillZombieWeights(window.__zombieCfg.weights);
     fillWeights(status.npcWeights);
     loadPlayers();
     loadChat();
@@ -293,7 +397,7 @@
         idTag.textContent = "#" + p.id;
         left.appendChild(idTag);
         const areaTag = document.createElement("small");
-        areaTag.textContent = "所在区域：" + (p.area || "未知区域");
+        areaTag.textContent = "所在区域：" + (p.area || "未知区域") + (p.room && p.room !== "自由漫游" ? " · 房间：" + p.room : "");
         left.appendChild(areaTag);
         const btn = document.createElement("button");
         btn.type = "button";
@@ -394,6 +498,46 @@
       setMsg($("teamMaxMsg"), "已设置队伍上限：" + data.teamMax + " 人", true);
       $("teamMax").value = String(data.teamMax);
     } else setMsg($("teamMaxMsg"), "设置失败：" + (data.error || ""), false);
+  });
+
+  $("zombieApply").addEventListener("click", async () => {
+    const cfg = Object.assign({}, window.__zombieCfg || ZOMBIE_CFG_DEFAULT);
+    for (const k of ZOMBIE_NUM_KEYS) cfg[k] = Number($("zp_" + k).value);
+    const { data } = await api("POST", "/api/admin/zombie-config", { config: cfg });
+    if (data.ok) {
+      window.__zombieCfg = data.zombieConfig;
+      setMsg($("zombieMsg"), "已保存姜诗模式参数", true);
+      for (const k of ZOMBIE_NUM_KEYS) {
+        const el = $("zp_" + k);
+        if (el) el.value = String(window.__zombieCfg[k]);
+      }
+      fillZombieWeights(window.__zombieCfg.weights);
+    } else setMsg($("zombieMsg"), "保存失败：" + (data.error || ""), false);
+  });
+
+  $("zombieWeightApply").addEventListener("click", async () => {
+    const cfg = Object.assign({}, window.__zombieCfg || ZOMBIE_CFG_DEFAULT, { weights: {} });
+    for (const k of ZOMBIE_WEIGHT_KEYS) cfg.weights[k] = Number($("zw_" + k).value);
+    const { data } = await api("POST", "/api/admin/zombie-config", { config: cfg });
+    if (data.ok) {
+      window.__zombieCfg = data.zombieConfig;
+      setMsg($("zombieWeightMsg"), "已保存僵尸类型分布", true);
+    } else setMsg($("zombieWeightMsg"), "保存失败：" + (data.error || ""), false);
+  });
+
+  $("zombieWeightHelpBtn").addEventListener("click", () => {
+    const help = $("zombieWeightHelp");
+    const show = help.classList.toggle("hidden") === false;
+    $("zombieWeightHelpBtn").textContent = show ? "收起说明" : "类型说明";
+  });
+
+  document.querySelectorAll(".modeTab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.getAttribute("data-tab");
+      document.querySelectorAll(".modeTab").forEach((b) => b.classList.toggle("active", b === btn));
+      $("tabFree").classList.toggle("hidden", tab !== "free");
+      $("tabJiangshi").classList.toggle("hidden", tab !== "jiangshi");
+    });
   });
 
   $("weightHelpBtn").addEventListener("click", () => {

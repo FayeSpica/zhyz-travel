@@ -539,6 +539,10 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   var OSS_URLS = DEPLOY.ossUrls || {};
   var gvEl = document.getElementById("gameVersionValue");
   if (gvEl) gvEl.textContent = DEPLOY.version || "—";
+  window.__campusEnv = DEPLOY.env || "prod";
+  if (DEPLOY.env === "test") {
+    document.title = "【测试服-" + (DEPLOY.version || "dev") + "】" + document.title;
+  }
   (function () {
     var _tv = setInterval(function () {
       var tm = document.getElementById("touchMenu");
@@ -588,7 +592,7 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -738,7 +742,110 @@ body.touchMode #tourBox.map-only.map-expanded{left:50%!important;right:auto!impo
   var open=true;
   function blockKey(e){ if(open){ e.stopImmediatePropagation(); e.preventDefault(); } }
   ["keydown","keypress","keyup"].forEach(function(t){ window.addEventListener(t, blockKey, true); });
-  btn.addEventListener("click", function(){ open=false; modal.hidden=true; modal.remove(); });
+  btn.addEventListener("click", function(){ open=false; modal.hidden=true; modal.remove(); var m=document.getElementById("modeSelectModal"); if(m){ if(window.__campusModeShow) window.__campusModeShow(); else { window.__campusModeOpen=true; m.hidden=false; } } });
   window.__campusDisclaimerOpen=function(){return open;};
+})();
+</script>
+<div id="modeSelectModal" role="dialog" aria-modal="true" aria-labelledby="modeTitle" hidden>
+  <div class="mode-card">
+    <h2 id="modeTitle">选择模式</h2>
+    <p class="mode-sub">选择要进入的玩法空间，再点「进入游戏」</p>
+    <button class="mode-opt selected" type="button" data-room="0">
+      <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
+      <span class="mode-desc">经典校园漫游：鞭炮、水枪、篮球、火箭、金币、散步 NPC、组队与基地回血</span>
+    </button>
+    <button class="mode-opt" type="button" data-room="1">
+      <span class="mode-opt-head"><b>姜诗模式</b><em class="mode-new-tag">NEW</em><em class="mode-beta-tag">试玩版</em><span class="mode-online" data-online="1"></span></span>
+      <span class="mode-desc">地图随机刷新小姜诗（僵尸），会自动追踪扑击；用道具击败它们赢取积分，可组队抵御</span>
+    </button>
+    <button class="mode-create" type="button" disabled aria-disabled="true" title="自定义房间功能暂未开放">
+      <b>＋ 创建房间</b>
+      <span>自定义房间暂未开放，敬请期待</span>
+    </button>
+    <button id="modeEnter" type="button">进入游戏</button>
+  </div>
+</div>
+<style>
+#modeSelectModal{position:fixed;inset:0;z-index:9998;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,26,34,.72);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;box-sizing:border-box}
+#modeSelectModal[hidden]{display:none!important}
+#modeSelectModal .mode-card{width:min(94vw,480px);max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:10px;background:#fbfdfc;color:#1c3a42;border-radius:16px;padding:20px 22px;box-shadow:0 20px 70px rgba(0,0,0,.5);box-sizing:border-box}
+#modeSelectModal h2{margin:0;font-size:20px;letter-spacing:1px;color:#0b4f5e}
+#modeSelectModal .mode-sub{margin:0 0 4px;font-size:13px;color:#5b7a80}
+#modeSelectModal .mode-opt{display:flex;flex-direction:column;gap:5px;text-align:left;width:100%;padding:12px 14px;border-radius:12px;border:2px solid #d5e5e2;background:#f2f8f7;cursor:pointer;white-space:normal;line-height:1.45;transition:border-color .15s,background .15s}
+#modeSelectModal .mode-opt:hover{background:#e9f4f2}
+#modeSelectModal .mode-opt.selected{border-color:#00685e;background:#e3f3ef;box-shadow:0 0 0 2px rgba(0,104,94,.18)}
+#modeSelectModal .mode-opt-head{display:flex;align-items:center;gap:8px;font-size:16px;color:#0b4f5e}
+#modeSelectModal .mode-opt-head b{font-weight:800}
+#modeSelectModal .mode-new-tag{font:800 10px/1 sans-serif;font-style:normal;padding:2px 6px;border-radius:6px;background:#7c3aed;color:#fff;letter-spacing:.5px}
+#modeSelectModal .mode-beta-tag{font:800 10px/1 sans-serif;font-style:normal;padding:2px 6px;border-radius:6px;background:#fff3d6;color:#b45309;border:1px solid #f0c36d;letter-spacing:.5px}
+#modeSelectModal .mode-online{margin-left:auto;font-size:12px;font-weight:500;color:#5b7a80}
+#modeSelectModal .mode-desc{font-size:12.5px;color:#476a70}
+#modeSelectModal .mode-create{display:flex;flex-direction:column;gap:2px;align-items:center;width:100%;padding:10px 12px;border-radius:12px;border:2px dashed #c8d6d4;background:#eef2f2;color:#8ea3a5;cursor:not-allowed;white-space:normal;line-height:1.4}
+#modeSelectModal .mode-create b{font-size:14px}
+#modeSelectModal .mode-create span{font-size:11.5px}
+#modeSelectModal #modeEnter{align-self:stretch;border:0;border-radius:10px;padding:12px 16px;background:#00685e;color:#fff;font:700 16px/1.2 inherit;cursor:pointer}
+#modeSelectModal #modeEnter:hover{background:#0a7f72}
+</style>
+<script>
+(function(){
+  var modal=document.getElementById("modeSelectModal");
+  if(!modal)return;
+  var selected=0;
+  try{ if(new URLSearchParams(location.search).get("room")==="1") selected=1; }catch(e){}
+  var open=false;
+  function setOpen(v){
+    open=v; window.__campusModeOpen=open;
+    if(open){
+      ["keydown","keypress","keyup"].forEach(function(t){ window.addEventListener(t, blockKey, true); });
+    } else {
+      ["keydown","keypress","keyup"].forEach(function(t){ window.removeEventListener(t, blockKey, true); });
+    }
+  }
+  function blockKey(e){ if(open){ e.stopImmediatePropagation(); e.preventDefault(); } }
+  function paint(){
+    modal.querySelectorAll(".mode-opt").forEach(function(b){
+      b.classList.toggle("selected", Number(b.getAttribute("data-room"))===selected);
+    });
+  }
+  function refreshOnline(){
+    try{
+      fetch("/api/rooms",{cache:"no-store"}).then(function(r){return r.json();}).then(function(d){
+        (d.rooms||[]).forEach(function(rm){
+          var el=modal.querySelector('.mode-online[data-online="'+rm.id+'"]');
+          if(el) el.textContent = (rm.online||0)+" 人在线";
+        });
+      }).catch(function(){});
+    }catch(e){}
+  }
+  window.__campusModeRefresh=refreshOnline;
+  window.__campusModeShow=function(){ modal.hidden=false; setOpen(true); paint(); refreshOnline(); };
+  modal.querySelectorAll(".mode-opt").forEach(function(b){
+    b.addEventListener("click", function(){ selected=Number(b.getAttribute("data-room"))||0; paint(); });
+  });
+  function switchRoom(target){
+    window.__campusRoomId=target;
+    var cur=window.__campusRoom;
+    if(!cur || cur.id===target) return;
+    function doSwitch(net){
+      var look={};
+      try{ look=JSON.parse(localStorage.getItem("zhyz.look.v2")||"{}")||{}; }catch(e){}
+      var liveName=((document.getElementById("liveName")||{}).textContent||"").trim();
+      var name=liveName||look.name||"";
+      var color=Number(look.color)||0;
+      net.send(JSON.stringify(["leave"]));
+      setTimeout(function(){ net.send(JSON.stringify(["join",name,color,target])); }, 180);
+    }
+    try{
+      var net=window.__campusNet&&window.__campusNet.connect("live");
+      if(!net) return;
+      if(net.readyState===1) doSwitch(net);
+      else net.onopen=function(){ doSwitch(net); };
+    }catch(e){}
+  }
+  document.getElementById("modeEnter").addEventListener("click", function(){
+    modal.hidden=true; setOpen(false);
+    switchRoom(selected);
+  });
+  paint();
 })();
 </script></body></html>

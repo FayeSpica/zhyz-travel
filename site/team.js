@@ -307,7 +307,8 @@
 
   async function refreshTeams() {
     try {
-      const res = await fetch("/api/teams", { cache: "no-store" });
+      const _rid = (window.__campusRoom && window.__campusRoom.id) || 0;
+      const res = await fetch("/api/teams" + (_rid ? "?room=" + encodeURIComponent(_rid) : ""), { cache: "no-store" });
       const data = await res.json();
       if (data && data.ok) {
         teamsData = { teamMax: Number(data.teamMax) || 4, teams: Array.isArray(data.teams) ? data.teams : [] };
