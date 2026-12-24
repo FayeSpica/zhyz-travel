@@ -57,7 +57,8 @@
 <body>
 
 <!-- 登录 -->
-<div id="viewLogin" class="card">
+<div id="viewChecking" class="card" role="status">正在确认登录状态…</div>
+<div id="viewLogin" class="card hidden">
   <h1>管理后台</h1>
   <div class="sub">和平三角洲 - 珠海一中</div>
   <form id="loginForm">
@@ -219,7 +220,7 @@
 (function () {
   "use strict";
   const $ = (id) => document.getElementById(id);
-  const views = { login: $("viewLogin"), change: $("viewChange"), panel: $("viewPanel") };
+  const views = { checking: $("viewChecking"), login: $("viewLogin"), change: $("viewChange"), panel: $("viewPanel") };
   let npcMax = 200;
   const PERSONALITY_KEYS = ["sprinter", "stroller", "explorer", "jumper", "loafer"];
   const ZOMBIE_WEIGHT_KEYS = ["normal", "hopper", "tank", "runner"];
@@ -289,7 +290,7 @@
   }
 
   async function api(method, path, body) {
-    const opts = { method, credentials: "same-origin", headers: {} };
+    const opts = { method, credentials: "same-origin", cache: "no-store", headers: {} };
     if (body !== undefined) {
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body);
@@ -303,6 +304,8 @@
   async function loadStatus() {
     const response = await api("GET", "/api/admin/status").catch(() => null);
     if (!response || response.status >= 500) {
+      showView("checking");
+      $("viewChecking").textContent = "正在重新连接服务器…";
       window.setTimeout(loadStatus, 2000);
       return;
     }
