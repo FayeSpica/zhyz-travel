@@ -1,22 +1,31 @@
-/* 武侠近战：主角手持长剑，按 J 或点击「⚔ 挥剑」向前方扇形挥砍。
- * 剑身挂在主角模型右手，命中判定由服务端按位置/朝向计算（姜诗 / 散步 NPC / 其他玩家，同队豁免）。
- * 连招特效（刀光弧）挂在场景中，第一/第三人称都能看到；他人挥剑通过 `sword` 广播同步刀光。 */
+/* 武侠近战与轻功：
+ * - 主角右手持长剑（绑定角色右手骨骼 HandR），按 J / 点击「⚔ 挥剑」向前方挥劈；
+ *   三连击变招（劈 / 撩 / 横扫）：举剑蓄力 → 前劈 → 收剑，角色随剑拧身垫步，多层刀光 + 火花 + 命中反馈；
+ * - 奔跑中二段跳触发「轻功前空翻」：角色以自身中心为轴向前翻一圈，带气流拖尾与音效。
+ * 命中判定由服务端按位置/朝向扇形计算（姜诗 / 散步 NPC / 其他玩家，同队豁免），命中后回发 sword_fx 触发打击反馈。 */
 (function () {
   if (window.__campusSword) return;
   window.__campusSword = true;
 
-  const SWING_MS = 340;
-  const COOLDOWN_MS = 460;
+  const SWING_MS = 330;
+  const COOLDOWN_MS = 420;
+  const COMBO_RESET_MS = 900;
+  const FLIP_MS = 430;
+  const FLIP_CENTER_H = 0.56; // 角色本地坐标系中的身体中心高度
 
   let net = null;
   let lastAttackAt = 0;
   let swingStart = 0;
+  let comboIdx = 0;
+  let comboAt = -99999;
   let swordRoot = null;
   let swordHand = null;
   let swordGroup = null;
-  let swordParts = null;
-  let qHand = null, qRoot = null, qDir = null, qDesired = null, vUp = null, vDir = null;
-  const arcs = []; // { mesh, born, dur }
+  let bodyWrap = null;
+  let bodyWrapRoot = null;
+  let flip = null;
+  let qHand = null, qRoot = null, qDesired = null, qDir = null, vUp = null, vDir = null;
+  const effects = [];
 
   // ────────── 几何体工具 ──────────
   function makeGeo(positions, indices) {
@@ -89,6 +98,14 @@
     return makeGeo(pos, idx);
   }
 
+  function quadGeo(w, h) {
+    const hw = w / 2, hh = h / 2;
+    return makeGeo(
+      [-hw, -hh, 0, hw, -hh, 0, hw, hh, 0, -hw, hh, 0],
+      [0, 1, 2, 0, 2, 3]
+    );
+  }
+
   // 剑身：菱形截面的细长棱柱 + 剑尖（沿 +y 方向）
   function bladeGeo(len, width, thick) {
     const pos = [];
@@ -139,26 +156,29 @@
     const mat = (color, extra) =>
       new K.Basic(Object.assign({ color: color, side: K.DoubleSide }, extra || {}));
     const g = new K.Group();
-    // 剑身
     const blade = new K.Mesh(bladeGeo(0.62, 0.045, 0.012), mat(0xeaf4ff));
     blade.position.y = 0.11;
     g.add(blade);
-    // 剑脊高光
     const ridge = new K.Mesh(bladeGeo(0.6, 0.013, 0.016), mat(0xffffff));
     ridge.position.y = 0.115;
     g.add(ridge);
-    // 护手
+    // 剑身寒光（挥剑时短暂显示）
+    const glow = new K.Mesh(quadGeo(0.11, 0.62), new K.Basic({
+      color: 0x9fe8ff, side: K.DoubleSide, transparent: true, opacity: 0.0, depthWrite: false,
+    }));
+    glow.position.y = 0.42;
+    glow.name = "SwordGlow";
+    g.add(glow);
     const guard = new K.Mesh(boxGeo(0.18, 0.035, 0.06), mat(0xe8b64c));
     guard.position.y = 0.095;
     g.add(guard);
-    // 握柄（深红缠绕）
     const grip = new K.Mesh(cylGeo(0.022, 0.024, 0.18, 8, 0), mat(0x7a2c2c));
     grip.position.y = -0.085;
     g.add(grip);
-    // 剑首
     const pommel = new K.Mesh(sphereGeo(0.034, 8, 6), mat(0xe8b64c));
     pommel.position.y = -0.1;
     g.add(pommel);
+    g.userData.glow = glow;
     return g;
   }
 
@@ -185,13 +205,33 @@
     return found;
   }
 
+  // 给角色 Body 套一层包裹组：用于前空翻旋转与挥剑拧身（不影响移动/相机）
+  function ensureBodyWrap(root) {
+    if (!root) return null;
+    if (bodyWrapRoot === root && bodyWrap && bodyWrap.parent === root) return bodyWrap;
+    let body = null;
+    try { body = root.getObjectByName("Body"); } catch (e) {}
+    if (!body) { bodyWrap = null; bodyWrapRoot = null; return null; }
+    if (body.parent === root) {
+      const K = window.__campusMobKit;
+      const wrap = new K.Group();
+      root.add(wrap);
+      wrap.add(body);
+      bodyWrap = wrap;
+      bodyWrapRoot = root;
+    } else {
+      bodyWrap = body.parent;
+      bodyWrapRoot = root;
+    }
+    return bodyWrap;
+  }
+
   function ensureSword() {
     const root = ownRoot();
     if (!root) return null;
     if (!swordGroup) {
       swordGroup = buildSword();
       if (!swordGroup) return null;
-      swordParts = { blade: true };
     }
     const hand = findRightHand(root);
     const parent = hand || root;
@@ -202,24 +242,44 @@
         swordRoot = root;
         swordHand = hand;
         if (hand) {
-          // 握在右手掌心：剑柄中心对齐手部中心，先套用待机朝向
           swordGroup.position.set(0, -0.012, 0.006);
-          swordGroup.rotation.set(0, 0, 0);
-          setSwordDir(IDLE_DIR);
         } else {
           swordGroup.position.set(0.34, 0.86, 0.14);
-          swordGroup.rotation.set(0, 0, 0);
-          setSwordDir(IDLE_DIR);
         }
+        swordGroup.rotation.set(0, 0, 0);
+        setSwordDir(IDLE_DIR);
       } catch (e) {}
     }
     return swordGroup;
   }
 
-  // 目标朝向以「主角自身坐标系」表示剑身指向（+y 原始剑身，+z 朝前，-x 为角色右手侧）
+  // ────────── 剑身朝向（角色坐标系方向向量） ──────────
   const IDLE_DIR = { x: -0.56, y: 0.16, z: 0.81 };
-  const UP_DIR = { x: -0.28, y: 0.86, z: -0.36 };
-  const CHOP_DIR = { x: 0.06, y: -0.5, z: 0.86 };
+
+  // 三连击变招：劈 / 撩 / 横扫
+  const COMBOS = [
+    {
+      prep: { x: -0.28, y: 0.92, z: -0.3 },
+      end: { x: 0.08, y: -0.52, z: 0.85 },
+      tilt: -0.34, scale: 1.0, half: 0.95,
+      twistPrep: -0.3, twistEnd: 0.34, lunge: 0.16,
+      color: 0x6fe8ff, color2: 0x2aa8ff,
+    },
+    {
+      prep: { x: -0.52, y: -0.46, z: 0.72 },
+      end: { x: 0.38, y: 0.64, z: 0.67 },
+      tilt: 0.36, scale: 1.05, half: 1.0,
+      twistPrep: 0.32, twistEnd: -0.34, lunge: 0.12,
+      color: 0xffe066, color2: 0xffa31a,
+    },
+    {
+      prep: { x: -0.95, y: 0.14, z: 0.28 },
+      end: { x: 0.95, y: 0.06, z: 0.3 },
+      tilt: 0.0, scale: 1.22, half: 1.25,
+      twistPrep: -0.5, twistEnd: 0.52, lunge: 0.2,
+      color: 0xcaa8ff, color2: 0x8a55ff,
+    },
+  ];
 
   function lerpDir(a, b, t) {
     const x = a.x + (b.x - a.x) * t;
@@ -229,7 +289,6 @@
     return { x: x / len, y: y / len, z: z / len };
   }
 
-  // 把 root 空间的目标剑身方向换算到右手骨骼的局部朝向
   function setSwordDir(dir) {
     const g = swordGroup;
     if (!g) return;
@@ -260,96 +319,297 @@
     } catch (e) {}
   }
 
-  function applySwordPose(now) {
-    const g = ensureSword();
-    if (!g) return false;
+  function swingPose(now) {
+    const combo = COMBOS[comboIdx] || COMBOS[0];
     let dir = IDLE_DIR;
+    let twist = 0;
+    let lunge = 0;
+    let glow = 0;
     if (swingStart) {
       const p = (now - swingStart) / SWING_MS;
       if (p >= 1) {
         swingStart = 0;
-      } else if (p < 0.26) {
-        const t = p / 0.26;
-        const ease = t * t * (3 - 2 * t);
-        dir = lerpDir(IDLE_DIR, UP_DIR, ease);
-      } else if (p < 0.62) {
-        const t = (p - 0.26) / 0.36;
-        const ease = t * t;
-        dir = lerpDir(UP_DIR, CHOP_DIR, ease);
       } else {
-        const t = (p - 0.62) / 0.38;
-        const ease = t * t * (3 - 2 * t);
-        dir = lerpDir(CHOP_DIR, IDLE_DIR, ease);
+        if (p < 0.24) {
+          const t = p / 0.24;
+          const ease = t * t * (3 - 2 * t);
+          dir = lerpDir(IDLE_DIR, combo.prep, ease);
+          twist = combo.twistPrep * ease;
+          lunge = combo.lunge * 0.35 * ease;
+          glow = 0.5 * ease;
+        } else if (p < 0.6) {
+          const t = (p - 0.24) / 0.36;
+          const ease = t * t * (3 - 2 * t);
+          dir = lerpDir(combo.prep, combo.end, ease);
+          twist = combo.twistPrep + (combo.twistEnd - combo.twistPrep) * ease;
+          lunge = combo.lunge * (0.35 + 0.65 * Math.sin(ease * Math.PI));
+          glow = 1.0;
+        } else {
+          const t = (p - 0.6) / 0.4;
+          const ease = t * t * (3 - 2 * t);
+          dir = lerpDir(combo.end, IDLE_DIR, ease);
+          twist = combo.twistEnd * (1 - ease);
+          lunge = combo.lunge * (1 - ease);
+          glow = 1 - ease;
+        }
       }
     } else {
-      // 待机轻微呼吸摆动
       const t = now / 1000;
       dir = { x: IDLE_DIR.x, y: IDLE_DIR.y + Math.sin(t * 1.6) * 0.02, z: IDLE_DIR.z };
     }
     setSwordDir(dir);
-    return true;
+    if (swordGroup && swordGroup.userData.glow) {
+      swordGroup.userData.glow.material.opacity = 0.55 * Math.max(0, Math.min(1, glow));
+    }
+    return { twist: twist, lunge: lunge };
   }
 
-  // ────────── 刀光特效 ──────────
-  function spawnArc(x, y, z, yaw, color) {
+  // ────────── 角色身体动作：前空翻 + 挥剑拧身 ──────────
+  function updateBodyMotion(now, swingInfo) {
+    const root = ownRoot();
+    const wrap = ensureBodyWrap(root);
+    if (!wrap) return;
+    let rotX = 0, rotY = 0, posY = 0, posZ = 0;
+    if (flip) {
+      const p = (now - flip.start) / flip.dur;
+      if (p >= 1) {
+        flip = null;
+      } else {
+        const ease = p * p * (3 - 2 * p);
+        const ang = ease * Math.PI * 2;
+        rotX = ang;
+        posY = FLIP_CENTER_H * (1 - Math.cos(ang));
+        posZ = -FLIP_CENTER_H * Math.sin(ang);
+        if (now - (flip.lastTrail || 0) > 55) {
+          flip.lastTrail = now;
+          spawnSpeedLine();
+        }
+      }
+    }
+    if (swingInfo) {
+      rotY = swingInfo.twist;
+      posZ += swingInfo.lunge;
+    }
+    wrap.rotation.x = rotX;
+    wrap.rotation.y = rotY;
+    wrap.position.y = posY;
+    wrap.position.z = posZ;
+  }
+
+  // ────────── 特效：多层刀光、火花、气流线、命中爆发 ──────────
+  function addEffect(e) {
+    effects.push(e);
+    return e;
+  }
+
+  function spawnSlashFx(yaw, combo) {
     const K = window.__campusMobKit;
-    if (!K) return;
+    const root = ownRoot();
+    if (!K || !root) return;
+    const v = new K.Vector3();
+    try { root.getWorldPosition(v); } catch (e) {}
+    const px = v.x, py = v.y + 0.95, pz = v.z;
     const pivot = new K.Group();
-    pivot.position.set(x, y, z);
+    pivot.position.set(px, py, pz);
     pivot.rotation.y = yaw || 0;
-    const mesh = new K.Mesh(slashArcGeo(0.8, 2.9, 0.95, 20), new K.Basic({
-      color: color || 0xaef4ff, side: K.DoubleSide, transparent: true, opacity: 0.72, depthWrite: false,
-    }));
-    // 向前方倾斜，呈现自上而下挥劈的刀光
-    mesh.rotation.x = -0.32;
-    mesh.position.z = 0.35;
-    mesh.renderOrder = 7;
-    pivot.add(mesh);
+    pivot.rotation.x = -0.1;
     K.scene.add(pivot);
-    arcs.push({ mesh: mesh, pivot: pivot, born: performance.now(), dur: 260 });
+    const layers = [
+      { inner: 0.55, outer: 3.05, half: combo.half + 0.12, color: combo.color2, op: 0.5 },
+      { inner: 0.78, outer: combo.scale * 2.85, half: combo.half, color: combo.color, op: 0.95 },
+      { inner: 1.12, outer: combo.scale * 2.55, half: combo.half * 0.55, color: 0xffffff, op: 1.0 },
+    ];
+    const meshes = [];
+    for (const L of layers) {
+      const m = new K.Mesh(slashArcGeo(L.inner, L.outer, L.half, 24), new K.Basic({
+        color: L.color, side: K.DoubleSide, transparent: true, opacity: L.op, depthWrite: false,
+      }));
+      m.rotation.x = combo.tilt;
+      m.position.z = 0.3;
+      m.renderOrder = 7;
+      pivot.add(m);
+      meshes.push({ mesh: m, op: L.op });
+    }
+    // 弧缘火花
+    const sparks = [];
+    for (let i = 0; i < 9; i++) {
+      const a = (Math.random() * 2 - 1) * combo.half;
+      const r = 1.9 + Math.random() * 0.9;
+      const sp = new K.Mesh(quadGeo(0.07, 0.24), new K.Basic({
+        color: i % 2 ? 0xffffff : combo.color, side: K.DoubleSide, transparent: true, opacity: 0.95, depthWrite: false,
+      }));
+      sp.position.set(Math.sin(a) * r, Math.cos(a) * 0 + (Math.random() - 0.5) * 0.25, Math.cos(a) * r);
+      sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      sp.renderOrder = 8;
+      pivot.add(sp);
+      sparks.push({
+        mesh: sp,
+        vx: Math.sin(a) * (1.2 + Math.random() * 1.6),
+        vy: 0.3 + Math.random() * 0.8,
+        vz: Math.cos(a) * (1.2 + Math.random() * 1.6),
+      });
+    }
+    addEffect({
+      kind: "slash", pivot: pivot, meshes: meshes, sparks: sparks, baseYaw: yaw || 0,
+      born: performance.now(), dur: 330, sweep: (comboIdx === 1 ? 1 : -1) * 0.45,
+    });
   }
 
-  function updateArcs(now) {
-    for (let i = arcs.length - 1; i >= 0; i--) {
-      const a = arcs[i];
-      const p = (now - a.born) / a.dur;
+  function spawnHitBurst() {
+    const K = window.__campusMobKit;
+    const root = ownRoot();
+    if (!K || !root) return;
+    const v = new K.Vector3();
+    try { root.getWorldPosition(v); } catch (e) {}
+    const yaw = root.rotation.y || 0;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const cx = v.x + fx * 1.85, cy = v.y + 0.95, cz = v.z + fz * 1.85;
+    for (let i = 0; i < 12; i++) {
+      const sp = new K.Mesh(quadGeo(0.085, 0.26), new K.Basic({
+        color: i % 3 === 0 ? 0xfff3b0 : (i % 3 === 1 ? 0xaef4ff : 0xffffff),
+        side: K.DoubleSide, transparent: true, opacity: 0.95, depthWrite: false,
+      }));
+      sp.position.set(cx + (Math.random() - 0.5) * 0.5, cy + (Math.random() - 0.5) * 0.6, cz + (Math.random() - 0.5) * 0.5);
+      sp.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      sp.renderOrder = 8;
+      K.scene.add(sp);
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 1.8 + Math.random() * 2.4;
+      addEffect({
+        kind: "particle", mesh: sp, born: performance.now(), dur: 300,
+        vx: Math.cos(ang) * spd, vy: 0.6 + Math.random() * 1.8, vz: Math.sin(ang) * spd,
+        rx: (Math.random() - 0.5) * 12, rz: (Math.random() - 0.5) * 12,
+      });
+    }
+  }
+
+  function spawnSpeedLine() {
+    const K = window.__campusMobKit;
+    const root = ownRoot();
+    if (!K || !root) return;
+    const v = new K.Vector3();
+    try { root.getWorldPosition(v); } catch (e) {}
+    const yaw = root.rotation.y || 0;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw);
+    const rx = fz, rz = -fx;
+    const side = (Math.random() - 0.5) * 1.1;
+    const back = 0.2 + Math.random() * 0.6;
+    const h = 0.35 + Math.random() * 0.85;
+    const m = new K.Mesh(quadGeo(0.06, 0.5), new K.Basic({
+      color: 0xd6f6ff, side: K.DoubleSide, transparent: true, opacity: 0.7, depthWrite: false,
+    }));
+    m.position.set(v.x + rx * side - fx * back, v.y + h, v.z + rz * side - fz * back);
+    m.rotation.set(0.2, yaw + Math.PI / 2, 0.35);
+    m.renderOrder = 8;
+    K.scene.add(m);
+    addEffect({
+      kind: "particle", mesh: m, born: performance.now(), dur: 300,
+      vx: -fx * 2.2, vy: -0.4, vz: -fz * 2.2, rx: 0, rz: 0,
+    });
+  }
+
+  function updateEffects(now, dt) {
+    for (let i = effects.length - 1; i >= 0; i--) {
+      const e = effects[i];
+      const p = (now - e.born) / e.dur;
       if (p >= 1) {
         try {
-          if (a.pivot.parent) a.pivot.parent.remove(a.pivot);
-          a.mesh.geometry.dispose();
-          a.mesh.material.dispose();
-        } catch (e) {}
-        arcs.splice(i, 1);
+          if (e.kind === "slash") {
+            if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
+            for (const it of e.meshes) { it.mesh.geometry.dispose(); it.mesh.material.dispose(); }
+            for (const s of e.sparks) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
+          } else {
+            if (e.mesh.parent) e.mesh.parent.remove(e.mesh);
+            e.mesh.geometry.dispose(); e.mesh.material.dispose();
+          }
+        } catch (err) {}
+        effects.splice(i, 1);
         continue;
       }
-      const s = 0.82 + p * 0.32;
-      a.pivot.scale.set(s, 1, s);
-      a.mesh.material.opacity = 0.72 * (1 - p);
+      if (e.kind === "slash") {
+        const sweep = e.sweep * p;
+        e.pivot.rotation.y = e.baseYaw + sweep;
+        const sc = 0.78 + p * 0.46;
+        e.pivot.scale.set(sc, 1, sc);
+        for (const it of e.meshes) it.mesh.material.opacity = it.op * Math.min(1, Math.pow(1 - p, 0.85) * 1.15);
+        for (const s of e.sparks) {
+          s.mesh.position.x += s.vx * dt;
+          s.mesh.position.y += s.vy * dt;
+          s.mesh.position.z += s.vz * dt;
+          s.vy -= 2.0 * dt;
+          s.mesh.material.opacity = 0.95 * (1 - p);
+        }
+      } else {
+        e.mesh.position.x += e.vx * dt;
+        e.mesh.position.y += e.vy * dt;
+        e.mesh.position.z += e.vz * dt;
+        e.vy -= 4.5 * dt;
+        if (e.rx) e.mesh.rotation.x += e.rx * dt;
+        if (e.rz) e.mesh.rotation.z += e.rz * dt;
+        e.mesh.material.opacity = 0.9 * (1 - p);
+      }
     }
   }
 
   // ────────── 音效 ──────────
   let audioCtx = null;
-  function playWhoosh() {
+  function ensureAudio() {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      audioCtx = new Ctx();
+    }
+    if (audioCtx.state === "suspended") {
+      try { audioCtx.resume(); } catch (e) {}
+    }
+    return audioCtx;
+  }
+
+  function playWhoosh(pitch) {
     try {
-      if (!audioCtx) {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx) return;
-        audioCtx = new Ctx();
+      const ctx = ensureAudio();
+      if (!ctx) return;
+      const t0 = ctx.currentTime;
+      const k = pitch || 1;
+      // 剑风：锯齿波快速下滑 + 高频三角波“咻”
+      const o1 = ctx.createOscillator();
+      const g1 = ctx.createGain();
+      o1.type = "sawtooth";
+      o1.frequency.setValueAtTime(900 * k, t0);
+      o1.frequency.exponentialRampToValueAtTime(170 * k, t0 + 0.17);
+      g1.gain.setValueAtTime(0.0001, t0);
+      g1.gain.exponentialRampToValueAtTime(0.07, t0 + 0.02);
+      g1.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
+      o1.connect(g1).connect(ctx.destination);
+      o1.start(t0); o1.stop(t0 + 0.2);
+      const o2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      o2.type = "triangle";
+      o2.frequency.setValueAtTime(2400 * k, t0 + 0.02);
+      o2.frequency.exponentialRampToValueAtTime(1200 * k, t0 + 0.12);
+      g2.gain.setValueAtTime(0.0001, t0 + 0.02);
+      g2.gain.exponentialRampToValueAtTime(0.035, t0 + 0.04);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
+      o2.connect(g2).connect(ctx.destination);
+      o2.start(t0 + 0.02); o2.stop(t0 + 0.15);
+    } catch (e) {}
+  }
+
+  function playClang() {
+    try {
+      const ctx = ensureAudio();
+      if (!ctx) return;
+      const t0 = ctx.currentTime;
+      for (const [freq, gainVal, dur] of [[1300, 0.06, 0.16], [1970, 0.04, 0.12], [320, 0.05, 0.08]]) {
+        const o = ctx.createOscillator();
+        const g = ctx.createGain();
+        o.type = "square";
+        o.frequency.setValueAtTime(freq, t0);
+        g.gain.setValueAtTime(gainVal, t0);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        o.connect(g).connect(ctx.destination);
+        o.start(t0); o.stop(t0 + dur + 0.01);
       }
-      if (audioCtx.state === "suspended") audioCtx.resume();
-      const t0 = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(760, t0);
-      osc.frequency.exponentialRampToValueAtTime(180, t0 + 0.16);
-      gain.gain.setValueAtTime(0.0001, t0);
-      gain.gain.exponentialRampToValueAtTime(0.06, t0 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.18);
-      osc.connect(gain).connect(audioCtx.destination);
-      osc.start(t0);
-      osc.stop(t0 + 0.19);
     } catch (e) {}
   }
 
@@ -363,9 +623,6 @@
   }
 
   function attack() {
-    if (document.getElementById("sword-touch-btn") === document.activeElement) {
-      // 允许按钮点击触发
-    }
     if (window.__campusDisclaimerOpen && window.__campusDisclaimerOpen()) return;
     if (window.__campusModeOpen) return;
     const now = performance.now();
@@ -373,25 +630,29 @@
     const root = ownRoot();
     if (!root) return;
     lastAttackAt = now;
+    if (now - comboAt > COMBO_RESET_MS) comboIdx = 0;
+    else comboIdx = (comboIdx + 1) % COMBOS.length;
+    comboAt = now;
     swingStart = now;
-    // 刀光弧
-    try {
-      const K = window.__campusMobKit;
-      const v = K ? new K.Vector3() : null;
-      if (v && root.getWorldPosition) root.getWorldPosition(v);
-      const wx = v ? v.x : root.position.x;
-      const wy = (v ? v.y : root.position.y) + 0.95;
-      const wz = v ? v.z : root.position.z;
-      spawnArc(wx, wy, wz, root.rotation.y || 0);
-    } catch (e) {}
-    playWhoosh();
-    // 通知服务端判定命中
+    spawnSlashFx(root.rotation.y || 0, COMBOS[comboIdx]);
+    playWhoosh(1 + comboIdx * 0.12);
     try {
       const n = ensureNet();
       if (n) n.send(JSON.stringify(["sword"]));
     } catch (e) {}
     if (window.__campusRequestRender) window.__campusRequestRender();
   }
+
+  // ────────── 二段跳：轻功前空翻 ──────────
+  window.__campusOnDoubleJump = function (dx, dz) {
+    const mag = Math.hypot(Number(dx) || 0, Number(dz) || 0);
+    if (mag < 0.25) return; // 只有移动/奔跑中的二段跳才翻
+    const now = performance.now();
+    if (flip && now - flip.start < 280) return;
+    flip = { start: now, dur: FLIP_MS, lastTrail: 0 };
+    playWhoosh(1.45);
+    try { spawnSpeedLine(); } catch (e) {}
+  };
 
   function ensureNet() {
     if (net) return net;
@@ -419,7 +680,7 @@
           ? window.__campusWorld.getRemoteGroup(pid) : null;
         if (grp) {
           const p = grp.position || {};
-          spawnArc(Number(p.x) || 0, (Number(p.y) || 0) + 0.95, Number(p.z) || 0, yaw, 0xffd166);
+          spawnRemoteArc(Number(p.x) || 0, (Number(p.y) || 0) + 0.95, Number(p.z) || 0, yaw);
           if (window.__campusRequestRender) window.__campusRequestRender();
         }
       } catch (e) {}
@@ -430,12 +691,41 @@
       const targetName = String(d[4] || "");
       const dmg = Number(d[5]) || 0;
       if (targetName && targetName === ownName()) {
-        try {
-          window.__campusHealth?.damage?.(dmg, "sword", attackerName);
-        } catch (e) {}
+        try { window.__campusHealth?.damage?.(dmg, "sword", attackerName); } catch (e) {}
       }
       return;
     }
+    if (d[0] === "sword_fx" && d[1] === "hit") {
+      // 服务端确认命中：火花爆发 + 微震屏 + 金属声
+      try { spawnHitBurst(); } catch (e) {}
+      try { window.__campusScreenShake?.(0.14); } catch (e) {}
+      playClang();
+      if (window.__campusRequestRender) window.__campusRequestRender();
+      return;
+    }
+  }
+
+  function spawnRemoteArc(x, y, z, yaw) {
+    const K = window.__campusMobKit;
+    if (!K) return;
+    const pivot = new K.Group();
+    pivot.position.set(x, y, z);
+    pivot.rotation.y = yaw || 0;
+    const meshes = [];
+    for (const L of [
+      { inner: 0.7, outer: 3.0, half: 1.0, color: 0xffd166, op: 0.5 },
+      { inner: 0.9, outer: 2.8, half: 0.85, color: 0xfff3c2, op: 0.75 },
+    ]) {
+      const m = new K.Mesh(slashArcGeo(L.inner, L.outer, L.half, 20), new K.Basic({
+        color: L.color, side: K.DoubleSide, transparent: true, opacity: L.op, depthWrite: false,
+      }));
+      m.rotation.x = -0.2;
+      m.renderOrder = 7;
+      pivot.add(m);
+      meshes.push({ mesh: m, op: L.op });
+    }
+    K.scene.add(pivot);
+    addEffect({ kind: "slash", pivot: pivot, meshes: meshes, sparks: [], baseYaw: yaw || 0, born: performance.now(), dur: 300, sweep: 0.35 });
   }
 
   // ────────── UI：按钮 + 快捷键 ──────────
@@ -477,7 +767,7 @@
     btn.type = "button";
     btn.className = "fc-launch";
     btn.textContent = "挥剑";
-    btn.title = "挥剑攻击前方（快捷键 J）";
+    btn.title = "挥剑攻击前方（快捷键 J，可三连击）";
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       attack();
@@ -494,17 +784,38 @@
     attack();
   });
 
-  // ────────── 主循环：持剑待机 + 挥砍动画 + 刀光淡出 ──────────
+  // ────────── 主循环 ──────────
+  let lastTs = performance.now();
   function tick(now) {
     requestAnimationFrame(tick);
-    const active = !!swingStart || arcs.length > 0;
+    const dt = Math.min(0.1, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+    let active = false;
+    const root = ownRoot();
+    if (root && (swordRoot !== root || swordHand !== findRightHand(root))) {
+      ensureSword();
+      active = true;
+    }
+    let swingInfo = null;
+    if (swingStart) {
+      swingInfo = swingPose(now);
+      active = true;
+    }
+    if (effects.length) {
+      updateEffects(now, dt);
+      active = true;
+    }
+    if (flip) {
+      updateBodyMotion(now, swingInfo);
+      active = true;
+    } else if (swingInfo) {
+      updateBodyMotion(now, swingInfo);
+    } else if (bodyWrap && (bodyWrap.rotation.x || bodyWrap.rotation.y || bodyWrap.position.y || bodyWrap.position.z)) {
+      updateBodyMotion(now, null);
+      active = true;
+    }
     if (active) {
-      applySwordPose(now);
-      updateArcs(now);
       try { window.__campusRequestRender && window.__campusRequestRender(); } catch (e) {}
-    } else if (swordRoot !== ownRoot() || (swordHand !== findRightHand(ownRoot()))) {
-      // 主角模型重建后重新挂剑
-      applySwordPose(now);
     }
   }
   requestAnimationFrame(tick);

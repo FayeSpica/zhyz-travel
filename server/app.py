@@ -4301,14 +4301,14 @@ class CampusHub:
         """挥剑命中判定：同房间前方扇形的姜诗 / NPC / 其他玩家。"""
         rid = player.room_id
         room = self.rooms.get(rid) or self._room0
-        hit_any = False
+        hit_count = 0
         # 姜诗（姜诗模式）
         for z in list(room.zombies):
             if z.get("dead") or z.get("hidden"):
                 continue
             if not self._in_sword_cone(pos, fx, fz, z["x"], z["y"] + 0.7, z["z"]):
                 continue
-            hit_any = True
+            hit_count += 1
             await self._apply_zombie_damage_locked(room, z, SWORD_DAMAGE_ZOMBIE, player.name)
         # 散步 NPC（自由漫游）
         if rid == ROOM_DEFAULT_ID:
@@ -4317,7 +4317,7 @@ class CampusHub:
                     continue
                 if not self._in_sword_cone(pos, fx, fz, n["x"], n["y"] + 0.8, n["z"]):
                     continue
-                hit_any = True
+                hit_count += 1
                 await self._apply_npc_damage_locked(n, SWORD_DAMAGE_NPC, player.name)
         # 其他玩家（同队豁免）
         for target in self._joined_players(self, rid):
@@ -4330,7 +4330,7 @@ class CampusHub:
                 continue
             if player.team_id and target.team_id == player.team_id:
                 continue
-            hit_any = True
+            hit_count += 1
             payload = compact_json([
                 "sword_hit", player.id, player.name, target.id, target.name, SWORD_DAMAGE_PLAYER,
             ])
@@ -4338,8 +4338,9 @@ class CampusHub:
                 await self._send_text(q.ws, payload)
             # 被砍的玩家立刻把仇恨/受击反馈同步到服务端血量
             log("sword hit %s -> %s", player.name, target.name)
-        if hit_any:
-            log("sword %s hit in room %s", player.name, rid)
+        if hit_count:
+            log("sword %s hit %s target(s) in room %s", player.name, hit_count, rid)
+            await self._send_text(player.ws, compact_json(["sword_fx", "hit", hit_count]))
 
     async def _explode_later(self, thrower_id: int, target: list[float], duration: float) -> None:
         """鞭炮飞行结束后在爆炸点触发范围击退，向受影响玩家发送 knockback（不影响投掷者自己）。"""
