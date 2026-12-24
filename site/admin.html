@@ -301,7 +301,12 @@
   }
 
   async function loadStatus() {
-    const { data } = await api("GET", "/api/admin/status");
+    const response = await api("GET", "/api/admin/status").catch(() => null);
+    if (!response || response.status >= 500) {
+      window.setTimeout(loadStatus, 2000);
+      return;
+    }
+    const { data } = response;
     npcMax = Number(data.npcMax) || 200;
     if (!data.loggedIn) { showView("login"); return; }
     if (data.mustChangePassword) { showView("change"); return; }
@@ -456,7 +461,11 @@
   });
 
   $("logoutBtn").addEventListener("click", async () => {
-    await api("POST", "/api/admin/logout", {});
+    const result = await api("POST", "/api/admin/logout", {}).catch(() => null);
+    if (!result?.data.ok) {
+      window.alert("退出失败，请稍后重试");
+      return;
+    }
     showView("login");
     setMsg($("loginMsg"), "已退出登录", true);
   });

@@ -31,6 +31,7 @@ import secrets
 import signal
 import struct
 import subprocess
+import tempfile
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -862,7 +863,9 @@ class CampusHub:
         self.gas_segments: dict[int, GasSegment] = {}
         self.next_gas_id = 1
         self.admin_config: dict[str, Any] = self._load_admin_config()
-        self.admin_sessions: dict[str, dict[str, Any]] = {}
+        # 同一域名下不同端口共享 Cookie，测试服与正式服需要独立名称。
+        self.admin_cookie = "admin_session_test" if _server_env() == "test" else "admin_session"
+        self.admin_config["sessions"] = self._active_admin_sessions()
         self.admin_fail: dict[str, list[float]] = {}
         self.chat_history: list[dict[str, Any]] = self._load_chat_history()
         self.teams, self.next_team_id = self._load_teams()
@@ -1471,21 +1474,45 @@ class CampusHub:
             log("admin config write error: %r", exc)
         return cfg
 
-    def _save_admin_config(self) -> None:
+    def _active_admin_sessions(self) -> dict[str, float]:
+        # 只保存随机令牌的摘要和绝对过期时间，重启、轮询均不续期。
+        saved = self.admin_config.get("sessions")
+        if not isinstance(saved, dict):
+            return {}
+        now = time.time()
+        return {key: expiry for key, expiry in saved.items()
+                if isinstance(key, str) and re.fullmatch(r"[a-f0-9]{64}", key)
+                and isinstance(expiry, (int, float)) and now < expiry <= now + ADMIN_SESSION_TTL_S}
+
+    def _save_admin_config(self, **updates: Any) -> None:
+        # 同一次原子替换提交密码与会话，写入失败时继续使用上一次成功的配置。
+        cfg = {**self.admin_config, **updates}
+        temp_path = None
         try:
-            ADMIN_FILE.write_text(json.dumps(self.admin_config, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception as exc:
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=ADMIN_FILE.parent,
+                                             prefix=".admin-", delete=False) as out:
+                temp_path = Path(out.name)
+                json.dump(cfg, out, ensure_ascii=False, indent=2)
+                out.flush()
+                os.fsync(out.fileno())
+            temp_path.replace(ADMIN_FILE)
+        except OSError as exc:
             log("admin config save error: %r", exc)
+            if temp_path:
+                temp_path.unlink(missing_ok=True)
+            raise web.HTTPServiceUnavailable(text="Admin settings unavailable") from exc
+        self.admin_config = cfg
+
+    def _admin_session_key(self, request: web.Request) -> str:
+        tok = request.cookies.get(self.admin_cookie) or ""
+        return hashlib.sha256(tok.encode()).hexdigest() if tok else ""
 
     def _admin_session(self, request: web.Request) -> dict[str, Any] | None:
-        tok = request.cookies.get("admin_session") or ""
-        sess = self.admin_sessions.get(tok)
-        if not sess:
+        key = self._admin_session_key(request)
+        expiry = self.admin_config["sessions"].get(key, 0)
+        if expiry <= time.time():
             return None
-        if sess.get("expires", 0) <= time.time():
-            self.admin_sessions.pop(tok, None)
-            return None
-        return sess
+        return {"expires": expiry, "username": self.admin_config["username"]}
 
     def _admin_guard(self, request: web.Request, allow_must_change: bool = False):
         sess = self._admin_session(request)
@@ -1535,9 +1562,12 @@ class CampusHub:
             return web.json_response({"ok": False, "error": "invalid_credentials"}, status=401)
         self.admin_fail.pop(ip, None)
         token = secrets.token_urlsafe(24)
-        self.admin_sessions[token] = {"expires": now + ADMIN_SESSION_TTL_S, "username": cfg.get("username", ADMIN_USERNAME)}
+        sessions = self._active_admin_sessions()
+        sessions.pop(self._admin_session_key(request), None)
+        sessions[hashlib.sha256(token.encode()).hexdigest()] = now + ADMIN_SESSION_TTL_S
+        self._save_admin_config(sessions=sessions)
         resp = web.json_response({"ok": True, "mustChangePassword": bool(cfg.get("mustChangePassword"))})
-        resp.set_cookie("admin_session", token, max_age=ADMIN_SESSION_TTL_S, httponly=True, samesite="Strict", path="/")
+        resp.set_cookie(self.admin_cookie, token, max_age=ADMIN_SESSION_TTL_S, httponly=True, samesite="Strict", path="/")
         return resp
 
     async def api_admin_change_password(self, request: web.Request) -> web.Response:
@@ -1552,18 +1582,20 @@ class CampusHub:
         if len(new_pass) < 6:
             return web.json_response({"ok": False, "error": "password_too_short"}, status=400)
         salt = secrets.token_hex(16)
-        self.admin_config["salt"] = salt
-        self.admin_config["passwordHash"] = _hash_admin_password(new_pass, salt)
-        self.admin_config["mustChangePassword"] = False
-        self._save_admin_config()
-        return web.json_response({"ok": True})
+        self._save_admin_config(salt=salt, passwordHash=_hash_admin_password(new_pass, salt),
+                                mustChangePassword=False, sessions={})
+        resp = web.json_response({"ok": True})
+        resp.del_cookie(self.admin_cookie, path="/")
+        return resp
 
     async def api_admin_logout(self, request: web.Request) -> web.Response:
-        tok = request.cookies.get("admin_session") or ""
-        if tok:
-            self.admin_sessions.pop(tok, None)
+        key = self._admin_session_key(request)
+        if key in self.admin_config["sessions"]:
+            sessions = self._active_admin_sessions()
+            sessions.pop(key, None)
+            self._save_admin_config(sessions=sessions)
         resp = web.json_response({"ok": True})
-        resp.del_cookie("admin_session", path="/")
+        resp.del_cookie(self.admin_cookie, path="/")
         return resp
 
     async def api_admin_players(self, request: web.Request) -> web.Response:
@@ -1638,8 +1670,7 @@ class CampusHub:
         except Exception:
             return web.json_response({"ok": False, "error": "bad_request"}, status=400)
         count = max(0, min(NPC_MAX, count))
-        self.admin_config["npcCount"] = count
-        self._save_admin_config()
+        self._save_admin_config(npcCount=count)
         async with self.lock:
             self._apply_npc_count_locked(count)
             await self.broadcast_roster()
@@ -1658,8 +1689,7 @@ class CampusHub:
         weights = _normalize_npc_weights(body.get("weights"))
         if weights is None:
             return web.json_response({"ok": False, "error": "invalid_weights"}, status=400)
-        self.admin_config["npcWeights"] = weights
-        self._save_admin_config()
+        self._save_admin_config(npcWeights=weights)
         log("admin npc weights: %s", weights)
         return web.json_response({"ok": True, "npcWeights": weights})
 
@@ -1674,8 +1704,7 @@ class CampusHub:
         val = _normalize_team_max(body.get("teamMax"))
         if val is None:
             return web.json_response({"ok": False, "error": "invalid_range"}, status=400)
-        self.admin_config["teamMax"] = val
-        self._save_admin_config()
+        self._save_admin_config(teamMax=val)
         log("admin teamMax: %s", val)
         return web.json_response({"ok": True, "teamMax": val})
 
@@ -1724,8 +1753,7 @@ class CampusHub:
         cfg = _normalize_zombie_config(raw)
         if cfg is None:
             return web.json_response({"ok": False, "error": "invalid_config"}, status=400)
-        self.admin_config["zombieConfig"] = cfg
-        self._save_admin_config()
+        self._save_admin_config(zombieConfig=cfg)
         log("admin zombie config: %s", cfg)
         return web.json_response({"ok": True, "zombieConfig": cfg})
 
