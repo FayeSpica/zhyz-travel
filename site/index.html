@@ -576,9 +576,9 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <button id="navigate">从当前位置步行</button>
 <div id="tourDistance"></div><div id="tourNote">步行途中可按 Shift 加速</div></aside>
 <div id="walkPanel">
-<div id="characterActions"><button id="perspective" title="切换至第一人称 (C)">第一人称</button><button id="turnCamera" title="切换人物正反面 (V)">转镜</button><button id="jump" title="空格跳跃，移动中空中再按触发轻功，碰墙再按蹬墙">跳跃</button><button id="restart" title="回到传送点 (R)">重来</button></div>
+<div id="characterActions"><button id="perspective" title="切换至第一人称 (C)">第一人称</button><button id="turnCamera" title="切换人物正反面 (V)">转镜</button><button id="jump" title="空格跳跃，移动中空中再按触发轻功，碰墙再按蹬墙">跳跃</button><button id="restart" title="回到传送点 (R)">重来</button><button id="mouseLook" hidden type="button" title="鼠标环视 (L) · 滚轮换武器 · Shift + 滚轮缩放">鼠标视角 L</button></div>
 <div class="wRow"><button id="demoWalk">上楼进教室</button><button id="fastWalk" aria-pressed="false">加速</button><button id="stopWalk" hidden>暂停</button><button id="goUp">↑ 上一层</button><button id="goDown">↓ 下一层</button><span class="wVertical"></span><button id="toRoom">进教室</button><select id="bayChoice" aria-label="选择本层房间"></select><button id="toWash">洗手区</button><button id="returnStair">回梯口</button></div>
-<div class="wHelp">WASD 移动　·　Shift 加速　·　空格跳跃，移动中二段跳施展轻功，碰墙再跳　·　左键挥剑　·　拖动环视　·　滚轮缩放　·　C 切换人称　·　V 转镜　·　R 重来　·　Q 切换道具</div>
+<div class="wHelp">WASD 移动 · 空格跳跃 · Shift 加速 / 空中冲刺 · 左键使用 / 长按重击 · 右键剑气 · 滚轮换武器 · Shift + 滚轮缩放 · Q 道具</div>
 </div>
 <div id="slice"><strong>教学楼剖视</strong><select id="wing" aria-label="教学楼"></select><select id="level" aria-label="楼层"></select><button id="back">返回全校</button></div>
 <div id="sliceHelp">点选房间到达门口　·　拖动旋转　·　滚轮缩放　·　房间划分为估算</div>
@@ -589,13 +589,15 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <a id="downloadAssets" href="https://github.com/bigbigegg/zhyz-travel" target="_blank" rel="noopener noreferrer" title="GitHub 开源仓库"><svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub 开源仓库 ↗</a>
 <aside id="perfPanel" hidden><div><strong id="fps">静止</strong><button id="hideMeter" aria-label="关闭性能监视器">×</button></div>
 <dl><dt>绘制调用</dt><dd id="calls"></dd><dt>三角形</dt><dd id="triangles"></dd><dt>画布像素</dt><dd id="pixels"></dd></dl>
-<div><button id="fullQuality" class="active" aria-pressed="true">原画</button><button id="fastMotion" aria-pressed="false">流畅</button></div>
-<p id="perfNote">保持原分辨率和完整植被。移动镜头时统计帧率。</p></aside>
+<div><button id="autoQuality" class="active" aria-pressed="true">自动</button><button id="fullQuality" aria-pressed="false">原画</button><button id="fastMotion" aria-pressed="false">流畅</button></div>
+<p id="perfNote">自动调节分辨率和远景。</p></aside>
 <div id="cover" data-model="/local-assets/campus-29745ccb16c05480.glb" data-bytes="133112868"><div class="loading"><div class="loadTop">珠海一中<span>梅华西路校本部</span></div>
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
 <div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
 <script defer src="touch-camera.js"></script>
+<script defer src="desktop-controls.js"></script>
+<script defer src="render-quality.js"></script>
 <script src="/deploy-config.js"></script>
 <script src="/action-audio.js"></script>
 <script>
@@ -829,7 +831,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>四种姜诗换新装，地图上用紫色小鬼标记。连点挥剑更流畅，命中会显示伤害。手机停止滑屏后，镜头自动回正。</span>
+      <span>持剑长按左键或挥剑键 0.6 秒，松开重击。电脑横屏点击场景或按 L 开启鼠标视角，Esc 释放。滚轮换武器，右键剑气，空中 Shift 冲刺。同房可见武器和剑光。画质自动调节，按 P 可切换。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>

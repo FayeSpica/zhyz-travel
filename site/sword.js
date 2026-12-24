@@ -27,6 +27,7 @@
     return strike?.pause ? Math.min(strike.pause, Math.max(0, now - strike.pauseAt)) : 0;
   }
   function clearInput() {
+    cancel();
     clearTimeout(bufferTimer);
     recentStrikes.clear();
     comboAt = -99999;
@@ -67,22 +68,193 @@
     return geo;
   }
 
-  // 刀光弧：以玩家为中心、朝向前方的扇形环带（XZ 平面）
-  function slashArcGeo(inner, outer, halfAngle, seg) {
-    seg = seg || 20;
-    const pos = [];
-    const idx = [];
-    for (let i = 0; i <= seg; i++) {
-      const a = -halfAngle + (i / seg) * halfAngle * 2;
-      const s = Math.sin(a), c = Math.cos(a);
-      pos.push(s * inner, 0, c * inner, s * outer, 0, c * outer);
+  let weapon = "sword", cracker, crackerModel, paper, thrownAt = -Infinity;
+  let throwPoint, waveReady = 0;
+  const WAVE_COOLDOWN_MS = 4000;
+  const remoteWeapons = new WeakMap();
+
+  // 纸筒、箍边、端盖和弯曲的引线共用一套网格和纹样。
+  function newCracker() {
+    const K = window.__campusMobKit;
+    if (crackerModel) return crackerModel.clone();
+    paper = document.createElement("canvas");
+    paper.width = 256;
+    paper.height = 256;
+    const ctx = paper.getContext("2d");
+    for (const offset of [0, 128]) {
+      const red = ctx.createLinearGradient(offset, 0, offset + 128, 0);
+      for (const [t, c] of [[0,"#7c1027"],[.28,"#e32620"],[.41,"#ff593c"],[.65,"#ea221c"],[1,"#7c1027"]])
+        red.addColorStop(t,c);
+      ctx.fillStyle = red;
+      ctx.fillRect(offset,0,128,256);
+      const gold = ctx.createLinearGradient(offset,0,offset+128,0);
+      gold.addColorStop(0,"#bf6614");
+      gold.addColorStop(.43,"#fff4ac");
+      gold.addColorStop(1,"#ef9c25");
+      ctx.fillStyle = gold;
+      for (const y of [0,232]) {
+        ctx.fillRect(offset,y,128,24);
+        ctx.fillRect(offset,y ? 222 : 30,128,4);
+      }
+      ctx.save();
+      ctx.translate(offset+64,120);
+      ctx.scale(1,.9);
+      ctx.rotate(Math.PI/4);
+      ctx.fillRect(-41,-41,82,82);
+      ctx.fillStyle = "#920e18";
+      ctx.fillRect(-36,-36,72,72);
+      ctx.rotate(-Math.PI/4);
+      ctx.fillStyle = "#ffdf69";
+      ctx.font = 'bold 52px KaiTi,serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("福",0,2);
+      ctx.restore();
     }
-    for (let i = 0; i < seg; i++) {
-      const b = i * 2;
-      idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+    ctx.fillStyle = "#352634";
+    ctx.fillRect(0,40,10,20);
+    const positions = [], uv = [], indices = [];
+    function row(x,y,r,v,u) {
+      const base = positions.length / 3;
+      for (let i = 0; i <= 16; i++) {
+        const a = Math.PI * 2 * i / 16;
+        positions.push(x + r*Math.cos(a), y, r*Math.sin(a));
+        uv.push(u ?? i/16,v);
+        const j = base + i;
+        if (base && i) indices.push(j-18,j-17,j,j-18,j,j-1);
+      }
     }
-    return makeGeo(pos, idx);
+    row(0,-.115,0,.5);
+    row(0,-.112,.061,.01);
+    row(0,-.089,.063,.092);
+    row(0,-.086,.058,.10);
+    row(0,.168,.058,.90);
+    row(0,.171,.063,.91);
+    row(0,.194,.061,.99);
+    row(0,.195,.05,.985);
+    row(0,.196,.046,.48);
+    row(0,.197,.009,.48);
+    row(0,.201,.009,.8,.02);
+    row(.01,.237,.008,.8,.02);
+    row(.039,.259,.008,.8,.02);
+    row(.045,.292,.007,.8,.02);
+    row(.045,.293,.012,.98,.25);
+    row(.045,.306,0,.98,.25);
+    const geo = makeGeo(positions, indices);
+    geo.setAttribute("uv",new K.F32(uv,2));
+    const map = new K.CanvasTex(paper);
+    map.colorSpace = K.SRGB;
+    crackerModel = new K.Mesh(geo,new K.Basic({map,side:K.DoubleSide}));
+    crackerModel.name = "Firecracker";
+    return crackerModel.clone();
   }
+
+  function select(kind) {
+    if (weapon === kind) return;
+    cancel();
+    clearTimeout(bufferTimer);
+    comboAt = -99999;
+    swingStart = 0;
+    for (let i = 0; i < REST.length; i++) pose[i] = REST[i];
+    stopTrail();
+    weapon = kind;
+    if (swordGroup) {
+      swordGroup.visible = kind === "sword";
+      swordGroup.userData.glow.visible = false;
+    }
+    if (cracker) cracker.visible = kind === "firecracker";
+    ensureNet()?.send(JSON.stringify(["equip",kind]));
+    window.__campusDesktop?.refresh();
+    window.__campusRequestRender?.();
+  }
+
+  function holdCracker(mesh, root, hand, shoulder, age) {
+    mesh.visible = age > 380;
+    const toss = age < 380 ? Math.sin(Math.PI * age / 380) : 0;
+    if (shoulder) {
+      shoulder.rotation.x = -0.86 - toss * 1.18;
+      shoulder.rotation.z = -0.33;
+    }
+    setSwordDir({x:-.18,y:.95,z:.26},mesh,hand,root);
+  }
+
+  window.__campusHands = {
+    get weapon() { return weapon; },
+    select, press, release, cancel,
+    onThrow() { thrownAt = performance.now(); },
+    paper: () => paper,
+    throwOrigin() {
+      if (!cracker?.parent || weapon !== "firecracker" || window.__campusWorld?.firstPerson) return null;
+      const p = cracker.getWorldPosition(throwPoint ||= new window.__campusMobKit.Vector3());
+      return [p.x,p.y,p.z];
+    },
+    wave() {
+      const now = performance.now();
+      if (held || weapon !== "sword" || inputBlocked() || now < recoveryUntil || now < waveReady || now - lastAttackAt < 230) return;
+      const root = ownRoot();
+      if (!root) return;
+      const yaw = aimStrike(root, now, true);
+      clearTimeout(bufferTimer);
+      waveReady = now + WAVE_COOLDOWN_MS + 50;
+      lastAttackAt = now;
+      comboAt = -99999;
+      startSwing(now,2);
+      const pos = root.position.toArray();
+      spawnWave(pos,yaw,now);
+      window.__campusWorld.syncMovement(yaw);
+      ensureNet()?.send(JSON.stringify(["wave"]));
+      window.__campusDesktop?.cooldown(WAVE_COOLDOWN_MS);
+    }
+  };
+
+  // 只给正在渲染的真实玩家挂武器。复用本地的剑身和鞭炮，不复制剑穗物理。
+  window.__campusRemotePose = function (entry, kind, now, distance) {
+    const root = entry.actor.root;
+    if (!root.visible) return;
+    let state = remoteWeapons.get(entry.group);
+    if (!state) {
+      state = {hand: findRightHand(root), shoulder: root.getObjectByName("ShoulderR"),
+        body: root.getObjectByName("Body"), swing: -Infinity, thrown: -Infinity};
+      remoteWeapons.set(entry.group,state);
+    }
+    if (distance > 36) kind = "empty";
+    if (state.kind !== kind) {
+      entry.held?.removeFromParent();
+      entry.held = null;
+      if (kind === "sword") {
+        const blade = ensureSword()?.children[0];
+        if (!blade) return;
+        entry.held = blade.clone();
+        entry.held.name = "Qingshuang";
+      }
+      if (kind === "firecracker") entry.held = newCracker();
+      if (entry.held) {
+        (state.hand || root).add(entry.held);
+        if (!state.hand) entry.held.position.set(.34,.86,.14);
+      }
+      state.kind = kind;
+    }
+    if (kind === "firecracker") {
+      holdCracker(entry.held,root,state.hand,state.shoulder,now - state.thrown);
+    } else if (kind === "sword") {
+      const ms = now - state.swing;
+      if (ms >= 0 && ms < RECOVER_MS) {
+        const move = COMBOS[state.combo];
+        const sample = i => sampleMove(move, ms, i, REST);
+        if (state.body) {
+          state.body.rotation.y += sample(0);
+          state.body.rotation.x += sample(1);
+        }
+        if (state.shoulder) {
+          state.shoulder.rotation.x = sample(3);
+          state.shoulder.rotation.z = sample(4);
+        }
+        const a = sample(7), b = sample(8);
+        setSwordDir({x:Math.sin(a)*Math.cos(b),y:Math.sin(b),z:Math.cos(a)*Math.cos(b)},entry.held,state.hand,root);
+      } else setSwordDir(IDLE_DIR,entry.held,state.hand,root);
+    }
+    if (now - state.swing < RECOVER_MS || now - state.thrown < 420) return true;
+  };
 
   // 青霜剑。以握持点为原点，剑尖沿 +Y。金属切面、嵌玉和柄缠合批为一个网格。
   const BLADE_TIP = 0.88;
@@ -342,6 +514,7 @@
       swordGroup = buildSword();
       if (!swordGroup) return null;
     }
+    swordGroup.visible = weapon === "sword";
     const hand = findRightHand(root);
     const parent = hand || root;
     if (swordRoot !== root || swordHand !== hand || swordGroup.parent !== parent) {
@@ -393,6 +566,14 @@
       finish:[ 0.95, 0.26,-0.16, -1.08, 0.82,  0.97,0.85,  1.37, 0.16, 0.078, 0.102],
       guard: [ 0.28, 0.04,-0.09, -0.86, 0.25,  0.26,0.45,  0.28, 0.47, 0.027, 0.029],
     },
+    { // 重击：抬肘引剑过肩，沉身踏前，一剑斜落。
+      windup: 56, cut: 164, finisher: true, tilt: -0.8, scale: 1.29, half: 0.69,
+      color: 0xffec99, color2: 0xff7316,
+      ready: [-0.74,-0.17, 0.16, -2.48,-0.66, -1.10,0.36, -1.08, 1.21, 0.055,-0.044],
+      strike:[ 0.30, 0.32,-0.10, -1.49, 0.16,  0.62,1.02,  0.00, 0.04, 0.084, 0.124],
+      finish:[ 0.86, 0.48,-0.22, -0.51, 0.49,  1.04,0.69,  0.83,-0.60, 0.095, 0.118],
+      guard: [ 0.38, 0.19,-0.08, -0.60, 0.18,  0.16,0.49,  0.41,-0.32, 0.040, 0.042],
+    },
   ];
 
   const pose = REST.slice();
@@ -406,9 +587,9 @@
   }
 
   // 两段三次曲线在中线共享切速，避免挥到目标时停顿。
-  function sampleMove(move, ms, i) {
+  function sampleMove(move, ms, i, startPose = initialPose) {
     const start = move.windup, end = start + move.cut;
-    if (ms < start) return initialPose[i] + (move.ready[i] - initialPose[i]) * smooth(ms / start);
+    if (ms < start) return startPose[i] + (move.ready[i] - startPose[i]) * smooth(ms / start);
     if (ms < end) {
       const t = (ms - start) / move.cut * 2;
       const u = t < 1 ? t : t - 1;
@@ -423,8 +604,7 @@
     return guard + (REST[i] - guard) * smooth((ms - settle) / (RECOVER_MS - settle));
   }
 
-  function setSwordDir(dir) {
-    const g = swordGroup;
+  function setSwordDir(dir, g = swordGroup, hand = swordHand, root = swordRoot) {
     if (!g) return;
     try {
       if (!qHand) {
@@ -439,18 +619,24 @@
       }
       vDir.set(dir.x, dir.y, dir.z).normalize();
       qDir.setFromUnitVectors(vUp, vDir);
-      if (!swordHand) {
+      if (!hand) {
         g.quaternion.copy(qDir);
         return;
       }
-      const root = swordRoot || ownRoot();
       if (!root) return;
       qDesired.copy(qDir);
-      swordHand.getWorldQuaternion(qHand);
+      hand.getWorldQuaternion(qHand);
       root.getWorldQuaternion(qRoot);
       qHand.invert().multiply(qRoot).multiply(qDesired);
       g.quaternion.copy(qHand);
     } catch (e) {}
+  }
+
+  function updateDirection() {
+    const reach = Math.cos(pose[8]);
+    direction.x = Math.sin(pose[7]) * reach;
+    direction.y = Math.sin(pose[8]);
+    direction.z = Math.cos(pose[7]) * reach;
   }
 
   function swingPose(now) {
@@ -461,14 +647,11 @@
       const lead = i >= 9 ? 27 : i < 3 ? 18 : i < 7 ? 9 : 0;
       pose[i] = sampleMove(move, ms + lead * smooth(ms / move.windup), i);
     }
-    weight = smooth(ms / 65) * (1 - smooth((ms - 360) / (RECOVER_MS - 360)));
-    const reach = Math.cos(pose[8]);
-    direction.x = Math.sin(pose[7]) * reach;
-    direction.y = Math.sin(pose[8]);
-    direction.z = Math.cos(pose[7]) * reach;
+    weight = (comboIdx === HEAVY ? 1 : smooth(ms / 65)) * (1 - smooth((ms - 360) / (RECOVER_MS - 360)));
+    updateDirection();
     if (swordGroup?.userData.glow) {
       swordGroup.userData.glow.visible = ms < move.windup + move.cut + 112;
-      swordGroup.userData.glow.material.opacity = 0.72 * smooth(ms / move.windup)
+      swordGroup.userData.glow.material.opacity = 0.72 * (comboIdx === HEAVY ? 1 : smooth(ms / move.windup))
         * (1 - smooth((ms - move.windup - move.cut) / 112));
     }
     if (ms >= RECOVER_MS) {
@@ -1020,18 +1203,18 @@
     if (document.hidden || window.__campusModeOpen || strike.room !== window.__campusRoomId || performance.now() - strike.time > 850) return;
     let primary = null, count = 0;
     for (const [id, damage, remaining] of contacts) {
-      const point = window.__campusMobImpact?.(id, strike.combo === 2);
+      const point = window.__campusMobImpact?.(id, strike.combo >= 2);
       if (!point) continue;
       point.damage = damage;
       point.kill = remaining === 0;
       if (!primary || id === strike.target) primary = point;
-      if (++count <= 3) showDamage(point, point.kill || strike.combo === 2);
+      if (++count <= 3) showDamage(point, point.kill || strike.combo >= 2);
     }
-    const heavy = strike.combo === 2 || primary?.kill;
+    const heavy = strike.combo >= 2 || primary?.kill;
     if (primary && strike === lastStrike && performance.now() < strike.contactAt + 65) {
       // 只让剑和剑光短暂停在接触帧，不阻塞移动、相机和输入。
       strike.pauseAt = performance.now();
-      strike.pause = heavy ? 54 : 32;
+      strike.pause = strike.combo === HEAVY ? 75 : heavy ? 54 : 32;
     }
     if (primary || !contacts.length) spawnHitBurst(strike, primary, heavy);
     window.__campusActionAudio?.play("hit");
@@ -1093,10 +1276,10 @@
           } else if (e.kind === "blade") {
             e.blade.pivot.removeFromParent();
             e.blade.flash.removeFromParent();
-          } else if (e.kind === "slash") {
-            if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
-            for (const it of e.meshes) { it.mesh.geometry.dispose(); it.mesh.material.dispose(); }
-            for (const s of e.sparks) { s.mesh.geometry.dispose(); s.mesh.material.dispose(); }
+            if (e.pool) e.pool.push(e.blade);
+          } else if (e.kind === "wave") {
+            e.mesh.removeFromParent();
+            e.mesh.material.dispose();
           } else if (e.kind === 'spirit') {
             if (e.pivot.parent) e.pivot.parent.remove(e.pivot);
             disposeMeshTree(e.pivot);
@@ -1109,19 +1292,10 @@
         effects.splice(i, 1);
         continue;
       }
-      if (e.kind === "slash") {
-        const sweep = e.sweep * p;
-        e.pivot.rotation.y = e.baseYaw + sweep;
-        const sc = 0.78 + p * 0.46;
-        e.pivot.scale.set(sc, 1, sc);
-        for (const it of e.meshes) it.mesh.material.opacity = it.op * Math.min(1, Math.pow(1 - p, 0.85) * 1.15);
-        for (const s of e.sparks) {
-          s.mesh.position.x += s.vx * dt;
-          s.mesh.position.y += s.vy * dt;
-          s.mesh.position.z += s.vz * dt;
-          s.vy -= 2.0 * dt;
-          s.mesh.material.opacity = 0.95 * (1 - p);
-        }
+      if (e.kind === "wave") {
+        const radius = .65 + 6.35 * (1 - (1-p)**1.6);
+        e.mesh.scale.set(radius, 1 + p, radius);
+        e.mesh.material.opacity = Math.min(1,p*12,(1-p)*3);
       } else if (e.kind === 'spirit') {
         const ease = 1 - (1 - p) ** 2;
         if (e.follow) {
@@ -1173,16 +1347,27 @@
   };
   let lastTarget = null;
 
-  function aimStrike(root, now) {
+  function aimStrike(root, now, wave = false) {
     window.__campusSwordTurn = null;
     window.__campusTouchCamera?.onStrike();
     const previous = now - comboAt <= COMBO_RESET_MS ? lastTarget : null;
-    const target = window.__campusSwordTarget?.(root, previous);
+    const mouse = window.__campusDesktop?.locked();
+    const yaw = mouse ? window.__campusMobKit.camera.rotation.y + Math.PI : root.rotation.y;
+    const target = wave ? null : window.__campusSwordTarget?.(root, previous, yaw);
     lastTarget = target?.id ?? null;
-    const yaw = root.rotation.y;
+    const strikeYaw = target ? yaw + limitTurn(angleDelta(target.yaw, yaw), mouse ? 16 : 29) : yaw;
+    if (mouse) {
+      // 锁定时以画面正前方为准，角色随出招转身，镜头始终由鼠标控制。
+      window.__campusSwordTurn = (view, time, reset, facing) => {
+        if (reset || time - now > 245) {
+          window.__campusSwordTurn = null;
+          return facing;
+        }
+        return strikeYaw;
+      };
+      return strikeYaw;
+    }
     if (!target) return yaw;
-    // 原有半角 60°，单剑最多校正 29°，连扇形边缘也不能扫到出招前的身后。
-    const strikeYaw = yaw + limitTurn(angleDelta(target.yaw, yaw), 29);
     const camera = window.__campusMobKit.camera;
     const start = camera.rotation.y, pitch = camera.rotation.x;
     const error = angleDelta(target.yaw, start + Math.PI);
@@ -1204,12 +1389,106 @@
     return strikeYaw;
   }
 
-  function attack() {
+  function startSwing(now, index) {
+    comboIdx = index;
+    for (let i = 0; i < pose.length; i++) initialPose[i] = pose[i];
+    swingStart = now;
+    swordGroup?.userData.glow.material.color.setHex(COMBOS[index].color);
+    startTrail(index);
+    window.__campusActionAudio?.play("cut", COMBOS[index].windup / 1000);
+  }
+
+  // 同一时刻只认一个按键或触点。短按松手走三连击，蓄满后也等松手才结算。
+  const HOLD_MS = 600, HEAVY = 3;
+  let held = null, meter, recoveryUntil = 0;
+  function press(source) {
+    if (held || inputBlocked() || !ownRoot() || window.__campusDisclaimerOpen?.()) return;
+    if (weapon !== "sword") select("sword");
+    clearTimeout(bufferTimer);
+    held = { source, start: Math.max(performance.now(), lastAttackAt + 340) };
+    ensureNet()?.send(JSON.stringify(["sword_charge",true]));
+  }
+
+  function cancel(source, releasing = false) {
+    if (!held || (source != null && source !== held.source)) return;
+    if (!releasing) net?.send(JSON.stringify(["sword_charge",false]));
+    if (held.base) {
+      if (swordGroup) swordGroup.userData.glow.visible = false;
+      if (!releasing) pose.splice(0, pose.length, ...REST);
+      meter.hidden = true;
+      window.__campusRequestRender?.();
+    }
+    held = null;
+  }
+
+  function release(source) {
+    if (!held || source !== held.source) return;
+    if (inputBlocked()) return cancel();
+    const heavy = performance.now() - held.start >= HOLD_MS;
+    cancel(source, true);
+    attack(heavy);
+  }
+
+  function updateHold(now) {
+    if (inputBlocked() || !ownRoot()) return cancel();
+    const age = now - held.start;
+    if (age < 135) return;
+    if (!held.base) {
+      swingStart = 0;
+      stopTrail();
+      held.base = pose.slice();
+      meter.classList.remove("full");
+      meter.firstChild.textContent = "蓄力";
+      meter.hidden = false;
+    }
+    const t = Math.min(1, age / HOLD_MS);
+    const move = COMBOS[HEAVY];
+    weight = smooth((age - 135) / 365);
+    for (let i = 0; i < pose.length; i++)
+      pose[i] = held.base[i] + (move.ready[i] - held.base[i]) * weight;
+    pose[9] += 0.004 * Math.sin(age / 145);
+    updateDirection();
+    if (swordGroup) {
+      const glow = swordGroup.userData.glow;
+      glow.visible = true;
+      glow.material.color.setHex(move.color);
+      glow.material.opacity = t < 1 ? t * .7 : .9 + .1 * Math.sin(age / 72);
+    }
+    if (!held.full) {
+      meter.lastChild.style.transform = 'scaleX(' + t + ')';
+      if (t === 1) {
+        held.full = true;
+        meter.firstChild.textContent = "松开重击";
+        meter.classList.add("full");
+      }
+    }
+  }
+
+  function bindSwordButton(btn) {
+    btn.addEventListener("contextmenu", e => e.preventDefault());
+    btn.addEventListener("pointerdown", e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      btn.setPointerCapture(e.pointerId);
+      press(e.pointerId);
+    });
+    btn.addEventListener("pointerup", e => release(e.pointerId));
+    for (const type of ["pointercancel","lostpointercapture"])
+      btn.addEventListener(type, e => cancel(e.pointerId));
+    btn.addEventListener("click", e => {
+      e.preventDefault();
+      if (!e.detail && !held) attack();
+    });
+  }
+
+  function attack(heavy = false) {
     if (window.__campusDisclaimerOpen && window.__campusDisclaimerOpen()) return;
     if (inputBlocked()) return;
+    if (weapon !== "sword") select("sword");
     const now = performance.now();
     const fighting = window.__campusRoom?.modeId === "jiangshi";
-    const remaining = lastAttackAt + (fighting ? MOB_COOLDOWN_MS : COOLDOWN_MS) - now;
+    const remaining = Math.max(recoveryUntil, lastAttackAt + (fighting ? MOB_COOLDOWN_MS : COOLDOWN_MS)) - now;
     if (remaining > 0) {
       if (fighting && remaining <= BUFFER_MS) {
         // 冷却末段只预存一剑。定时触发，不等低帧率设备的下一帧。
@@ -1226,22 +1505,22 @@
     if (!root) return;
     const strikeYaw = aimStrike(root, now);
     lastAttackAt = now;
-    if (now - comboAt > COMBO_RESET_MS) comboIdx = 0;
-    else comboIdx = (comboIdx + 1) % COMBOS.length;
-    comboAt = now;
-    for (let i = 0; i < pose.length; i++) initialPose[i] = pose[i];
-    swingStart = now;
-    swordGroup?.userData.glow.material.color.setHex(COMBOS[comboIdx].color);
+    if (heavy) {
+      recoveryUntil = now + 680;
+      comboAt = -99999;
+      comboIdx = HEAVY;
+    } else {
+      comboIdx = now - comboAt > COMBO_RESET_MS ? 0 : (comboIdx + 1) % 3;
+      comboAt = now;
+    }
+    startSwing(now,comboIdx);
     spawnSlashFx(strikeYaw, COMBOS[comboIdx]);
-    startTrail(comboIdx);
-    window.__campusActionAudio?.play("cut" + comboIdx, COMBOS[comboIdx].windup / 1000);
-
     try {
       const n = ensureNet();
       if (n) {
         // 转身后立刻出剑时，先同步当前朝向，不等下一次移动定时器。
         window.__campusWorld?.syncMovement?.(strikeYaw);
-        n.send(JSON.stringify(["sword", strikeId]));
+        n.send(JSON.stringify(["sword", strikeId, comboIdx]));
       }
     } catch (e) {}
     if (window.__campusRequestRender) window.__campusRequestRender();
@@ -1250,13 +1529,23 @@
   // 与主程序的步行和跳跃共用同一帧，先处理肩腕再更新剑穗和拖尾。
   window.__campusAfterActorPose = function (running = 0, air = false) {
     const root = ownRoot();
-    if (swingStart && root) {
+    if (weapon === "firecracker" && root && !window.__campusWorld?.isCarMode?.()) {
+      if (!cracker) cracker = newCracker();
+      const hand = swordHand || findRightHand(root);
+      if (cracker.parent !== (hand || root)) {
+        (hand || root).add(cracker);
+        if (!hand) cracker.position.set(.34,.86,.14);
+      }
+      holdCracker(cracker,root,hand,getRig(root).right,performance.now() - thrownAt);
+    } else if (held?.base && root) {
+      applyStrike(root, running, air);
+    } else if (swingStart && root) {
       swingPose(document.timeline?.currentTime ?? performance.now());
       applyStrike(root, running, air);
-    } else if (swordGroup) {
+    } else if (swordGroup?.visible) {
       setSwordDir(IDLE_DIR);
     }
-    swordGroup?.userData.updateSilk(performance.now());
+    if (swordGroup?.visible) swordGroup.userData.updateSilk(performance.now());
     if (trail && swingStart) updateTrail(document.timeline?.currentTime ?? performance.now());
     if (flip && flip.legs) applyFlipTuck(flip, flip.currentTuck || 0);
   };
@@ -1280,6 +1569,7 @@
     try {
       net = window.__campusNet.connect("fun");
       net.onmessage = handleMessage;
+      net.onclose = () => { net = null; clearInput(); setTimeout(ensureNet,100); };
     } catch (e) {
       net = null;
     }
@@ -1290,21 +1580,26 @@
     let d;
     try { d = JSON.parse(ev.data); } catch (e) { return; }
     if (!Array.isArray(d)) return;
-    if (d[0] === "room_info") clearInput();
+    if (d[0] === "room_info") {
+      clearInput();
+      if (weapon !== "sword") net?.send(JSON.stringify(["equip",weapon]));
+    }
+    if (d[0] === "throw") {
+      const state = remoteWeapons.get(window.__campusWorld?.getRemoteGroup(d[1]));
+      if (state) state.thrown = performance.now();
+      window.__campusRequestRender?.();
+      return;
+    }
+    if (d[0] === "wave_push") {
+      window.__campusWavePush?.(d[1],d[2],d[3],d[4]);
+      return;
+    }
+    if (d[0] === "wave") {
+      remoteMove(d[1],2,d[2]/1000,d[3]);
+      return;
+    }
     if (d[0] === "sword") {
-      const pid = Number(d[1]) || 0;
-      const name = String(d[2] || "");
-      const yaw = (Number(d[3]) || 0) / 1000;
-      if (!name || name === ownName()) return;
-      try {
-        const grp = window.__campusWorld && window.__campusWorld.getRemoteGroup
-          ? window.__campusWorld.getRemoteGroup(pid) : null;
-        if (grp) {
-          const p = grp.position || {};
-          spawnRemoteArc(Number(p.x) || 0, (Number(p.y) || 0) + 0.95, Number(p.z) || 0, yaw);
-          if (window.__campusRequestRender) window.__campusRequestRender();
-        }
-      } catch (e) {}
+      remoteMove(d[1],d[4] || 0,d[3]/1000);
       return;
     }
     if (d[0] === "sword_hit") {
@@ -1327,28 +1622,66 @@
     }
   }
 
-  function spawnRemoteArc(x, y, z, yaw) {
+  // 剑气由一道弧形亮刃和两缕错开的尾流组成，随距离展开。
+  let waveGeo;
+  function spawnWave(pos,yaw,now) {
     const K = window.__campusMobKit;
-    if (!K) return;
-    const pivot = new K.Group();
-    pivot.position.set(x, y, z);
-    pivot.rotation.y = yaw - 0.08;
-    const meshes = [];
-    for (const L of [
-      { inner: 0.7, outer: 3.0, half: HALF_CONE - 0.08, color: 0xffd166, op: 0.5 },
-      { inner: 0.9, outer: 2.8, half: 0.85, color: 0xfff3c2, op: 0.75 },
-    ]) {
-      const m = new K.Mesh(slashArcGeo(L.inner, L.outer, L.half, 20), new K.Basic({
-        color: L.color, side: K.DoubleSide, transparent: true, opacity: L.op, depthWrite: false,
-      }));
-      m.rotation.x = -0.2;
-      m.renderOrder = 7;
-      pivot.add(m);
-      meshes.push({ mesh: m, op: L.op });
+    if (!waveGeo) {
+      const verts = [], colors = [], idx = [];
+      for (let band = 0; band < 3; band++) {
+        for (let i=0;i<=48;i++) {
+          const t = i/48, a = (t-.5)*1.326;
+          const width = Math.sin(t*Math.PI);
+          const base = verts.length/3;
+          for (const offset of [-1,-.24,0,.16]) {
+            const r = 1 - band*.062 + offset*width*(band ? .047 : .14);
+            verts.push(Math.sin(a)*r, Math.sin(a*3+band)*.19+band*.125, Math.cos(a)*r);
+          }
+          colors.push(0,0,0, .02,.46,.66, .75,1,.96, 0,0,0);
+          if (i) for (let j=base;j<base+3;j++) idx.push(j-4,j,j+1,j-4,j+1,j-3);
+        }
+      }
+      waveGeo = makeGeo(verts,idx);
+      waveGeo.setAttribute("color",new K.F32(colors,3));
     }
-    K.scene.add(pivot);
-    addEffect({ kind: "slash", pivot: pivot, meshes: meshes, sparks: [], baseYaw: yaw - 0.08, born: performance.now(), dur: 300, sweep: 0.16 });
+    const mesh = new K.Mesh(waveGeo,new K.Basic({vertexColors:true,side:K.DoubleSide,
+      transparent:true,depthWrite:false,opacity:0,blending:2}));
+    mesh.material.forceSinglePass = true;
+    mesh.position.set(pos[0],pos[1]+.92,pos[2]);
+    mesh.rotation.y = yaw;
+    mesh.renderOrder = 18;
+    K.scene.add(mesh);
+    addEffect({kind:"wave",mesh,born:now+117,dur:385});
   }
+
+  // 多人三连击使用与本地相同的弧面和贴图。每个同时挥剑的人独立控制绘制进度。
+  const remoteBlades = new Map();
+  function remoteMove(id, index, yaw, origin) {
+    const group = window.__campusWorld?.getRemoteGroup(id);
+    if (!group?.visible || !ownRoot() || group.position.distanceToSquared(ownRoot().position) > 36*36) return;
+    const now = performance.now();
+    const state = remoteWeapons.get(group);
+    if (state) {
+      state.swing = now;
+      state.combo = index;
+    }
+    if (origin) return spawnWave(origin,yaw,now);
+    const combo = COMBOS[index];
+    if (!remoteBlades.has(combo)) remoteBlades.set(combo,[]);
+    const pool = remoteBlades.get(combo);
+    const blade = pool.pop() || buildBlade(window.__campusMobKit,combo);
+    blade.pivot.position.copy(group.position);
+    blade.pivot.position.y += 1.12;
+    blade.pivot.rotation.set(0,yaw,combo.tilt,"YXZ");
+    blade.pivot.visible = blade.flash.visible = false;
+    window.__campusMobKit.scene.add(blade.pivot,blade.flash);
+    addEffect({kind:"blade",blade,combo,pool,born:now+combo.windup,dur:combo.finisher ? 330 : 285});
+  }
+
+  window.__campusOnDash = function (yaw) {
+    spawnWindArc(ownRoot(),yaw,false);
+    window.__campusActionAudio?.play("flight");
+  };
 
   // ────────── UI：按钮 + 快捷键 ──────────
   const CSS = `
@@ -1361,6 +1694,14 @@
     align-items:center;justify-content:center;font-size:24px;color:#fff;
     background:radial-gradient(circle at 35% 30%,#ff7a85,#a8122a);border:2px solid #ffd9de;
     box-shadow:0 4px 14px rgba(0,0,0,.4);touch-action:manipulation;user-select:none}
+  #sword-live,#sword-touch-btn{touch-action:none;-webkit-touch-callout:none;user-select:none}
+  #sword-charge{position:fixed;pointer-events:none;z-index:6;left:50%;top:74%;transform:translateX(-50%);
+    padding:4px 0 7px;border-radius:6px;background:#142534dc;width:100px;color:#fff8da;
+    font:bold 13px/18px system-ui;letter-spacing:2px;text-align:center;overflow:hidden}
+  body.touchMode #sword-charge{top:76%}
+  #sword-charge i{position:absolute;left:0;bottom:0;width:100%;height:3px;transform-origin:left;
+    background:linear-gradient(90deg,#ed8b36,#fff7ac)}
+  #sword-charge.full{box-shadow:0 0 0 1px #ffe49b,0 0 14px #fea8188a;color:#ffe59e}
   #sword-touch-btn:active{transform:scale(.93)}
   body.touchMode #sword-touch-btn{display:flex}`;
 
@@ -1371,15 +1712,16 @@
     style.textContent = CSS;
     document.head.appendChild(style);
     const btn = document.createElement("button");
+    meter = document.createElement("div");
+    meter.id = "sword-charge";
+    meter.hidden = true;
+    meter.innerHTML = "<span>蓄力</span><i></i>";
+    document.body.appendChild(meter);
     btn.id = "sword-touch-btn";
     btn.type = "button";
-    btn.setAttribute("aria-label", "挥剑");
+    btn.setAttribute("aria-label", "挥剑，长按松开重击");
     btn.textContent = "⚔";
-    btn.addEventListener("pointerdown", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      attack();
-    });
+    bindSwordButton(btn);
     document.body.appendChild(btn);
   }
 
@@ -1391,11 +1733,8 @@
     btn.type = "button";
     btn.className = "fc-launch";
     btn.textContent = "挥剑";
-    btn.title = "挥剑攻击前方（电脑横屏单击左键或按 J，可三连击）";
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      attack();
-    });
+    btn.title = "左键或 J 连点三连击，长按 0.6 秒松开重击";
+    bindSwordButton(btn);
     liveBar.appendChild(btn);
   }
 
@@ -1413,13 +1752,16 @@
     const t = e.target;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
     e.preventDefault();
-    attack();
+    press("J");
+  });
+  window.addEventListener("keyup", e => {
+    if (e.code === "KeyJ") release("J");
   });
 
   function inputBlocked() {
     return document.hidden || window.__campusModeOpen || window.__campusHealth?.isDead() ||
-      window.__campusWorld?.isCarMode?.() || document.body.matches(".fc-aiming,.bb-aiming") ||
-      document.querySelector("#touchMenu:not([hidden]),#liveCard:not([hidden]),#tourBox.map-expanded") ||
+      window.__campusWorld?.isCarMode?.() || window.__rocket?.isPlacing?.() || document.body.matches(".fc-aiming,.bb-aiming") ||
+      document.querySelector("#name-prompt,#teamPanel:not([hidden]),#touchMenu:not([hidden]),#liveCard:not([hidden]),#tourBox.map-expanded") ||
       document.activeElement?.matches("input,textarea,[contenteditable=true]");
   }
 
@@ -1429,10 +1771,14 @@
     requestAnimationFrame(tick);
     const dt = Math.min(0.1, Math.max(0.001, (now - lastTs) / 1000));
     lastTs = now;
-    let active = false;
+    let active = weapon === "firecracker" && now - thrownAt < 450;
     const root = ownRoot();
     if (root && (swordRoot !== root || !swordGroup?.parent || swordHand !== findRightHand(root))) {
       ensureSword();
+      active = true;
+    }
+    if (held) {
+      updateHold(now);
       active = true;
     }
     if (swingStart) {

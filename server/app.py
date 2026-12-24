@@ -159,10 +159,17 @@ BASKETBALL_COOLDOWN_S = 1.0
 SWORD_COOLDOWN_S = 0.45
 JIANGSHI_SWORD_COOLDOWN_S = 0.40
 SWORD_RANGE_M = 3.0
+HEAVY_HOLD_S = 0.60
+HEAVY_RECOVERY_S = 0.68
+HEAVY_RANGE_M = 3.6
+HEAVY_COS = math.cos(math.radians(40))
 SWORD_COS = 0.5
 SWORD_DAMAGE_ZOMBIE = 40
 SWORD_DAMAGE_NPC = 25
 SWORD_DAMAGE_PLAYER = 20
+WAVE_COOLDOWN_S = 4.0
+WAVE_RANGE_M = 7.0
+WAVE_COS = math.cos(math.radians(38))
 # 毒气尾迹：开启后按移动距离/时间采样毒气点，单点存在 4.2 秒。
 GAS_TTL_S = 4.2
 GAS_MIN_DIST_M = 0.5
@@ -691,8 +698,12 @@ class Player:
     last_fire: float = 0.0
     last_rocket: float = 0.0
     last_basketball: float = 0.0
-    last_sword: float = 0.0
-    last_knockback: float = 0.0
+    last_sword: float = -1.0
+    charge_start: float | None = None
+    sword_ready: float = 0.0
+    last_wave: float = -WAVE_COOLDOWN_S
+    weapon: str = "sword"
+    last_knockback: float = -BLAST_KNOCKBACK_COOLDOWN_S
     spray_start: list[float] | None = None
     spray_target: list[float] | None = None
     spray_seen: float = 0.0
@@ -2110,6 +2121,8 @@ class CampusHub:
                     await self.broadcast_fun(["hp", z["id"], z["name"], hp], room_id=room.id)
                 continue
 
+            if self._step_wave(z, now):
+                continue
             if z.get("_stagger_until", 0) > now:
                 z["cur_speed"] = 0.0
                 continue
@@ -2795,6 +2808,8 @@ class CampusHub:
         for n in self.npcs:
             if n.get("dead"):
                 continue
+            if self._step_wave(n, now):
+                continue
             self._npc_advance(n, now, dt)
             if not n["jump_start"] and now >= n["next_jump_at"]:
                 n["jump_start"] = now
@@ -3215,7 +3230,8 @@ class CampusHub:
             entries = []
             for player in players:
                 team = self._team_of(player)
-                entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else ""])
+                entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else "",
+                                "player", player.weapon])
             entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in room.npcs)
             # 姜诗等模式实体：第 6 字段 kind="zombie"，客户端在线名单中跳过、渲染为专属模型
             entries.extend(
@@ -3574,6 +3590,8 @@ class CampusHub:
                 player.color = color
                 player.room_id = room_id
                 player.hp = 100
+                player.weapon = "sword"
+                player.charge_start = None
                 player.mode_stats = {}
                 player.joined = True
                 player.gas_active = False
@@ -3795,29 +3813,75 @@ class CampusHub:
             await self._send_text(player.ws, compact_json(["team_error", "disabled"]))
             return
 
+        if command == "equip":
+            if len(data) != 2 or data[1] not in ("sword", "firecracker", "empty"):
+                return
+            async with self.lock:
+                if player.weapon != data[1]:
+                    player.weapon = data[1]
+                    player.charge_start = None
+                    await self.broadcast_fun(["equip", player.id, player.weapon],
+                                             exclude=player.ws, room_id=player.room_id)
+            return
+
+        if command == "wave":
+            async with self.lock:
+                now = time.monotonic()
+                pos = player.position()
+                if (not pos or player.hp <= 0 or player.car_mode or player.weapon != "sword"
+                        or now - player.last_wave < WAVE_COOLDOWN_S):
+                    return
+                player.last_wave = now
+                player.charge_start = None
+                room = self._room_of(player)
+                yaw = player.yaw
+                await self.broadcast_fun(["wave", player.id, yaw, pos], exclude=player.ws, room_id=room.id)
+                task = asyncio.create_task(self._wave_push(player, room, pos, yaw / 1000))
+                self.blast_tasks.add(task)
+                task.add_done_callback(self.blast_tasks.discard)
+            return
+
+        if command == "sword_charge":
+            async with self.lock:
+                if (len(data) == 2 and data[1] is True and player.weapon == "sword"
+                        and player.hp > 0 and not player.car_mode):
+                    # 允许在上一剑的收势期间预按，不能同时蓄两剑。
+                    player.charge_start = max(time.monotonic(), player.last_sword + 0.34)
+                else:
+                    player.charge_start = None
+            return
+
         if command == "sword":
             async with self.lock:
                 now = time.monotonic()
                 # 姜诗连击允许少量网络抖动，提前量计入下次冷却，不能累计加速。
                 jiangshi = room_ctx.mode_id == "jiangshi"
                 interval = JIANGSHI_SWORD_COOLDOWN_S if jiangshi else SWORD_COOLDOWN_S
-                ready = player.last_sword + interval
-                if now < ready - (0.065 if jiangshi else 0) or player.hp <= 0:
+                ready = max(player.last_sword + interval, player.sword_ready)
+                started, player.charge_start = player.charge_start, None
+                if (now < ready - (0.065 if jiangshi else 0) or player.hp <= 0
+                        or player.car_mode or player.weapon != "sword"):
                     return
                 pos = player.position()
                 if pos is None:
                     return
+                move = data[2] if len(data) > 2 and type(data[2]) is int and 0 <= data[2] <= 3 else 0
+                # 以服务器收到的按下和松开计时。网络抖动留 80ms 余量，未蓄满按普通剑处理。
+                if move == 3 and (started is None or now - started < HEAVY_HOLD_S - 0.08):
+                    move = 0
                 player.last_sword = max(now, ready)
+                if move == 3:
+                    player.sword_ready = player.last_sword + HEAVY_RECOVERY_S
                 yaw_rad = player.yaw / 1000.0
                 fx = math.sin(yaw_rad)
                 fz = math.cos(yaw_rad)
                 await self.broadcast_fun(
-                    ["sword", player.id, player.name, player.yaw],
+                    ["sword", player.id, player.name, player.yaw, move],
                     exclude=player.ws,
                     room_id=player.room_id,
                 )
                 strike = data[1] if len(data) > 1 and type(data[1]) is int and 0 < data[1] <= 65535 else 0
-                await self._apply_sword_hits_locked(player, pos, fx, fz, strike)
+                await self._apply_sword_hits_locked(player, pos, fx, fz, strike, heavy=move == 3)
             return
 
         if command == "gas":
@@ -3861,6 +3925,7 @@ class CampusHub:
                 if player.car_mode == car_on:
                     return
                 player.car_mode = car_on
+                player.charge_start = None
                 await self.broadcast_fun(["car", player.id, 1 if car_on else 0], room_id=player.room_id)
             return
 
@@ -3886,6 +3951,8 @@ class CampusHub:
             hpval = max(0, min(100, hpval))
             async with self.lock:
                 player.hp = hpval
+                if not hpval:
+                    player.charge_start = None
                 await self.broadcast_fun(["hp", player.id, player.name, hpval], exclude=player.ws, room_id=player.room_id)
             return
 
@@ -4338,20 +4405,20 @@ class CampusHub:
             return
 
     def _in_sword_cone(self, pos: list[float], fx: float, fz: float, tx: float, ty: float, tz: float,
-                       radius: float = 0.45) -> bool:
+                       radius: float = 0.45, *, heavy: bool = False) -> bool:
         dx = tx - pos[0]
         dz = tz - pos[2]
         dist = math.hypot(dx, dz)
-        if dist > SWORD_RANGE_M + radius:
+        if dist > (HEAVY_RANGE_M if heavy else SWORD_RANGE_M) + radius:
             return False
         if abs(ty - pos[1]) > 2.6:
             return False
         # 贴身也要在前方，重叠、侧面和背后的目标均不命中。
         forward = dx * fx + dz * fz
-        return forward > 0 and forward >= dist * (SWORD_COS - 1e-12)
+        return forward > 0 and forward >= dist * ((HEAVY_COS if heavy else SWORD_COS) - 1e-12)
 
     async def _apply_sword_hits_locked(self, player: Player, pos: list[float], fx: float, fz: float,
-                                       strike: int = 0) -> None:
+                                       strike: int = 0, *, heavy: bool = False) -> None:
         """挥剑命中判定：同房间前方扇形的姜诗 / NPC / 其他玩家。"""
         rid = player.room_id
         room = self.rooms.get(rid) or self._room0
@@ -4361,18 +4428,18 @@ class CampusHub:
         for z in list(room.zombies):
             if z.get("dead") or z.get("hidden"):
                 continue
-            if not self._in_sword_cone(pos, fx, fz, z["x"], z["y"] + 0.7, z["z"]):
+            if not self._in_sword_cone(pos, fx, fz, z["x"], z["y"] + 0.7, z["z"], heavy=heavy):
                 continue
             hit_count += 1
             before = z["hp"]
-            await self._apply_zombie_damage_locked(room, z, SWORD_DAMAGE_ZOMBIE, player.name)
+            await self._apply_zombie_damage_locked(room, z, SWORD_DAMAGE_ZOMBIE * (2 if heavy else 1), player.name)
             contacts.append([z["id"], before - z["hp"], z["hp"]])
             # 近身命中打断普通追击，保持下剑可及。重型、蓄力、腾空和冲刺有霸体。
             now = time.monotonic()
             if (z.get("dead") or z.get("type") == "tank" or z.get("leap_phase")
                     or z.get("dash_until", 0) > now or z.get("_stagger_ready", 0) > now):
                 continue
-            z["_stagger_until"] = now + 0.15
+            z["_stagger_until"] = now + (0.32 if heavy else 0.15)
             z["_stagger_ready"] = now + 0.72
             dx, dz = z["x"] - pos[0], z["z"] - pos[2]
             dist = math.hypot(dx, dz)
@@ -4386,10 +4453,10 @@ class CampusHub:
             for n in list(self.npcs):
                 if n.get("dead"):
                     continue
-                if not self._in_sword_cone(pos, fx, fz, n["x"], n["y"] + 0.8, n["z"]):
+                if not self._in_sword_cone(pos, fx, fz, n["x"], n["y"] + 0.8, n["z"], heavy=heavy):
                     continue
                 hit_count += 1
-                await self._apply_npc_damage_locked(n, SWORD_DAMAGE_NPC, player.name)
+                await self._apply_npc_damage_locked(n, SWORD_DAMAGE_NPC * (2 if heavy else 1), player.name)
         # 其他玩家（同队豁免）
         for target in self._joined_players(self, rid):
             if target is player or target.hp <= 0:
@@ -4397,13 +4464,13 @@ class CampusHub:
             tpos = target.position()
             if tpos is None:
                 continue
-            if not self._in_sword_cone(pos, fx, fz, tpos[0], tpos[1] + 0.8, tpos[2], 0.35):
+            if not self._in_sword_cone(pos, fx, fz, tpos[0], tpos[1] + 0.8, tpos[2], 0.35, heavy=heavy):
                 continue
             if player.team_id and target.team_id == player.team_id:
                 continue
             hit_count += 1
             payload = compact_json([
-                "sword_hit", player.id, player.name, target.id, target.name, SWORD_DAMAGE_PLAYER,
+                "sword_hit", player.id, player.name, target.id, target.name, SWORD_DAMAGE_PLAYER * 3 // 2 if heavy else SWORD_DAMAGE_PLAYER,
             ])
             for q in self._joined_players(self, rid):
                 await self._send_text(q.ws, payload)
@@ -4412,6 +4479,65 @@ class CampusHub:
         if hit_count:
             log("sword %s hit %s target(s) in room %s", player.name, hit_count, rid)
             await self._send_text(player.ws, compact_json(["sword_fx", "hit", hit_count, contacts, strike]))
+
+    @staticmethod
+    def _step_wave(entity: dict[str, Any], now: float) -> bool:
+        motion = entity.get("_wave")
+        if not motion:
+            return False
+        start, x, z, dx, dz = motion
+        t = min(1.0, (now - start) / 0.30)
+        if t >= 1:
+            del entity["_wave"]
+        if now - start > 0.65:  # 房间冻结或实体已经重生
+            return False
+        ease = t * (2 - t)
+        entity["x"], entity["z"] = x + dx * ease, z + dz * ease
+        entity["cur_speed"] = 0.0
+        return True
+
+    async def _wave_push(self, caster: Player, room: Room, origin: list[float], yaw: float) -> None:
+        """起手后按出招点结算一次。击退不触发爆炸伤害。"""
+        await asyncio.sleep(0.22)
+        fx, fz = math.sin(yaw), math.cos(yaw)
+
+        def impulse(x: float, y: float, z: float, power: float):
+            dx, dz = x - origin[0], z - origin[2]
+            dist = math.hypot(dx, dz)
+            if (not 0.01 < dist <= WAVE_RANGE_M or abs(y - origin[1]) > 2.2
+                    or dx * fx + dz * fz < dist * WAVE_COS):
+                return None
+            if _nav_line_walkable(origin[0], origin[2], x, z) < dist - 0.001:
+                return None
+            ux, uz = dx / dist, dz / dist
+            length = power * (1 - 0.4 * dist / WAVE_RANGE_M)
+            push = _nav_line_walkable(x, z, x + ux * length, z + uz * length)
+            return (ux, uz, push) if push > 0.05 else None
+
+        async with self.lock:
+            if not caster.joined or self._room_of(caster) is not room or caster.hp <= 0:
+                return
+            now = time.monotonic()
+            for mob in room.zombies + room.npcs:
+                if mob.get("dead") or mob.get("hidden") or mob.get("leap_phase") == "leap":
+                    continue
+                hit = impulse(mob["x"], mob["y"], mob["z"], 1.25 if mob.get("type") == "tank" else 3.6)
+                if not hit:
+                    continue
+                dx, dz, length = hit
+                mob["_wave"] = (now, mob["x"], mob["z"], dx * length, dz * length)
+                mob["dash_until"] = 0
+                mob["leap_phase"] = ""
+            for other in self._joined_players(self, room.id):
+                if (other is caster or other.hp <= 0 or other.car_mode
+                        or (caster.team_id and other.team_id == caster.team_id)
+                        or now - other.last_knockback < BLAST_KNOCKBACK_COOLDOWN_S):
+                    continue
+                pos = other.position()
+                hit = impulse(*pos, 2.4) if pos else None
+                if hit:
+                    other.last_knockback = now
+                    await self._send_text(other.ws, compact_json(["wave_push", *hit, 0.34]))
 
     async def _explode_later(self, thrower_id: int, target: list[float], duration: float) -> None:
         """鞭炮飞行结束后在爆炸点触发范围击退，向受影响玩家发送 knockback（不影响投掷者自己）。"""

@@ -41,6 +41,8 @@
   let suppressClickUntil = 0;
   let blockContextUntil = 0;
   let aim = null;
+  let wheelAim = false;
+  let previousHand = "sword";
   const WEAPON_STORAGE_KEY = "zhyz.weapon.v1";
   function loadSavedWeapon() {
     try {
@@ -660,7 +662,7 @@
     const horizontal = Math.max(0.2, Math.hypot(target[0] - player.position[0], target[2] - player.position[2]));
     const ux = (target[0] - player.position[0]) / horizontal;
     const uz = (target[2] - player.position[2]) / horizontal;
-    const start = [
+    const start = window.__campusHands?.throwOrigin() || [
       player.position[0] + ux * 0.45,
       player.position[1] + 1.08,
       player.position[2] + uz * 0.45,
@@ -963,6 +965,18 @@
       ctx.arc(head.x, head.y, 3.6, 0, TAU);
       ctx.fill();
       ctx.restore();
+    }
+    if (head) {
+      // 飞行中的红纸筒和手持模型使用同一张纹样，远处只保留火星。
+      const paper = window.__campusHands?.paper();
+      if (paper) {
+        const size = clamp(27 - t * 12, 9, 27);
+        ctx.save();
+        ctx.translate(head.x, head.y);
+        ctx.rotate(t * 12 + 0.8);
+        ctx.drawImage(paper, 0, 0, 128, 256, -size * .21, -size / 2, size * .42, size);
+        ctx.restore();
+      }
     }
     // A short, bright tail immediately behind the projectile.
     const points = [];
@@ -1683,6 +1697,8 @@
     currentWeapon = kind;
     saveWeaponChoice();
     const water = kind === "water";
+    previousHand = window.__campusHands?.weapon || "sword";
+    window.__campusHands?.select(water ? "empty" : "firecracker");
     aim = {
       kind: water ? "water" : "firecracker",
       pointerX: viewW / 2,
@@ -1707,6 +1723,7 @@
     pendingThrow = false;
     stopSpraying();
     aim = null;
+    window.__campusHands?.select(previousHand);
     document.body.classList.remove("fc-aiming");
     document.body.classList.remove("fc-water-aiming");
     document.getElementById("fc-aimbar")?.classList.remove("show");
@@ -2190,6 +2207,7 @@
   }
 
   function sendThrow(spec) {
+    window.__campusHands?.onThrow();
     const sent = sendWsEvent(["throw", spec.start, spec.target, spec.duration]);
     if (!sent) {
       localThrowFallback(spec, "单机投掷：服务器未连接，其他玩家暂时看不到");
@@ -2402,6 +2420,13 @@
 
     ctx.clearRect(0, 0, viewW, viewH);
     if (aim) drawAim(now);
+    else if (wheelAim) {
+      const spec = computeThrowSpec(viewW / 2, viewH / 2);
+      if (spec) {
+        drawTrajectory(spec, 0.86, {width:2, dash:[7,6], glow:3});
+        drawLandingMarker(spec, now, "firecracker");
+      }
+    }
     drawSprays(now);
     drawThrows(now);
     paintSmoke();
@@ -2411,7 +2436,7 @@
     paintConfetti(dt);
     paintCallouts(dt);
 
-    if (aim || throws.length || sprays.size || localSpray || sparks.length || confetti.length || flashes.length ||
+    if (aim || wheelAim || throws.length || sprays.size || localSpray || sparks.length || confetti.length || flashes.length ||
         rings.length || smoke.length || callouts.length) {
       rafId = requestAnimationFrame(step);
     } else {
@@ -2434,6 +2459,21 @@
     currentWeapon: () => currentWeapon,
     currentAim: () => (aim ? { ...aim, spec: aim.spec ? { ...aim.spec } : null } : null),
     throwNow: commitThrow,
+    setWheelAim(on) {
+      wheelAim = on;
+      if (on) ensureAnimation();
+    },
+    throwHeld() {
+      if (aim || window.__campusDead || window.__campusHands?.weapon !== "firecracker") return;
+      if (Date.now() < cooldownUntil) {
+        showBanner("鞭炮装填中");
+        return;
+      }
+      const spec = computeThrowSpec(viewW / 2, viewH / 2);
+      if (!spec) return;
+      startCooldown(THROW_INTERVAL_MS);
+      sendThrow(spec);
+    },
     hasListenerSocket: () => funSocket?.readyState === WebSocket.OPEN,
     modelMetrics: activeModelMetrics,
     // For tests: use with a real __campusWorld on the page if desired.

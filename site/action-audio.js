@@ -24,9 +24,8 @@
   // 一个单声道文件，按秒切分。加载时解码一次，播放只创建轻量的源节点。
   const clips = {
     flight: [0, 1.18, 0.52],
-    cut0: [1.18, 0.36, 0.52],
-    cut1: [1.54, 0.40, 0.54],
-    cut2: [1.94, 0.46, 0.59],
+    // 三剑共用短破风段，避开持续的有调尾音。
+    cut: [1.54, 0.19, 0.54],
     hit: [2.40, 0.34, 0.76],
   };
   let buffer = null;
@@ -71,15 +70,18 @@
       source.buffer = buffer;
       const gain = ctx.createGain();
       gain.gain.value = level;
+      if (name === "cut") {
+        gain.gain.setValueAtTime(level, at + 0.125);
+        gain.gain.linearRampToValueAtTime(0, at + duration);
+      }
       source.connect(gain).connect(ctx.destination);
-      const channel = name.startsWith("cut") ? "cut" : name;
-      const previous = active.get(channel);
+      const previous = active.get(name);
       if (previous) previous.stop(at);
-      active.set(channel, source);
+      active.set(name, source);
       source.onended = () => {
         source.disconnect();
         gain.disconnect();
-        if (active.get(channel) === source) active.delete(channel);
+        if (active.get(name) === source) active.delete(name);
       };
       source.start(at, offset, duration);
     } catch {}

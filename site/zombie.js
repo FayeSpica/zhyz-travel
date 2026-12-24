@@ -429,11 +429,11 @@
   // 只在出剑时遍历已渲染的姜诗。先按距离与夹角筛选，再对更优候选做视线检测。
   const assistRange = 3 + 0.45; // 与服务端剑长 + 姜诗碰撞半径一致
   const frontLimit = Math.cos(78 * Math.PI / 180);
-  window.__campusSwordTarget = function (root, previousId) {
+  window.__campusSwordTarget = function (root, previousId, yaw = root.rotation.y) {
     const world = window.__campusWorld;
     if (currentMode !== "jiangshi" || !world?.clearStrikePath || !world.isWalking() || world.firstPerson ||
         world.isCarMode?.() || !root.visible) return null;
-    const p = root.position, yaw = root.rotation.y;
+    const p = root.position;
     const fx = Math.sin(yaw), fz = Math.cos(yaw);
     let best = null, bestScore = Infinity;
     for (const [id, mob] of mobs) {
@@ -809,39 +809,42 @@
     }
 
     /* 桌面端上方两排分别放校园工具和战斗工具，底部给组队、性能留独立位置。 */
-    body.mode-jiangshi.walking:not(.touchMode) :is(#walkHeader,#walkExit,#campusLive,#walkPanel){scale:1}
-    body.mode-jiangshi.walking:not(.touchMode) :is(#walkHeader,#walkExit){
+    body.walking:not(.touchMode) :is(#walkHeader,#walkExit,#campusLive,#walkPanel){scale:1}
+    body.walking:not(.touchMode) :is(#walkHeader,#walkExit){
       top:12px;height:46px;padding:4px 8px;gap:5px;width:auto
     }
-    body.mode-jiangshi.walking:not(.touchMode) #walkHeader{left:14px;max-width:39vw}
-    body.mode-jiangshi.walking:not(.touchMode) :is(.wHelp,.wMark,#walkHeader small){display:none}
-    body.mode-jiangshi.walking:not(.touchMode) #stairPick{max-width:20vw;font-size:13px;margin:0}
-    body.mode-jiangshi.walking:not(.touchMode) #wNow strong{font-size:13px}
-    body.mode-jiangshi.walking:not(.touchMode) #walkState{max-width:14vw}
-    body.mode-jiangshi.walking:not(.touchMode) #walkExit{left:auto;right:14px}
-    body.mode-jiangshi.walking:not(.touchMode) #walkExit :is(button,select){padding:6px 9px;font-size:13px}
-    body.mode-jiangshi.walking:not(.touchMode) #campusLive{left:14px;top:70px}
-    body.mode-jiangshi.walking:not(.touchMode) #campusLive .bar{max-width:calc(100vw - 232px)}
-    body.mode-jiangshi.walking:not(.touchMode) #tourBox.map-only:not(.map-expanded){top:120px!important;right:14px!important}
-    body.mode-jiangshi.walking:not(.touchMode) #tourBox.map-only:not(.map-expanded) #tourMap{width:min(190px,24vh,16vw)!important}
-    body.mode-jiangshi.walking:not(.touchMode) #team-fab{left:14px;bottom:48px;padding:8px 15px;z-index:4}
-    body.mode-jiangshi.walking:not(.touchMode) #meter{left:14px;top:auto;bottom:8px}
-    body.mode-jiangshi.walking:not(.touchMode) #downloadAssets{left:104px;bottom:9px}
-    body.mode-jiangshi.walking:not(.touchMode) #walkPanel{
+    body.walking:not(.touchMode) #walkHeader{left:14px;max-width:39vw}
+    body.walking:not(.touchMode) :is(.wHelp,.wMark,#walkHeader small){display:none}
+    body.walking:not(.touchMode) #stairPick{max-width:20vw;font-size:13px;margin:0}
+    body.walking:not(.touchMode) #wNow strong{font-size:13px}
+    body.walking:not(.touchMode) #walkState{max-width:14vw}
+    body.walking:not(.touchMode) #walkExit{left:auto;right:14px}
+    body.walking:not(.touchMode) #walkExit :is(button,select){padding:6px 9px;font-size:13px}
+    body.walking:not(.touchMode) #campusLive{left:14px;top:70px}
+    body.walking:not(.touchMode) #campusLive .bar{max-width:calc(100vw - 28px);overflow-x:auto;scrollbar-width:none;white-space:nowrap}
+    body.walking.mode-jiangshi:not(.touchMode) #campusLive .bar{max-width:calc(100vw - 232px)}
+    body.walking:not(.touchMode) #campusLive .bar button{flex-shrink:0}
+    body.walking:not(.touchMode) #walkPanel #characterActions{flex-wrap:wrap;justify-content:center}
+    body.walking:not(.touchMode) #tourBox.map-only:not(.map-expanded){top:120px!important;right:14px!important}
+    body.walking:not(.touchMode) #tourBox.map-only:not(.map-expanded) #tourMap{width:min(190px,24vh,16vw)!important}
+    body.walking:not(.touchMode) #team-fab{left:14px;bottom:48px;padding:8px 15px;z-index:4}
+    body.walking:not(.touchMode) #meter{left:14px;top:auto;bottom:8px}
+    body.walking:not(.touchMode) #downloadAssets{left:104px;bottom:9px}
+    body.walking:not(.touchMode) #walkPanel{
       left:50%!important;max-width:calc(100vw - 290px);bottom:44px;padding:6px;flex-flow:row wrap;justify-content:center
     }
-    body.mode-jiangshi.walking:not(.touchMode):has(#tourBox.map-only) #walkPanel{display:flex}
-    body.mode-jiangshi.walking:not(.touchMode) #characterActions{position:static}
-    body.mode-jiangshi.walking:not(.touchMode) #campus-hp{top:146px!important;left:50%!important}
+    body.walking:not(.touchMode):has(#tourBox.map-only) #walkPanel{display:flex}
+    body.walking:not(.touchMode) #characterActions{position:static}
+    body.walking:not(.touchMode) #campus-hp{top:146px!important;left:50%!important}
   }
   @media (orientation:landscape) and (max-width:960px){
-    body.mode-jiangshi.walking:not(.touchMode):has(#liveCard:not([hidden])) #campus-hp{left:calc(50% + 100px)!important}
+    body.walking:not(.touchMode):has(#liveCard:not([hidden])) #campus-hp{left:calc(50% + 100px)!important}
   }
   @media (orientation:landscape) and (max-width:900px){
-    body.mode-jiangshi.walking:not(.touchMode) #campusLive .bar button{padding-inline:6px;gap:4px}
-    body.mode-jiangshi.walking:not(.touchMode) #walkExit :is(button,select){padding-inline:5px;font-size:12px}
-    body.mode-jiangshi.walking:not(.touchMode) #warp{max-width:90px}
-    body.mode-jiangshi.walking:not(.touchMode) #credit{font-size:10px}
+    body.walking:not(.touchMode) #campusLive .bar button{padding-inline:6px;gap:4px}
+    body.walking:not(.touchMode) #walkExit :is(button,select){padding-inline:5px;font-size:12px}
+    body.walking:not(.touchMode) #warp{max-width:90px}
+    body.walking:not(.touchMode) #credit{font-size:10px}
   }
   @media (orientation:landscape) and (max-width:800px){
     body.touchMode.mode-jiangshi #campus-hp{
@@ -864,7 +867,7 @@
     body.touchMode.mode-jiangshi #jsHud svg{display:none}
   }
   @media (orientation:landscape) and (min-width:1260px){
-    body.mode-jiangshi.walking:not(.touchMode) #campus-hp{top:50px!important;left:calc(50% - 76px)!important}
+    body.walking:not(.touchMode) #campus-hp{top:50px!important;left:calc(50% - 76px)!important}
   }
   #jiangshi{padding:2px 0}
   #jiangshi .js-tab-title{font-weight:800;font-size:15px;color:#173e42;margin:2px 0 8px}

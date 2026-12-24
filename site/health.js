@@ -342,6 +342,8 @@
   function enterDeath(attackerName) {
     dead = true;
     window.__campusDead = true;
+    window.__campusHands?.cancel();
+    window.__campusDesktop?.release();
     try {
       const ownName = document.getElementById("liveName")?.textContent?.trim() || "";
       if (attackerName && typeof attackerName === "string" && attackerName !== ownName) {
