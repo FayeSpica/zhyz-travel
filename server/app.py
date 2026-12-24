@@ -3474,6 +3474,18 @@ class CampusHub:
             return
         command = data[0]
 
+        # 姜诗模式只保留 鞭炮(throw) / 未名气体(gas) / 挥剑(sword)：水枪/篮球/火箭/冰盾/激光直接拒绝
+        if command in ("spray", "basketball", "rocket", "shield", "laser"):
+            room_early = self._room_of(player)
+            if player.joined and room_early.mode_id == "jiangshi":
+                err_name = {
+                    "spray": "", "basketball": "basketball_error",
+                    "rocket": "rocket_error", "shield": "shield_error", "laser": "laser_error",
+                }[command]
+                if err_name:
+                    await self._send_text(player.ws, compact_json([err_name, "disabled"]))
+                return
+
         if command == "ping":
             if len(data) < 2:
                 return

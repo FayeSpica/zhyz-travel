@@ -701,7 +701,13 @@
   #jiangshi .js-tab-row span:last-child{color:#7c3aed;font-weight:700}
   #jiangshi .js-tab-empty{font-size:12px;color:#7a9a9f}
   #jsTabBtn{display:inline-flex;align-items:center}
-  #jsTabBtn[hidden]{display:none!important}`;
+  #jsTabBtn[hidden]{display:none!important}
+  /* 姜诗模式只保留 鞭炮、未名气体、挥剑：其余道具按钮隐藏（手机 dock / 桌面栏 / 工具菜单） */
+  body.mode-jiangshi :is(#firecracker-water-touch,#firecracker-water-live,#firecracker-water-tools,
+    #rocket-touch,#rocket-live,#rocket-tools,
+    #basketball-touch,#basketball-live,#basketball-tools,
+    #ice-shield-touch,#ice-shield-live,#ice-shield-tools,
+    #laser-touch,#laser-live,#laser-tools){display:none!important}`;
 
   function ensureHud() {
     if (document.getElementById("jsHud")) return;
@@ -714,7 +720,7 @@
     el.innerHTML =
       '<div class="js-title">🧟 姜诗模式</div>' +
       '<div class="js-line"><span>剩余姜诗 <b id="jsAlive">0</b></span><span>我击败 <b id="jsMyKills">0</b></span></div>' +
-      '<div class="js-tip">鞭炮 / 篮球 / 火箭可击败姜诗得积分，冰盾可减伤</div>' +
+      '<div class="js-tip">鞭炮 / 未名气体 / 挥剑可击败姜诗得积分</div>' +
       '<div class="js-board" id="jsBoard"></div>';
     document.body.appendChild(el);
   }
@@ -817,7 +823,7 @@
     pane.innerHTML =
       '<div class="js-tab-title">🧟 姜诗模式</div>' +
       '<div class="js-tab-line"><span>剩余姜诗 <b id="jsTabAlive">0</b></span><span>我击败 <b id="jsTabMyKills">0</b></span></div>' +
-      '<div class="js-tab-tip">鞭炮 / 篮球 / 火箭 / 未名气体可击败姜诗得积分，冰盾可减伤；随机金币在姜诗模式中不刷新。</div>' +
+      '<div class="js-tab-tip">鞭炮 / 未名气体 / 挥剑可击败姜诗得积分；随机金币在姜诗模式中不刷新。</div>' +
       '<div class="js-tab-board" id="jsTabBoard"></div>';
     card.appendChild(pane);
     btn.addEventListener("click", () => {

@@ -58,6 +58,21 @@
 
   let gesture = null;
   let longPressTimer = 0;
+  let pendingTap = null;
+
+  function dispatchTapClick(btn) {
+    try {
+      btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+    } catch (err) {}
+  }
+
+  function onDockClickCapture(e) {
+    // 真实原生 click 先到：说明已经由浏览器触发按钮 click 逻辑，取消兜底的合成 click
+    if (pendingTap && !pendingTap.done) {
+      pendingTap.done = true;
+      window.clearTimeout(pendingTap.timer);
+    }
+  }
 
   function clampPos(x, y, dock) {
     const rect = dock.getBoundingClientRect();
@@ -164,12 +179,16 @@
     }
     if (g.canceled) return;
     if (performance.now() - g.startT < LONG_PRESS_MS + 60) {
-      // 短按：补发一次 click，交给各道具按钮自己的 click 逻辑激活（避免 pointerdown 被拦截后失效）
-      try {
-        g.button.dispatchEvent(new MouseEvent("click", {
-          bubbles: true, cancelable: true, view: window,
-        }));
-      } catch (err) {}
+      // 短按：pointerdown 已被拦截，需要保证按钮 click 逻辑恰好触发一次。
+      // 先等浏览器原生 click（若 preventDefault 未阻止）；60ms 内没来再补发合成 click。
+      const btn = g.button;
+      pendingTap = { button: btn, done: false, timer: 0 };
+      pendingTap.timer = window.setTimeout(() => {
+        if (pendingTap && !pendingTap.done) {
+          pendingTap.done = true;
+          dispatchTapClick(btn);
+        }
+      }, 60);
     }
   }
 
@@ -186,6 +205,7 @@
     if (!dock || dock.__propBound) return;
     dock.__propBound = true;
     dock.addEventListener("pointerdown", onDockPointerDown, true);
+    dock.addEventListener("click", onDockClickCapture, true);
     dock.addEventListener("contextmenu", (e) => e.preventDefault());
     if (customPos) applyCustomPos(dock);
   }
@@ -213,6 +233,11 @@
   #touchPropsMenu input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:#0d8a7c;flex:none}
   #touchPropsMenu .tp-tip{margin-top:8px;font-size:11px;line-height:1.5;color:#5b7a80}
   #touchPropsMenu .tp-reset{width:100%;margin-top:8px;padding:7px 10px;border-radius:8px;border:1px solid #c8dcd9;background:#fff;color:#0d6a61;font-size:12px;font-weight:600;cursor:pointer}
+  body.mode-jiangshi #touchPropsMenu label[data-row="water"],
+  body.mode-jiangshi #touchPropsMenu label[data-row="rocket"],
+  body.mode-jiangshi #touchPropsMenu label[data-row="basketball"],
+  body.mode-jiangshi #touchPropsMenu label[data-row="shield"],
+  body.mode-jiangshi #touchPropsMenu label[data-row="laser"]{display:none!important}
   `;
 
   function ensureStyle() {
@@ -231,7 +256,7 @@
     details.id = "touchPropsMenu";
     let inner = "<summary>🎒 道具显示</summary><div class=\"tp-list\">";
     for (const p of PROPS) {
-      inner += '<label><input type="checkbox" data-prop="' + p.key + '"' +
+      inner += '<label data-row="' + p.key + '"><input type="checkbox" data-prop="' + p.key + '"' +
         (hidden[p.key] ? "" : " checked") + '><span>' + p.label + "</span></label>";
     }
     inner += '</div><div class="tp-tip">勾选显示 / 取消隐藏对应道具按钮；长按道具栏可拖动整排按钮位置</div>' +

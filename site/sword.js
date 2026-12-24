@@ -12,6 +12,9 @@
   const COMBO_RESET_MS = 900;
   const FLIP_MS = 430;
   const FLIP_CENTER_H = 0.56; // 角色本地坐标系中的身体中心高度
+  const FLIP_LEG_TARGETS = {  // 翻滚时收腿（大腿向胸腹抬起、小腿折叠、脚尖勾起）
+    hip: -1.72, knee: 2.25, ankle: 0.55,
+  };
 
   let net = null;
   let lastAttackAt = 0;
@@ -364,6 +367,46 @@
     return { twist: twist, lunge: lunge };
   }
 
+  // 收集角色腿部骨骼（用于翻滚收腿），并记录原始旋转
+  function collectFlipLegs(root) {
+    const bones = [];
+    if (!root || !root.getObjectByName) return bones;
+    for (const [name, kind] of [
+      ["HipR", "hip"], ["HipL", "hip"],
+      ["KneeR", "knee"], ["KneeL", "knee"],
+      ["AnkleR", "ankle"], ["AnkleL", "ankle"],
+    ]) {
+      let b = null;
+      try { b = root.getObjectByName(name); } catch (e) {}
+      if (b && b.rotation) {
+        bones.push({ bone: b, kind: kind, ox: b.rotation.x, oz: b.rotation.z });
+      }
+    }
+    return bones;
+  }
+
+  function applyFlipTuck(flipObj, tuck) {
+    if (!flipObj.legs) return;
+    for (const L of flipObj.legs) {
+      const target = FLIP_LEG_TARGETS[L.kind];
+      if (typeof target === "number") {
+        L.bone.rotation.x = L.ox + (target - L.ox) * tuck;
+      }
+      if (L.kind === "hip") {
+        L.bone.rotation.z = L.oz * (1 - tuck * 0.6);
+      }
+    }
+  }
+
+  function restoreFlipLegs(flipObj) {
+    if (!flipObj || !flipObj.legs) return;
+    for (const L of flipObj.legs) {
+      L.bone.rotation.x = L.ox;
+      L.bone.rotation.z = L.oz;
+    }
+    flipObj.legs = null;
+  }
+
   // ────────── 角色身体动作：前空翻 + 挥剑拧身 ──────────
   function updateBodyMotion(now, swingInfo) {
     const root = ownRoot();
@@ -373,6 +416,7 @@
     if (flip) {
       const p = (now - flip.start) / flip.dur;
       if (p >= 1) {
+        restoreFlipLegs(flip);
         flip = null;
       } else {
         const ease = p * p * (3 - 2 * p);
@@ -380,6 +424,13 @@
         rotX = ang;
         posY = FLIP_CENTER_H * (1 - Math.cos(ang));
         posZ = -FLIP_CENTER_H * Math.sin(ang);
+        // 收腿：起跳后快速收起，落地前展开
+        let tuck = 1;
+        if (p < 0.16) tuck = p / 0.16;
+        else if (p > 0.8) tuck = Math.max(0, (1 - p) / 0.2);
+        tuck = tuck * tuck * (3 - 2 * tuck);
+        flip.currentTuck = tuck;
+        applyFlipTuck(flip, tuck);
         if (now - (flip.lastTrail || 0) > 55) {
           flip.lastTrail = now;
           spawnSpeedLine();
@@ -643,13 +694,18 @@
     if (window.__campusRequestRender) window.__campusRequestRender();
   }
 
+  // 主程序每帧角色 pose 之后立即收腿，避免被走路/跳跃姿态覆盖
+  window.__campusAfterActorPose = function () {
+    if (flip && flip.legs) applyFlipTuck(flip, flip.currentTuck || 0);
+  };
+
   // ────────── 二段跳：轻功前空翻 ──────────
   window.__campusOnDoubleJump = function (dx, dz) {
     const mag = Math.hypot(Number(dx) || 0, Number(dz) || 0);
     if (mag < 0.25) return; // 只有移动/奔跑中的二段跳才翻
     const now = performance.now();
     if (flip && now - flip.start < 280) return;
-    flip = { start: now, dur: FLIP_MS, lastTrail: 0 };
+    flip = { start: now, dur: FLIP_MS, lastTrail: 0, legs: collectFlipLegs(ownRoot()) };
     playWhoosh(1.45);
     try { spawnSpeedLine(); } catch (e) {}
   };
