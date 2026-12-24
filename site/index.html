@@ -832,7 +832,12 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <div id="roomOrientation" hidden>守护高三楼仅支持电脑横屏，请将窗口调整为横向。</div>
 <div id="modeSelectModal" role="dialog" aria-modal="true" aria-labelledby="modeTitle" hidden>
   <div class="mode-card">
-    <header><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></header>
+    <header>
+      <div class="mode-heading"><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></div>
+      <button type="button" id="supportOpen" aria-haspopup="dialog" aria-controls="supportDialog" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21C9 18.8 2 13.8 2 8.5A5.5 5.5 0 0 1 12 5a5.5 5.5 0 0 1 10 3.5c0 5.3-7 10.3-10 12.5Z"/></svg>打赏
+      </button>
+    </header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
       <span>2126 年，守住三拱内院。B 购买装备，右键精瞄，G 开始倒计时或跳过。瞄准工事可升级、移动和拆除，双按 Esc 打开菜单。</span>
@@ -869,7 +874,12 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #modeSelectModal .mode-card{width:min(94vw,480px);max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:10px;background:#fbfdfc;color:#1c3a42;border-radius:16px;padding:20px 22px;box-shadow:0 20px 70px rgba(0,0,0,.5);box-sizing:border-box}
 #modeSelectModal h2{margin:0;font-size:20px;letter-spacing:1px;color:#0b4f5e}
 #modeSelectModal header{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.mode-heading{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px}
 #modeVersion{font:600 12px/1.5 system-ui;color:#396661;font-variant-numeric:tabular-nums}
+#supportOpen{display:inline-flex;align-items:center;gap:5px;border-radius:18px;padding:7px 13px;flex:none;
+ background:#fff0ef;color:#a73348;border:1px solid #f8d4d4;font-size:13px;font-weight:700}
+#supportOpen svg{color:#e65568}
+#supportOpen:hover{background:#ffdfdf}
 #modeSelectModal .mode-news{display:flex;align-items:baseline;gap:10px;padding:10px 12px;border-radius:10px;background:#f0ecfa;color:#50416a;font-size:12px;line-height:1.6}
 #modeSelectModal .mode-news b{white-space:nowrap;color:#7140be}
 #modeSelectModal .mode-card>*{flex-shrink:0}
@@ -929,4 +939,80 @@ body.mode-defense #campusLive #look .bottom{display:none}
  #modeSelectModal .mode-new-tag{display:none}
 }
 </style>
+<dialog id="supportDialog" aria-labelledby="supportTitle" aria-describedby="supportText">
+  <div class="support-layout">
+    <button type="button" id="supportClose" aria-label="关闭打赏" autofocus>×</button>
+    <div class="support-copy">
+      <h2 id="supportTitle">请我买点 Token</h2>
+      <p id="supportText">觉得好玩的话，欢迎随心打赏。<br>谢谢你支持我继续开发这款游戏！</p>
+    </div>
+    <div class="support-code">
+      <img id="supportImage" alt="微信打赏收款码" width="1114" height="1517" hidden>
+      <span id="supportStatus" role="status">正在加载收款码…</span>
+    </div>
+    <div class="support-actions" hidden>
+      <a id="supportSave" download="校园打赏-微信收款码.jpg">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>保存收款码
+      </a>
+      <p>手机上也可以长按图片保存</p>
+    </div>
+  </div>
+</dialog>
+<style>
+#supportDialog{padding:0;border:none;border-radius:20px;width:min(350px,94vw);max-height:94vh;max-height:94dvh;
+ background:#fbfdfc;color:#194649;box-shadow:0 20px 70px #00161e66;text-align:center;overscroll-behavior:contain}
+#supportDialog::backdrop{background:#051f2eb3}
+#supportOpen:focus-visible,#supportDialog :focus-visible{outline:2px solid #00796c;outline-offset:2px}
+#supportDialog [hidden]{display:none!important}
+.support-layout{position:relative;display:grid;justify-items:center;align-items:center;gap:14px;padding:24px 18px 18px}
+#supportClose{position:absolute;right:6px;top:6px;border-radius:50%;width:38px;height:38px;padding:0;color:#456568;font-size:24px}
+#supportTitle{margin:0 0 6px;font-size:20px;line-height:1.4}
+#supportDialog p{margin:0;font-size:14px;line-height:1.6;color:#4a686c}
+.support-code,.support-actions{width:min(100%,276px)}
+.support-code{display:grid;place-items:center;min-height:100px}
+#supportImage{width:auto;height:auto;max-width:100%;max-height:54vh;max-height:54dvh;border-radius:12px;
+ -webkit-touch-callout:default;-webkit-user-select:auto;user-select:auto;touch-action:auto}
+#supportSave{display:flex;align-items:center;justify-content:center;gap:7px;border-radius:10px;background:#00685e;
+ color:white;padding:12px;font-weight:700;font-size:15px}
+#supportSave:hover{background:#0a7f72}
+#supportDialog .support-actions p{margin-top:7px;font-size:12px}
+@media(min-width:540px) and (max-height:560px){
+ #supportDialog{width:min(560px,94vw)}
+ .support-layout{grid-template-columns:44% 1fr;gap:12px 18px;padding:14px}
+ .support-code{grid-area:1/1/3/2}
+ #supportImage{max-height:82vh;max-height:82dvh}
+ .support-copy{align-self:end;padding-top:24px}
+ .support-actions{align-self:start}
+}
+</style>
+<script>
+(() => {
+  const src = window.__DEPLOY_CONFIG__?.supportImage;
+  if (!src) return;
+  const open = document.getElementById("supportOpen");
+  const dialog = document.getElementById("supportDialog");
+  const image = document.getElementById("supportImage");
+  const status = document.getElementById("supportStatus");
+  const actions = dialog.querySelector(".support-actions");
+  open.hidden = false;
+  open.onclick = () => {
+    dialog.showModal();
+    if (!image.hasAttribute("src")) {
+      status.textContent = "正在加载收款码…";
+      image.src = src;
+    }
+  };
+  image.onload = () => {
+    status.hidden = true;
+    image.hidden = actions.hidden = false;
+    document.getElementById("supportSave").href = src;
+  };
+  image.onerror = () => {
+    image.removeAttribute("src");
+    status.textContent = "收款码加载失败，请关闭后重试。";
+  };
+  document.getElementById("supportClose").onclick = () => dialog.close();
+  dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+})();
+</script>
 </body></html>
