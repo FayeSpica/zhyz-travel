@@ -10,27 +10,32 @@
     <strong></strong><small></small>
     <span><kbd data-code="KeyE">E</kbd><b></b></span>
     <span><kbd data-code="KeyM">M</kbd>移动</span>
-    <span><kbd data-code="KeyX">X</kbd><b>拆除</b></span>`;
-  const [name, level, upgrade, , remove] = panel.children;
+    <span><kbd data-code="KeyX">X</kbd><b>拆除</b></span>
+    <div class="dfUpStats"></div>`;
+  const [name, level, upgrade, , remove, stats] = panel.children;
   const style = document.createElement("style");
   style.textContent = `
     #dfTowerFocus{
-      left:50%;top:calc(43% + 46px);transform:translateX(-50%);display:flex;align-items:center;
-      gap:13px;white-space:nowrap;padding:8px 14px;background:var(--dfPanel);border:1px solid #bbecff42;
-      border-left:3px solid var(--dfMint);border-radius:5px;box-shadow:0 4px 16px #02131d52;
+      left:50%;top:calc(43% + 46px);transform:translateX(-50%);display:grid;align-items:center;
+      grid-template-columns:repeat(5,auto);gap:6px 13px;white-space:nowrap;padding:8px 14px;background:var(--dfPanel);border:1px solid #bbecff42;
+      border-left:3px solid var(--grade);border-radius:5px;box-shadow:0 4px 16px #02131d52;
       pointer-events:none;font-variant-numeric:tabular-nums}
-    #dfTowerFocus strong{color:var(--dfMint);letter-spacing:.04em}
-    #dfTowerFocus small{margin-left:-7px;color:#ccdbe8;font:600 12px/1.6 system-ui;
+    #dfTowerFocus .dfUpStats{grid-column:1/-1;border-top:1px solid #bbecff24;padding-top:4px}
+    #dfTowerFocus strong{color:var(--grade);letter-spacing:.04em}
+    #dfTowerFocus small{margin-left:-7px;color:var(--grade);font:700 12px/1.6 system-ui;
       padding-right:11px;border-right:1px solid #bbecff42}
-    #dfTowerFocus span{display:flex;align-items:center;gap:5px}
+    #dfTowerFocus>span{display:flex;align-items:center;gap:5px}
     #dfTowerFocus b{font-weight:600}
     #dfTowerFocus kbd{box-sizing:border-box;background:#e4f7ff12;line-height:16px;color:var(--dfGold)}
     #dfTowerFocus .unavailable{color:#adbbc7}
     #dfTowerFocus .confirm{color:#ffac92}
     #dfTowerFocus .confirm kbd{color:#24130d;border-color:#ffccb4;background:#ffac92}
-    @media(max-height:560px),(max-width:900px){
-      #dfTowerFocus{top:calc(43% + 32px);font-size:12px;padding:5px 10px;gap:10px}
-      #dfTowerFocus:not([hidden])~#dfNotice{top:65%}
+    @media(max-height:560px),(max-width:990px){
+      #dfTowerFocus{top:calc(43% + 32px);font-size:12px;padding:5px 10px;gap:3px 10px}
+      #dfTowerFocus:not([hidden])~#dfNotice{top:calc(43% + 99px)}
+    }
+    @media(max-width:990px){
+      #df:has(#dfTowerFocus:not([hidden])) #dfIntel ul{display:none}
     }`;
   document.head.append(style);
   hud.insertBefore(panel, document.getElementById("dfNotice"));
@@ -94,7 +99,9 @@
   function paint() {
     const [,kind,tier] = target;
     name.textContent = window.__defenseStore.names[kind];
-    level.textContent = tier + " 级";
+    panel.dataset.tier = tier;
+    level.textContent = "Lv." + tier;
+    stats.innerHTML = window.__defenseStore.towerStats(config,kind,tier);
     const maxed = tier >= 3, poor = !state.unlimited && state.cash < cost();
     upgrade.classList.toggle("unavailable", maxed || poor);
     upgrade.firstElementChild.hidden = maxed || poor;

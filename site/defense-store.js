@@ -18,14 +18,19 @@
     ["多管火箭巢","同时打击 3 个目标","M9 7h26v20H9zM13 11v4h4v-4zM20 11v4h4v-4zM27 11v4h4v-4zM13 19v4h4v-4zM20 19v4h4v-4zM27 19v4h4v-4z"],
     ["地刺陷阱","贴地群伤 · 对空无效","M5 30 9 14l4 16 5-24 4 24 4-24 5 24 4-16 4 16z"]
   ];
-  const hints=["持续压制","近身散射","延迟爆破","","","中远程连射","高倍率精确射击","近身速射","电浆溅射","直线贯穿 4 个目标"];
+  const hints=["持续压制","近身散射","延迟爆破","近战重击","投掷爆破","中远程连射","高倍精瞄","近身速射","电浆溅射","直线贯穿"];
   const colors=["#ffda7a","#58f4dc","#ff7761","#7fc2ff","#ffda7a","#d5f77e","#c9a2ff","#ff7761","#ffda7a","#c9a2ff","#58f4dc","#d5f77e","#ffda7a","#ff7761","#d5f77e"];
   const shop=document.querySelector("#dfShop"),box=document.getElementById("dfStore");
   const css=document.createElement("style");
   css.textContent=`
-    #df #dfShop{width:min(966px,95vw);max-height:92dvh;padding:18px 24px 23px;
+    #df #dfShop{width:min(1000px,95vw);max-height:92dvh;padding:18px 24px 23px;
       background:linear-gradient(123deg,#182f40,#0c1b29 46%,#112333);box-shadow:0 30px 70px #00101ee0}
+    #df #dfShop[open],#dfStore{display:flex;flex-direction:column;min-height:0}
+    #dfShop header,#dfStore .dfTabs,#dfStore .slots{flex:none}
     #dfShop header strong{letter-spacing:3px;border-left:4px solid var(--dfMint);padding-left:11px}
+    #dfShop header strong,#dfShop header b{flex:none}
+    #dfShop .dfShopResult{margin-inline:16px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+      font:700 13px/1.8 system-ui;color:var(--dfMint)}
     #dfStore .dfTabs,#dfStore .slots{display:flex;gap:10px;align-items:center}
     #dfStore .dfTabs{margin:13px 0;border-bottom:1px solid #a5d7ef38}
     #dfStore .dfTabs button{color:#9ab5ca;border-bottom:2px solid transparent;font-size:14px}
@@ -34,70 +39,146 @@
     #dfStore .slots{color:#9bb2c2;margin-bottom:14px}
     #dfStore .slots button{color:#d4e6f0;border:1px solid #9ad3ff40;padding:5px 10px}
     #dfStore .slots button[aria-pressed=true]{border-color:var(--dfGold);color:var(--dfGold)}
-    #dfStore section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
-    #dfStore section.arms{grid-template-columns:repeat(4,minmax(0,1fr))}
+    #dfStore section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;
+      overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#678597 #0b1c28}
+    #dfStore section.arms{grid-template-columns:repeat(2,minmax(0,1fr))}
     #dfStore section button{display:grid;position:relative;grid-template-columns:52px 1fr;justify-items:start;text-align:left;
       gap:1px 10px;padding:12px;border-radius:5px;border:1px solid #b3d0df29;background:linear-gradient(110deg,#64869f24,#4775990b)}
     #dfStore section svg{grid-row:1/4;width:100%;height:46px;stroke:none;fill:currentColor}
-    #dfStore section .dfWeaponIcon{grid-row:auto;height:60px;color:#ecf7ff}
-    #dfStore section.arms button{grid-template-columns:1fr;gap:5px}
     #dfStore section button:hover,#dfStore section button:focus-visible{background:#5df6ec14;border-color:var(--dfMint)}
     #dfStore section strong{color:white;font-size:15px}
     #dfStore section small{color:#b6cddc;font-size:12px}
     #dfStore section em{font:600 12px/1.5 system-ui;color:var(--dfGold)}
-    #dfStore section .slotNo{position:absolute;top:6px;right:9px;color:var(--dfMint);font-size:11px}
-    #dfStore .dfBuilt{min-width:0;padding:10px;border-radius:7px;border:1px solid #b3d0df29;
-      display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr);gap:3px 10px;
+    #df [data-tier]{--grade:#acc9e2}
+    #df [data-tier="2"]{--grade:var(--dfMint)}
+    #df [data-tier="3"]{--grade:var(--dfGold)}
+    #dfStore article{min-width:0;padding:10px;border-radius:6px;border:1px solid #b3d0df29;
+      border-left:3px solid var(--grade);font-variant-numeric:tabular-nums;
       background:linear-gradient(110deg,#64869f24,#4775990b)}
+    #dfStore article[data-tier="2"]{background:linear-gradient(112deg,#238c7c35,#12343e65)}
+    #dfStore article[data-tier="3"]{background:linear-gradient(112deg,#ad782435,#57371012)}
+    #dfStore article strong{display:flex;align-items:center;gap:9px}
+    #dfStore .dfTier{font:800 11px/1.5 system-ui;color:var(--grade);white-space:nowrap;
+      border:1px solid currentColor;border-radius:3px;padding-inline:4px}
+    #df .dfUpStats{display:flex;align-items:center;justify-content:space-between;gap:6px;
+      color:#b6cddc;font-size:12px;white-space:nowrap}
+    #df .dfUpStats b{color:#f0f7ff;font:700 13px/1.5 system-ui;font-variant-numeric:tabular-nums}
+    #df .dfUpStats i{color:var(--dfMint);font-style:normal}
+    #df [data-tier="2"] .dfUpStats i{color:var(--dfGold)}
+    #dfStore .dfArm{display:grid;grid-template-columns:minmax(90px,1fr) 1.32fr auto;
+      align-items:center;gap:12px;padding:9px 12px}
+    #dfStore .dfArmProfile{text-align:center;padding-right:10px;border-right:1px solid #daeefe20;color:var(--grade);
+      --trim:var(--grade);font-size:11px;line-height:1.4}
+    #dfStore .dfArmProfile .dfWeaponIcon{display:block;color:#eaf6ff;max-width:140px;margin:3px auto;height:38px}
+    #dfStore .dfArmStats{display:grid;gap:4px}
+    #dfStore .dfArmStats .dfUpStats{justify-content:start}
+    #dfStore .dfArm .dfOps{display:grid;gap:5px;min-width:96px;text-align:center}
+    #dfStore .dfOps .dfOwned{color:#c2d5e4;font:600 12px/1.5 system-ui}
+    #dfStore .dfBuilt{
+      display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr);gap:3px 10px;
+    }
+    #dfStore .dfBuilt .dfUpStats{grid-column:1/-1;margin-top:6px;border-top:1px solid #b3d0df24;padding-top:6px}
     #dfStore .dfBuilt svg{grid-row:1/3;height:38px}
     #dfStore .dfBuilt small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #dfStore .dfBuilt .dfOps{grid-column:1/-1;display:grid;grid-template-columns:1.65fr 1fr 1fr;gap:6px;margin-top:6px}
     #dfStore .dfOps button{display:flex;align-items:center;justify-content:center;padding:7px 4px;
       font:600 13px/1.4 system-ui;color:var(--dfMint);background:#85c4eb12}
-    #dfStore .dfOps button[data-id]{color:var(--dfGold);background:#ffca5212}
+    #dfStore .dfOps button:is([data-id],[data-upgrade]){color:var(--dfGold);background:#ffca5212;border-color:#ffca7247}
+    #dfStore .dfOps button:is([data-id],[data-upgrade]):enabled:hover{color:#122435;background:var(--dfGold)}
+    #dfStore article[data-tier="3"] .dfOps button:disabled{opacity:1;color:var(--grade);background:none;border-color:transparent}
     #dfStore .dfOps button[data-remove]{color:#ffa491}
     #dfStore .dfOps button[data-remove]:hover{background:#ef64312e;border-color:#ff8e74}
     #dfStore .dfBuilt .dfConfirm{grid-template-columns:1.65fr 1fr}
     #dfStore .dfBuilt:has(.dfConfirm){border-color:#ff8e74}
     #dfStore .dfConfirm button[data-remove]{border-color:#ff8e74;background:#ef643120}
-    @media(max-height:740px){#dfStore section button{padding:8px}#dfStore .dfTabs{margin:7px 0 10px}}
-    @media(max-width:890px){#dfStore section,#dfStore section.arms{grid-template-columns:1fr 1fr}#dfStore .dfTabs span{display:none}#dfStore .slots{flex-wrap:wrap}}
-    @media(max-width:620px){#dfStore section.dfDeployed{grid-template-columns:minmax(0,1fr)}}
+    @media(max-height:740px),(max-width:940px){
+      #df #dfShop{padding:10px 14px 14px}
+      #dfStore section button{padding:8px}#dfStore .dfTabs{margin:4px 0 8px}
+      #dfStore .dfTabs button{padding:6px 8px}#dfStore .slots{margin-bottom:8px}
+      #dfStore .dfArm{padding:6px 9px;gap:8px}#dfStore .dfArm .dfOps{min-width:82px}
+      #dfStore .dfArmProfile .dfWeaponIcon{height:31px}
+      #dfStore .dfArmStats{gap:2px}#dfStore .dfOps button{padding:5px 4px}
+    }
+    @media(max-width:940px){#dfStore section{grid-template-columns:1fr 1fr}#dfStore .dfTabs span{display:none}#dfStore .slots{flex-wrap:wrap}}
+    @media(max-width:815px){#dfStore section.arms{grid-template-columns:minmax(0,1fr)}}
+    @media(max-width:640px){#dfStore section{grid-template-columns:minmax(0,1fr)}#dfStore .slots,#dfStore .dfTabs{gap:4px}
+      #dfStore .slots button,#dfStore .dfTabs button{font-size:12px;padding:5px}
+      #dfStore .dfTabs button{flex:1}}
   `;
   document.head.append(css);
+  // Modal dialogs are in the browser top layer, above regular HUD notices.
+  const result=document.createElement("span");
+  result.className="dfShopResult";
+  result.setAttribute("role","status");
+  shop.querySelector("header strong").after(result);
+  let noticeTimer;
+  function notice(message){
+    clearTimeout(noticeTimer);
+    result.textContent=message;
+    noticeTimer=setTimeout(()=>{result.textContent=""},1900);
+  }
   const icon=k=>`<svg viewBox="0 0 44 42" aria-hidden="true" style="color:${colors[k]}"><path fill-rule="evenodd" d="${works[k][2]}"/>
     <path d="M9 31h26l5 7H4zM16 27h12v4H16z" opacity=".65"/></svg>`;
+  const grade=l=>`<span class="dfTier">Lv.${l}</span>`;
+  const precise=value=>Math.round(value*100)/100;
+  // Keep the shop and reticle previews on the same base damage, before
+  // per-target modifiers, range falloff, or sustained-fire bonuses.
+  function stat(label,l,value,unit=""){
+    const after=l<3?`<i> → ${value(l)}${unit}</i>`:"";
+    return `<span>${label} <b>${value(l-1)}${unit}${after}</b></span>`;
+  }
+  function towerStats(c,k,l){
+    const [,range,,power]=c.towers[k];
+    return stat("伤害",l,i=>Math.round(power*c.towerPower[i]))+
+      stat("射程",l,i=>precise(range*c.towerRange[i])," m");
+  }
+  function perk(c,k,l){
+    if(k===1||k===9)return stat(k===1?"命中上限":"贯穿上限",l,i=>(k===1?6:4)+i," 只");
+    if(k===3)return stat("剑气击退",l,i=>Math.round(c.effectRange[i]*100),"%");
+    if(c.blastRadius[k])return stat("爆炸半径",l,i=>precise(c.blastRadius[k]*c.effectRange[i])," m");
+    return stat("重甲增伤",l,i=>Math.round((c.armorPower[i]-1)*100),"%");
+  }
   let tab=0,slot=0,last,model,confirming=null;
   function render(data){
     if(!shop.open)return;
     model=data;
-    const {state:s,loadout,owned,config:c,names}=model;
+    const {state:s,loadout,owned,config:c,names,levels}=model;
     const cash=s.unlimited?"∞":s.cash,full=s.towers.length>=c.maxTowers;
     // Keep confirmation tied to the exact tower seen by the player. A teammate
     // may relocate, upgrade or remove it while this dialog remains open.
     if(confirming&&!s.towers.some(t=>t[0]===confirming.id&&JSON.stringify(t)===confirming.snapshot))confirming=null;
-    const key=JSON.stringify([tab,slot,cash,s.towers,loadout,owned,confirming?.id]);
+    const key=JSON.stringify([tab,slot,cash,s.towers,loadout,owned,levels,confirming?.id]);
     if(last===key)return;
     last=key;
     shop.querySelector("header b").textContent=cash+" 补给";
     const disabled=cost=>!s.unlimited&&cost>s.cash?"disabled":"";
-    const tabs=["防御工事 · "+works.length,"武器库 · "+hints.filter(Boolean).length,"已部署 · "+s.towers.length+"/"+c.maxTowers];
-    const tips=["选择工事后瞄准地面，左键放置","先选枪位，再点击武器装备","工事最高三级 · 移动保留等级"];
+    const tabs=["防御工事 · "+works.length,"武器库 · "+hints.length,"已部署 · "+s.towers.length+"/"+c.maxTowers];
+    const tips=["瞄准地面放置 · 靠近工事可直接升级","升级改变外观与攻击特效 · 换枪保留等级","工事最高三级 · 升级强化火力和射程"];
     let html=`<div class="dfTabs">${tabs.map((name,k)=>`<button data-tab="${k}" aria-pressed="${k===tab}">${name}</button>`).join("")}<span>${tips[tab]}</span></div>`;
     if(tab===0)html+="<section>"+works.map(([name,hint],k)=>{
-      const [cost,range]=c.towers[k];
+      const [cost,range,,damage]=c.towers[k];
       return `<button data-type="${k}" ${full?"disabled":disabled(cost)}>${icon(k)}<strong>${name}</strong>
-        <small>${hint}</small><em>${range} m　·　${full?"已达上限":cost+" 补给"}</em></button>`;
+        <small>${hint}</small><em>${damage} 伤害 · ${range} m · ${full?"已达上限":cost+" 补给"}</em></button>`;
     }).join("")+"</section>";
     if(tab===1){
       html+=`<div class="slots">替换枪位 ${loadout.slice(0,3).map((id,i)=>`<button data-slot="${i}" aria-pressed="${slot===i}">${i+1}　${names[id]}</button>`).join("")}</div>`;
       html+='<section class="arms">'+hints.map((hint,k)=>{
-        if(!hint)return "";
-        const at=loadout.indexOf(k),have=owned.includes(k);
-        return `<button data-gun="${k}" ${have?"":disabled(c.prices[k])}>${window.__defenseIcon(k)}
-          <span class="slotNo">${at>=0?"枪位 "+(at+1):""}</span><strong>${names[k]}</strong><small>${hint}</small>
-          <small>${c.capacity[k]} 发　·　${c.guns[k][1]} m　·　${c.guns[k][2]} 伤害</small>
-          <em>${have?at===slot?"切换到此枪":at>=0?"交换枪位":"装备":c.prices[k]+" 补给　购买并装备"}</em></button>`;
+        const at=loadout.indexOf(k),fixed=k===3||k===4,have=fixed||owned.includes(k);
+        const l=levels[k],cost=c.upgradeCosts[l-1],max=l>=3;
+        const status=fixed?"固定":at>=0?"枪位 "+(at+1):have?"已拥有":"未购买";
+        const action=!have?"购买并装备":at===slot?"切换到此枪":at>=0?"交换枪位":"装备";
+        const [delay,range,power]=c.guns[k];
+        const spec=c.capacity[k]?c.capacity[k]+" 发":k===4?delay+" s 冷却":"轻击";
+        return `<article class="dfArm" data-tier="${l}" aria-label="${names[k]}">
+          <div class="dfArmProfile">${status} · ${hint}${window.__defenseIcon(k)}<small>${spec} · ${range} m</small></div>
+          <div class="dfArmStats"><strong>${names[k]}${grade(l)}</strong>
+            <div class="dfUpStats">${stat(k===3?"轻击伤害":"伤害",l,i=>Math.round(power*c.weaponPower[i]))}</div>
+            <div class="dfUpStats">${perk(c,k,l)}</div></div>
+          <div class="dfOps">
+            ${have?`<button data-upgrade="${k}" data-level="${l}" ${max?"disabled":disabled(cost)}>
+              ${max?"已满级":s.unlimited?"升至 Lv."+(l+1):"升级 · "+cost}</button>`:`<em>${c.prices[k]} 补给</em>`}
+            ${fixed?'<span class="dfOwned">固定装备</span>':`<button data-gun="${k}" ${have?"":disabled(c.prices[k])}>${action}</button>`}
+          </div></article>`;
       }).join("")+"</section>";
     }
     if(tab===2)html+=s.towers.length?'<section class="dfDeployed">'+s.towers.map(([id,k,l,p])=>{
@@ -111,11 +192,18 @@
           <button data-id="${id}" data-level="${l}" ${l===3?"disabled":disabled(cost)}>${l===3?"已满级":s.unlimited?"升级":"升级 · "+cost}</button>
           <button data-relocate="${id}">移动</button>
           <button data-remove="${id}">拆除</button></div>`;
-      return `<article class="dfBuilt" aria-label="#${id+1} ${works[k][0]}">${icon(k)}<strong>#${id+1} ${works[k][0]} · ${l} 级</strong>
+      return `<article class="dfBuilt" data-tier="${l}" aria-label="#${id+1} ${works[k][0]}">${icon(k)}<strong>#${id+1} ${works[k][0]}${grade(l)}</strong>
         <small>${window.__campusAreaName(p[0],p[2])}　${Math.round(p[0])}, ${Math.round(p[2])}</small>
+        <div class="dfUpStats">${towerStats(c,k,l)}</div>
         ${actions}</article>`;
     }).join("")+"</section>":"<p>还没有部署工事。请在防御工事中选择一种设备。</p>";
+    // A level change or a teammate building should not scroll the player
+    // back to the first item, especially in short landscape windows.
+    const top=box.dataset.tab===String(tab)?box.querySelector("section")?.scrollTop:0;
+    box.dataset.tab=tab;
     box.innerHTML=html;
+    const grid=box.querySelector("section");
+    if(top&&grid)grid.scrollTop=top;
   }
   box.onclick=e=>{
     const btn=e.target.closest("button");
@@ -123,6 +211,7 @@
     const d=btn.dataset;
     if(d.type!=null)return model.place(+d.type);
     if(d.gun!=null)return model.buy(slot,+d.gun);
+    if(d.upgrade!=null)return model.upgradeWeapon(+d.upgrade,+d.level);
     const previous=confirming;
     confirming=null;
     if(d.remove!=null){
@@ -142,5 +231,9 @@
     if(d.slot!=null)slot=+d.slot;
     render(model);
   };
-  window.__defenseStore={render,names:works.map(w=>w[0]),open(index){slot=index>=0&&index<3?index:0;last=null;confirming=null;shop.scrollTop=0}};
+  window.__defenseStore={render,towerStats,notice,names:works.map(w=>w[0]),open(index){
+    slot=index>=0&&index<3?index:0;last=null;confirming=null;
+    result.textContent="";
+    delete box.dataset.tab;shop.scrollTop=0;
+  }};
 })();

@@ -211,9 +211,43 @@ window.createDefenseArt = function (kit, config) {
   const recoil=[.044,.114,.09,0,0,.038,.105,.026,.044,.081];
   const foreGrip=[.248,.254,.267,0,0,.29,.316,.249,.302,.307];
   const servicePitch=[.69,.49,.89],serviceRoll=[.74,-.69,.95];
-  function rifle(k){
-    const paint=riflePaint[k-5],c=rifleLight[k-5],sniper=k===6,compact=k===7,energy=k>=8;
-    return model("gun-shop"+k,(part,box,oval,face,ring,hull)=>{
+  // Upgrade hardware is baked into the receiver, never a separate draw call.
+  const grade=[0,0,0x55ffe0,0xffbb42];
+  const plate=(paint,l)=>l===3?0x272d42:l===2?0x396475:paint;
+  function fittings(k,level,part,box,hull){
+    if(level===1)return;
+    const c=grade[level],trim=level===3?brass:alloy,energy=k>=8;
+    const y=k===1?.14:k===2?.126:k>=5?.123:.111;
+    const width=[.18,.167,.225,0,0,.091,.12,.086,.17,.17][k];
+    const end=muzzles[k]-.055;
+    // A stepped thermal sleeve, vented brake or opposed magnetic guide shoes.
+    for(const s of [-1,1]){
+      const x=s*(k===7?.06:k===6?.071:.074);
+      hull(x,trim,[[-.147,.009,.065,.119],[-.092,.019,.048,.136],[-.035,.015,.059,.124]]);
+      box(x*1.21,.096,-.089,.013,.026,.082,c);
+      if(energy||level===3){
+        const a=(energy?.14:width*.49)*s;
+        hull(a,trim,[[end-.128,.008,y-.018,y+.02],[end-.085,.022,y-.052,y+.044],
+          [end+.021,.016,y-.025,y+.037],[end+.063,.006,y+.004,y+.021]]);
+        box(a+s*.019,y+.007,end-.038,.009,.016,.088,c);
+      }
+      if(level===3){
+        // Enclosed optic with twin illuminated rangefinder rails.
+        const xx=(k===6?.085:.064)*s;
+        hull(xx,brass,[[-.139,.014,.188,.255],[-.084,.026,.156,.282],[.063,.016,.17,.259],[.111,.009,.178,.208]]);
+        box(xx+s*.021,.232,-.012,.011,.023,.115,c);
+        part(xx,.221,-.141,.027,.009,.027,c,6,1,true);
+      }
+    }
+    if(!energy){
+      part(0,y,end-.039,width,.105,width,gunmetal,10,1.04,true);
+      for(const z of [end-.092,end-.011])part(0,y,z,width*1.08,.016,width*1.08,c,10,1,true);
+    }
+  }
+  function rifle(k,level){
+    const paint=plate(riflePaint[k-5],level),c=grade[level]||rifleLight[k-5],sniper=k===6,compact=k===7,energy=k>=8;
+    return model("gun-shop"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
+      fittings(k,level,part,box,hull);
       const tube=(x,y,z,r,l,col,n=12)=>part(x,y,z,r,l,r,col,n,1,true);
       const stock=compact?-.211:-.314;
       // Lower receiver, cheek pad, butt and a swept grip.
@@ -305,10 +339,11 @@ window.createDefenseArt = function (kit, config) {
       }
     });
   }
-  function gun(k){
-    if(k>=5)return rifle(k);
-    const accent=accents[k], paint=[0x496870,0x5c3d38,0x71704e][k];
-    return model("gun"+k,(part,box,oval,face,ring,hull)=>{
+  function gun(k,level){
+    if(k>=5)return rifle(k,level);
+    const accent=grade[level]||accents[k], paint=plate([0x496870,0x5c3d38,0x71704e][k],level);
+    return model("gun"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
+      fittings(k,level,part,box,hull);
       const tube=(x,y,z,w,l,col,n=12)=>part(x,y,z,w,l,w,col,n,1,true);
       const bolt=(x,y,z,r=.017)=>{
         tube(x,y,z,r,.009,alloy,8);tube(x,y,z-.005,r*.56,.003,bore,6);
@@ -407,8 +442,18 @@ window.createDefenseArt = function (kit, config) {
       }
     });
   }
-  function grenade(){
-    return model("gun-frag",(part,box,oval,face)=>{
+  function grenade(level){
+    return model("gun-frag"+level,(part,box,oval,face)=>{
+      if(level>1){
+        for(const sign of [-1,1]){
+          part(0,.009+sign*.029,0,.137,.011,.137,level===3?brass:steel,10);
+          part(0,.009+sign*.021,0,.135,.008,.135,grade[level],10);
+        }
+        if(level===3)for(let i=0;i<6;i++){
+          const [x,y,z]=polar(i*Math.PI/3,.067,.009);
+          part(x,y,z,.016,.047,.016,brass,5);
+        }
+      }
       // Segmented cast casing, safety lever and a separate pull ring.
       oval(0,.009,0,.058,.073,.058,black,0,12);
       for(let j=0;j<4;j++)for(let i=0;i<10;i++){
@@ -417,7 +462,7 @@ window.createDefenseArt = function (kit, config) {
           return [Math.cos(a)*.066*Math.cos(b),.009+.081*Math.sin(b),Math.sin(a)*.066*Math.cos(b)];
         };
         const a=corner(.04,.06),b=corner(.96,.06),c=corner(.96,.94),d=corner(.04,.94);
-        face(a,b,c,webbing);face(a,c,d,webbing);
+        face(a,b,c,plate(webbing,level));face(a,c,d,plate(webbing,level));
       }
       part(0,.081,0,.072,.021,.072,brass,10);
       box(0,.098,0,.049,.032,.063,phosphate);
@@ -510,16 +555,59 @@ window.createDefenseArt = function (kit, config) {
           box(i*.23,.216,.884*s,.117,.012,.104,i%2===0?brass:black);
         }
         for(let i=0;i<level;i++)box((i-1)*.14,.127,.958*s,.092,.028,.025,colors[17]);
+        if(level>1){
+          box(s*.792,.21,0,.047,.035,1.57,grade[level]);
+          if(level===3)for(const d of [-1,1]){
+            part(s*.876,.232,d*.869,.278,.163,.278,brass,6,.74);
+            part(s*.876,.323,d*.869,.138,.039,.138,grade[3],6);
+          }
+        }
       }
       for(let row=-2;row<=2;row++)box(0,.175,row*.308,1.573,.042,.226,bore);
     });
   }
 
+  // Per-side armour hardpoints measured from each head's trunnion. Power
+  // pylons stay upright on projectors; gun and missile pods follow elevation.
+  const shoulders=[.72,.69,.72,.717,.53,.612,.5,.445,.675,.504,.526,.55,.605,.756];
+  function hardpoints(k,level,part,box,hull,ring){
+    if(level===1||k===SPIKES)return;
+    const c=grade[level],rim=level===3?brass:alloy;
+    for(const s of [-1,1]){
+      const x=shoulders[k]*s;
+      if(upright(k)){
+        const h=k===GAS?.75:k===PULSE?.69:1.05;
+        hull(x,gunmetal,[[-.29,.062,-.082,h*.53],[-.17,.106,-.102,h],[.059,.074,-.09,h*.71],[.207,.052,-.11,.23]]);
+        part(x,h*.53,.071,.103,h*.54,.103,c,6);
+        part(x,h*.86,.071,.15,.135,.15,rim,6,.56);
+        if(level===3){
+          part(x,h*1.07,-.157,.125,.34,.125,brass,6,.24);
+          part(x,h*1.26,-.157,.058,.071,.058,c,6);
+        }
+      }else{
+        // Split flank shields with a recessed charge strip and vent fins.
+        const top=k===SAM||k===SALVO?.55:k===HEAVY?.42:.32;
+        hull(x,gunmetal,[[-.571,.052,-.028,.125],[-.371,.133,-.14,top],[.124,.122,-.16,top-.043],[.401,.042,-.026,.135]]);
+        hull(x+s*.118,rim,[[-.41,.02,.008,.19],[-.282,.049,-.089,top-.04],[.094,.037,-.046,.205],[.283,.011,.042,.156]]);
+        box(x+s*.161,.076,-.097,.025,.051,.425,c);
+        if(level===3){
+          // Secondary optical pod with an angled hood visible over the armour.
+          part(x,top+.046,-.098,.2,.591,.2,phosphate,8,1,true);
+          part(x,top+.046,.185,.216,.089,.216,rim,8,1,true);
+          part(x,top+.046,.236,.146,.025,.146,c,8,1,true);
+          for(let j=0;j<3;j++)box(x,top+.149,-.269+.082*j,.153,.043,.036,j===0?c:brass);
+        }
+      }
+    }
+    if(upright(k))ring(.173,.666,.045,c,0,24);
+  }
+
   // Articulated heads. The shape language follows the shot: forks for rails, an open
   // parabolic dish for the pulse, opposed launch cells and landing fins for missiles.
-  function specialist(k){
-    return model("tower-special"+k,(part,box,oval,face,ring,hull)=>{
-      const paint=lacquer[k],c=colors[k+3];
+  function specialist(k,level){
+    return model("tower-special"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
+      const paint=plate(lacquer[k],level),c=colors[k+3];
+      hardpoints(k,level,part,box,hull,ring);
       const tube=(x,y,z,w,l,col,n=12,top=1)=>part(x,y,z,w,l,w,col,n,top,true);
       const optic=(x,y,z,r)=>{
         tube(x,y,z,r,.097,phosphate);
@@ -532,7 +620,8 @@ window.createDefenseArt = function (kit, config) {
           const x=i*.31,z=row*.308,h=.75+.07*((row+i+5)%3);
           part(x,.048,z,.211,.09,.211,gunmetal,6,.9);
           part(x,.101,z,.153,.027,.153,c,6);
-          part(x,.115+h*.5,z,.143,h,.143,alloy,4,.012);
+          part(x,.115+h*.5,z,.143,h,.143,level===3?brass:alloy,4,.012);
+          if(level>1)part(x,.209,z,.168,.054,.168,grade[level],4,.85);
           face([x-.025,.14,z+.075],[x+.025,.14,z+.075],[x,h+.098,z],phosphate);
         }
         return;
@@ -730,9 +819,9 @@ window.createDefenseArt = function (kit, config) {
   }
 
   // Single-pass silhouettes beyond the detail cutoff; no brushed-metal shader or turning parts.
-  function distant(k){
-    return model("far"+k,(part,box)=>{
-      const c=colors[k+3],paint=lacquer[k];
+  function distant(k,level){
+    return model("far"+k+"-"+level,(part,box)=>{
+      const c=grade[level]||colors[k+3],paint=plate(lacquer[k],level);
       if(k===SPIKES){
         box(0,.123,0,1.91,.246,1.91,black);box(0,.247,0,1.51,.027,1.51,c);
         return;
@@ -741,6 +830,11 @@ window.createDefenseArt = function (kit, config) {
       part(0,.793,0,.91,.352,.91,black,7);
       part(0,.938,0,1.146,.077,1.146,c,7);
       box(0,1.292,0,.953,.671,.867,paint);
+      if(level>1)for(const s of [-1,1]){
+        const x=(shoulders[k]+.052)*s,h=level===3?.819:.572;
+        part(x,1.45,0,.352,h,.352,gunmetal,4);
+        part(x,1.45+h*.5,0,.34,.113,.34,c,4);
+      }
       if(upright(k)){
         part(0,1.918,0,.432,.707,.432,c,6);
         part(0,2.279,0,k===PULSE?1.139:.756,.134,.756,paint,6);
@@ -765,7 +859,7 @@ window.createDefenseArt = function (kit, config) {
     // Reuse the same neutral chassis for the specialist line.
     if(k>=3)k=3;
     return model("tower-base"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
-      const c=k===3?0x9dbfbf:colors[k+3];
+      const c=grade[level]||(k===3?0x9dbfbf:colors[k+3]);
       part(0,.09,0,1.72,.18,1.72,black,12,.95);
       part(0,.255,0,1.6,.24,1.6,phosphate,12,.79);
       part(0,.405,0,1.23,.07,1.23,steel,12);
@@ -793,10 +887,11 @@ window.createDefenseArt = function (kit, config) {
       }
     });
   }
-  function head(k){
-    if(k>=3)return specialist(k);
-    return model("tower-head"+k,(part,box,oval,face,ring,hull)=>{
-      const c=colors[k+3], plating=[0x5c6c6b,0x939fa1,0x87725e][k];
+  function head(k,level){
+    if(k>=3)return specialist(k,level);
+    return model("tower-head"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
+      const c=colors[k+3], plating=plate(lacquer[k],level);
+      hardpoints(k,level,part,box,hull,ring);
       const tube=(x,y,z,r,l,color,n=12)=>part(x,y,z,r,l,r,color,n,1,true);
       // Coordinates are relative to the trunnion, 1.37 metres above the footing.
       part(0,-.278,0,.724,.354,.724,gunmetal,12,1.18);
@@ -881,7 +976,7 @@ window.createDefenseArt = function (kit, config) {
   // Avoid creating and searching several palette arrays for each generated triangle.
   const metals=new Map([[brass,.96],[steel,.96],[alloy,.96],[gold,.96],[gilt,.96],
     [gunmetal,.73],[phosphate,.73],[navy,.73],[black,.32]]);
-  const luminous=new Set([aqua,red,...colors,...accents,...rifleLight]);
+  const luminous=new Set([aqua,red,grade[2],grade[3],...colors,...accents,...rifleLight]);
   const polar=(a,r,y)=>[Math.cos(a)*r,y,Math.sin(a)*r];
   place(model("altar",(part,box,oval,face,ring)=>{
     part(0,.095,0,3.89,.18,3.89,0x21315f,32,.95);
@@ -984,8 +1079,9 @@ window.createDefenseArt = function (kit, config) {
       live.add(i);
       const old=pads.get(i),key=k+":"+level+":"+pos.join(",");
       if(old?.key===key)continue;
+      if(old?.inRange&&old.level<level)upgradePulse(pos,level,k===SPIKES?.52:2.31);
       old?.root.removeFromParent();
-      const root=place(new Group(),pos),pivot=new Group(),far=distant(k);
+      const root=place(new Group(),pos),pivot=new Group(),far=distant(k,level);
       root.scale.setScalar(config.unit);
       root.visible=i!==moving;
       root.add(far,pivot);
@@ -1007,7 +1103,7 @@ window.createDefenseArt = function (kit, config) {
     if(near&&!tower.mesh){
       tower.lower=foundation(tower.k,tower.level);
       tower.root.add(tower.lower);
-      tower.mesh=head(tower.k);tower.pivot.add(tower.mesh);
+      tower.mesh=head(tower.k,tower.level);tower.pivot.add(tower.mesh);
       if(tower.k===SPIKES)tower.mesh.scale.y=.068;
     }
     tower.far.visible=!near;
@@ -1061,12 +1157,12 @@ window.createDefenseArt = function (kit, config) {
       ghost.userData.level=level;
       ghost.userData.base?.removeFromParent();
       ghost.userData.head?.removeFromParent();
-      const lower=ghost.userData.base=foundation(kind,level),upper=ghost.userData.head=head(kind);
+      const lower=ghost.userData.base=foundation(kind,level),upper=ghost.userData.head=head(kind,level);
       lower.material=upper.material=ghostMat;upper.position.y=elevation(kind);
       upper.rotation.x=inclination(kind);
       if(kind===SPIKES)upper.scale.y=.29;
       ghost.add(lower,upper);
-      ringMesh.scale.setScalar(config.towers[kind][1]);
+      ringMesh.scale.setScalar(config.towers[kind][1]*(config.towerRange?.[level-1]??1));
       deadZone.visible=kind===MORTAR;
     }
     rangeMat.color.setHex(valid?0x77ffbd:0xff4131);
@@ -1106,14 +1202,20 @@ window.createDefenseArt = function (kit, config) {
     pendingReload.set(root,{k,start:performance.now(),duration:Math.max(0,durationMs)});
     poseMoving=true;
   }
-  function pose(root,k,visible) {
+  function pose(root,k,visible,level=1) {
+    root.userData.bladeLevel=k===3?level:1;
     let state=weapons.get(root);
     if(!visible){if(state)state.mesh.visible=state.gear.visible=false;return}
     const now=performance.now();
+    if(state?.k===k&&state.level!==level){
+      if(level>state.level)upgradePulse(root.getWorldPosition(tangent).toArray(),level,1.44,.67);
+      if(k!==3)state.mesh.geometry=(k===4?grenade(level):gun(k,level)).geometry;
+      state.level=level;
+    }
     if(!state || state.k!==k){
       if(state){state.mesh.removeFromParent();releaseArms(state)}
       const anchor=root.getObjectByName("Pear")||root;
-      const mesh=k===3?new Group():k===4?grenade():gun(k);
+      const mesh=k===3?new Group():k===4?grenade(level):gun(k,level);
       const gear=state?.gear||armor();
       if(!gear.parent)anchor.add(gear);
       anchor.add(mesh);
@@ -1125,7 +1227,7 @@ window.createDefenseArt = function (kit, config) {
         feed=magazine(k);
         mesh.add(feed);
       }
-      state={mesh,k,feed,gear,scale,body:root.getObjectByName("Body"),equip:now,right:arm(root,"R"),left:arm(root,"L"),ready:0};
+      state={mesh,k,level,feed,gear,scale,body:root.getObjectByName("Body"),equip:now,right:arm(root,"R"),left:arm(root,"L"),ready:0};
       weapons.set(root,state);
     }
     const {mesh,right,left,feed}=state;
@@ -1153,8 +1255,9 @@ window.createDefenseArt = function (kit, config) {
     }
     const local=root===window.__campusWorld.getActorRoot();
     const ads=local?(window.__defenseADS?.amount??(window.__defenseADS?.active?1:0)):0;
-    const firing=now<(state.kick||0)+870 || (local&&(window.__defense.aiming||ads>.01));
-    const kick=Math.max(0,((state.kick||0)-now)/148)**2;
+    const age=now-(state.firedAt??-Infinity);
+    const firing=age<960 || (local&&(window.__defense.aiming||ads>.01));
+    const kick=window.__defenseRecoil.stock(k,age);
     const draw=1-smooth((now-state.equip)/395);
     const elapsed=Math.min(60,now-(state.lastPose||now));
     state.lastPose=now;
@@ -1224,29 +1327,48 @@ window.createDefenseArt = function (kit, config) {
     e.mesh=mesh;e.a.set(...a);e.b.set(...b);e.start=performance.now();
     e.life=life;e.arc=arc;e.style=style;effects.push(e);
   }
+  // One segmented sweep and rising chevrons, batched for the whole upgrade.
+  function upgradePulse(pos,level,height,radius=1.16){
+    if(effects.length>=effectLimit-1)return;
+    const sweep=model("promotion"+level,(_p,_b,_o,face)=>{
+      const tint=grade[level];
+      for(let i=0;i<12;i++){
+        const a=i*Math.PI/6;
+        const left=polar(a-.21,1,0),right=polar(a+.21,1,0),tip=polar(a,1,.23);
+        face(left,right,tip,[tint,tint,white]);
+        face(left,right,polar(a,1,-.37),[tint,tint,0x000000]);
+        if(level===3)face(polar(a-.12,1,.23),polar(a+.12,1,.23),polar(a,1,.37),[tint,tint,white]);
+      }
+    });
+    sweep.material=bloom;
+    add(sweep,pos,[pos[0],pos[1]+height*config.unit,pos[2]],530,0,"upgrade");
+    effects.at(-1).radius=radius*config.unit;
+  }
   // Each starburst (all sparks, two depths) is a single reusable draw call.
   const contacts=[];
   let hitAt=0;
-  function contact(pos,k,time){
+  function contact(pos,k,time,level=1){
     if(contacts.length>=effectLimit)contacts.shift();
-    contacts.push({pos,k,time});
+    contacts.push({pos,k,time,level});
   }
-  function burst(pos,k){
-    if((k<=1||k>=15)&&hitAt>performance.now())contact(pos,k>=15?k+10:k,hitAt);
-    else impact(pos,k>=15?k+10:k);
+  function burst(pos,k,level=1,kind=2){
+    if((k<=1||k>=15)&&hitAt>performance.now())contact(pos,k>=15?k+10:k,hitAt,level);
+    else impact(pos,k>=15?k+10:k,level,kind);
   }
-  function impact(pos,k){
-    const blast=k===2||k===5, color=k>=25?rifleLight[k-25]:colors[k]||colors[2];
+  function impact(pos,k,level=1,kind=2){
+    const blast=k===2||k===5, color=grade[level]||(k>=25?rifleLight[k-25]:colors[k]||colors[2]);
+    const reach=(config.effectRange?.[level-1]??1)*config.unit;
     if(k===28){
-      const plasma=model("plasma-ring",(_p,_b,_o,_f,ring)=>{
+      const plasma=model("plasma-ring"+level,(_p,_b,_o,_f,ring)=>{
         ring(.14,1,.108,color,.22);ring(.23,.92,.062,white,-.36);
       });
       plasma.material=bloom;add(plasma,pos,pos,300,0,"plasma");
+      effects.at(-1).radius=(config.blastRadius?.[8]??3.8)*reach;
     }
     const flash=sprite(blast?blastMat:glowMat);
     flash.scale.setScalar(blast?4:.85);
     add(flash,pos,[pos[0],pos[1]+(blast?.89:.14),pos[2]],blast?284:121,0,blast?"fire":"glint");
-    const flakes=model("fragments"+k,(_p,_b,_o,face)=>{
+    const flakes=model("fragments"+k+"-"+level,(_p,_b,_o,face)=>{
       for(let i=0;i<(blast?24:10);i++){
         const angle=i*2.4,h=.38+rand(),r=.54+rand()*.8;
         const end=polar(angle,r,h),left=polar(angle-.043,r*.67,h*.67),
@@ -1259,11 +1381,13 @@ window.createDefenseArt = function (kit, config) {
     flakes.rotation.y=rand()*6.28;flakes.material=bloom;
     add(flakes,pos,pos,blast?403:208,0,blast?"shrapnel":"chips");
     if(blast){
-      const wave=model("shock",(_p,_b,_o,_f,ring)=>{
-        ring(.12,1,.103,0xff7134);ring(.09,.945,.069,0xffdb9c,.03);
+      const wave=model("shock"+level,(_p,_b,_o,_f,ring)=>{
+        ring(.12,1,.103,grade[level]||0xff7134);ring(.09,.945,.069,0xffdb9c,.03);
+        if(level===3)ring(.11,.79,.044,0xff9213,-.083);
       });
       wave.material=bloom;
       add(wave,pos,pos,318,0,"shock");
+      effects.at(-1).radius=k===2?(config.blastRadius?.[kind]??8)*reach:5.7;
     }
   }
   // Store each beam along local +Z and stretch it to the actual impact, even on steep slopes.
@@ -1301,12 +1425,12 @@ window.createDefenseArt = function (kit, config) {
   gasMat.color.setHex(0x90d644);gasMat.blending=1;gasMat.opacity=.48;
   plasmaMat.color.setHex(0x53ffe7);plasmaMat.opacity=.83;
 
-  function flame(a,b,poison){
-    const plume=model(poison?"acid-jet":"flame-jet",(_p,_b,_o,face)=>{
+  function flame(a,b,poison,level){
+    const plume=model((poison?"acid-jet":"flame-jet")+level,(_p,_b,_o,face)=>{
       for(let i=0;i<18;i++){
         const s=i*2.4,r=rand()*.8+.16,z=.64+rand()*.36;
         const p=[Math.sin(s)*r,Math.cos(s)*r,z],q=[Math.sin(s+.48)*r,Math.cos(s+.48)*r,z];
-        const hot=poison?0x9fe82e:0xff6c18,edge=poison?0x273308:0x480a03;
+        const hot=grade[level]||(poison?0x9fe82e:0xff6c18),edge=poison?0x273308:0x480a03;
         face([0,0,.01],p,q,[hot,edge,edge]);
         face([0,0,.02],q,[p[0]*.49,p[1]*.49,z*.49],[white,edge,hot]);
       }
@@ -1315,7 +1439,7 @@ window.createDefenseArt = function (kit, config) {
     plume.material=bloom;
     plume.scale.set(1,1,d);
     add(plume,a,a,poison?357:259,0,"plume");plume.lookAt(...b);plume.rotateZ(rand()*6.28);
-    effects.at(-1).radius=Math.min(poison?2.58:1.69,d*.19);
+    effects.at(-1).radius=Math.min(poison?2.58:1.69,d*.19)*(1+.12*(level-1));
     if(poison){
       for(let j=0;j<(lean?2:4);j++){
         const gas=sprite(gasMat);
@@ -1324,13 +1448,14 @@ window.createDefenseArt = function (kit, config) {
     }else add(sprite(blastMat),a,b,170,0,"flare");
   }
 
-  function missile(a,b,kind,serial){
+  function missile(a,b,kind,serial,level){
     const mortar=kind===MORTAR,vertical=kind===SAM;
-    const round=model("round"+kind,(part,_b,_o,face)=>{
+    const round=model("round"+kind+"-"+level,(part,_b,_o,face)=>{
       const d=mortar?.235:.132,z=mortar?.19:.347;
       part(0,0,0,d,z*2,d,mortar?gunmetal:ivory,8,1,true);
       part(0,0,z+.111,d,.229,d,mortar?brass:red,8,.06,true);
       part(0,0,-z,d,.076,d,black,8,1,true);
+      if(level>1)part(0,0,-z-.67,d*1.42,1.35,d*1.42,grade[level],6,.035,true);
       for(const v of [-1,1]){
         face([0,0,-z],[0,0,0],[v*.226,0,-z],steel);
         face([0,0,-z],[0,0,0],[0,v*.226,-z],steel);
@@ -1348,11 +1473,12 @@ window.createDefenseArt = function (kit, config) {
       const exhaust=sprite(blastMat);exhaust.scale.setScalar(mortar?.59:.81);
       add(exhaust,a,b,time,arc);
     }
-    contact(b,serial?kind+3:5,performance.now()+time);
+    contact(b,serial?kind+3:5,performance.now()+time,level);
   }
 
   function towerFire(tower,kind,a,end,points){
-    const now=performance.now(),c=colors[kind+3];
+    const level=tower?.level??1,boost=1+(level-1)*.17;
+    const now=performance.now(),c=grade[level]||colors[kind+3];
     const start=[a[0],a[1]+elevation(kind)*config.unit,a[2]];
     const heading=Math.atan2(end[0]-a[0],end[2]-a[2]);
     const dy=end[1]-start[1],range=Math.hypot(end[0]-a[0],end[2]-a[2]);
@@ -1383,41 +1509,41 @@ window.createDefenseArt = function (kit, config) {
       case SAM:
         if(tower)tower.side*=-1;
         socket((tower?.side||1)*.528,.255,.981);
-        missile(start,end,kind,0);break;
+        missile(start,end,kind,0,level);break;
       case RAIL:
         socket(0,.025,2.068);
-        beam(start,end,"rail",c,.215,205);impact(end,kind+3);break;
+        beam(start,end,"rail",c,.215*boost,205);impact(end,kind+3,level);break;
       case FLAME:
         socket(0,0,1.186);
-        flame(start,end,false);break;
+        flame(start,end,false,level);break;
       case ARC:
         socket(0,1.34,0);
         for(let i=0;i<targets.length;i++){
-          beam(i?targets[i-1]:start,targets[i],"arc",c,.601,192);
-          if(i<2)impact(targets[i],kind+3);
+          beam(i?targets[i-1]:start,targets[i],"arc",c,.601*boost,192);
+          if(i<2)impact(targets[i],kind+3,level);
         }
         break;
       case MORTAR:
         socket(0,0,1.292);
-        missile(start,end,kind,0);break;
+        missile(start,end,kind,0,level);break;
       case GATLING:{
         const clock=now*.037;
         socket(.184*Math.cos(clock),.184*Math.sin(clock),1.452);
-        const tracer=model("gatling",part=>{
-          part(0,0,-.293,.051,.599,.051,gold,5,.21,true);
+        const tracer=model("gatling"+level,part=>{
+          part(0,0,-.293,.051*boost,.599,.051*boost,grade[level]||gold,5,.21,true);
           part(0,0,.03,.037,.153,.037,white,6,1,true);
         });
         tracer.material=bloom;tracer.scale.z=Math.min(5,range*.4);
         add(tracer,start,end,83);tracer.lookAt(...end);
-        if(!lean)contact(end,kind+3,now+83);
+        if(!lean)contact(end,kind+3,now+83,level);
         break;
       }
       case LASER:
         socket(0,.244,.652);
-        for(const p of targets)beam(start,p,"ray",c,.119,146);
-        impact(end,kind+3);break;
+        for(const p of targets)beam(start,p,"ray",c,.119*boost,146);
+        impact(end,kind+3,level);break;
       case PULSE:{
-        const pulse=model("jammer",(_p,_b,_o,face,ring)=>{
+        const pulse=model("jammer"+level,(_p,_b,_o,face,ring)=>{
           ring(0,1,.204,c,.09);ring(.089,.928,.089,white);
           for(let i=0;i<12;i++){
             const v=i*Math.PI/6;
@@ -1426,11 +1552,12 @@ window.createDefenseArt = function (kit, config) {
         });
         pulse.material=bloom;
         add(pulse,a,a,614,0,"pulse");
+        effects.at(-1).radius=config.towers[PULSE][1]*config.unit*(config.towerRange?.[level-1]??1);
         break;
       }
       case GAS:
         socket(0,.949,0);
-        flame(start,end,true);break;
+        flame(start,end,true,level);break;
       case HEAVY:{
         socket(0,.028,2.207);
         const dart=model("sabot",part=>{
@@ -1438,17 +1565,17 @@ window.createDefenseArt = function (kit, config) {
           part(0,0,-.468,.159,.519,.159,colors[15],8,.56,true);
         });
         add(dart,start,end,146,0,"shell");
-        beam(start,end,"ray",c,.057,154);contact(end,5,now+146);
+        beam(start,end,"ray",c,.057*boost,154);contact(end,5,now+146,level);
         break;
       }
       case SALVO:
         for(let j=0;j<Math.min(4,targets.length);j++){
           socket(j%2?.405:-.405,j<2?.341:.143,.603);
-          missile(start,targets[j],kind,j);
+          missile(start,targets[j],kind,j,level);
         }
         break;
       case SPIKES:{
-        const strike=model("pierce",(_p,_b,_o,face)=>{
+        const strike=model("pierce"+level,(_p,_b,_o,face)=>{
           for(let i=0;i<16;i++){
             const s=i*2.4,r=rand()*.85;
             face(polar(s,r,0),polar(s+.25,r,.12),polar(s,.2+r,.9+rand()),[c,white,0x55320b]);
@@ -1462,6 +1589,12 @@ window.createDefenseArt = function (kit, config) {
       const flash=sprite(blastMat);
       add(flash,start,start,79,0,"glint");
     }
+  }
+  function kick(root,k,now){
+    const weapon=weapons.get(root);
+    if(!weapon||weapon.k!==k)return;
+    weapon.firedAt=now;
+    weapon.ready=Math.max(.81,weapon.ready);
   }
   function shot(id,k,a,b,root,points){
     const weapon=weapons.get(root),tower=id<0?pads.get(-id-1):null;
@@ -1477,26 +1610,28 @@ window.createDefenseArt = function (kit, config) {
     }
     if(k===4)return;
     const slot=k>=15?k-10:k===6?4:k;
+    const level=id<0?tower?.level??1:window.__defense.level(id,slot);
+    const boost=1+.18*(level-1);
     if(weapon&&weapon.k===slot){
       if(k===6)weapon.toss=performance.now();
-      else {weapon.kick=performance.now()+148;weapon.ready=Math.max(.81,weapon.ready)}
+      else if(id!==window.__defense.self)kick(root,slot,performance.now());
       if(weapon.mesh.visible)weapon.mesh.localToWorld(k===6?tangent.set(0,0,0):
         tangent.set(0,k===1?.14:.115,muzzles[slot])).toArray(start);
     }
     const dx=end[0]-start[0],dy=end[1]-start[1],dz=end[2]-start[2];
     const dist=Math.hypot(dx,dy,dz),theta=Math.atan2(dx,dz);
     if(k===19){
-      beam(start,end,"rail",rifleLight[4],.148,202);
+      beam(start,end,"rail",grade[level]||rifleLight[4],.148*boost,202);
       hitAt=performance.now()+44;
       return;
     }
     if(k===18){
       const bolt=sprite(plasmaMat),time=Math.min(238,90+dist*1.92);
-      bolt.scale.setScalar(1.44);
+      bolt.scale.setScalar(1.44*boost);
       add(bolt,start,end,time);
-      const core=model("plasma",part=>{
+      const core=model("plasma"+level,part=>{
         part(0,0,0,.177,.378,.177,white,6,.13,true);
-        part(0,0,-.628,.226,1.267,.226,rifleLight[3],7,.14,true);
+        part(0,0,-.628,.226,1.267,.226,grade[level]||rifleLight[3],7,.14,true);
       });
       core.material=bloom;
       add(core,start,end,time);core.lookAt(...end);
@@ -1504,10 +1639,10 @@ window.createDefenseArt = function (kit, config) {
       return;
     }
     if(k!==6){
-      const fire=model("jet",(_p,_b,_o,face)=>{
+      const fire=model("jet"+level,(_p,_b,_o,face)=>{
         for(let i=0;i<9;i++){
           const a=i*Math.PI*2/9,x=Math.cos(a),y=Math.sin(a);
-          face([-.074*y,.074*x,0],[.074*y,-.074*x,0],[.107*x,.107*y,.32+.56*rand()],[white,white,0xff7817]);
+          face([-.074*y,.074*x,0],[.074*y,-.074*x,0],[.107*x,.107*y,.32+.56*rand()],[white,white,grade[level]||0xff7817]);
         }
       });
       fire.material=bloom;
@@ -1518,10 +1653,10 @@ window.createDefenseArt = function (kit, config) {
       }
     }
     if(k===2||k===5||k===6){
-      const round=k===6?grenade():model("canister",part=>{
+      const round=k===6?grenade(level):model("canister"+level,part=>{
         part(0,0,0,.176,.301,.176,gunmetal,10,1,true);
         part(0,0,.16,.177,.13,.177,brass,10,.44,true);
-        part(0,0,-.104,.183,.039,.183,colors[2],10,1,true);
+        part(0,0,-.104,.183,.039,.183,grade[level]||colors[2],10,1,true);
         part(0,0,-.202,.096,.171,.096,white,8,.64,true);
       });
       if(k===6)round.scale.setScalar(config.unit*1.5);
@@ -1529,16 +1664,16 @@ window.createDefenseArt = function (kit, config) {
       const arc=Math.min(dist*.24,k===6?6.5:k===2?3.25:1.18);
       add(round,start,end,duration,arc,k===6?"lob":"shell");
       // Tower shots settle immediately on the server; the local shell still has travel time.
-      if(k===5)contact(end,5,performance.now()+duration);
+      if(k===5)contact(end,5,performance.now()+duration,level);
       const flare=sprite(k===6?glowMat:blastMat);
-      flare.scale.setScalar(k===6?.55:1.14);
+      flare.scale.setScalar((k===6?.55:1.14)*boost);
       add(flare,start,end,duration,arc);
       return;
     }
     const pellets=k===1?(lean?5:8):1,flight=k===16?68:Math.min(132,69+dist*.72);
-    if(k===16)beam(start,end,"ray",rifleLight[1],.023,142);
+    if(k===16)beam(start,end,"ray",grade[level]||rifleLight[1],.023*boost,142);
     hitAt=performance.now()+flight;
-    if(k===3)contact(end,3,hitAt);
+    if(k===3)contact(end,3,hitAt,level);
     for(let i=0;i<pellets;i++){
       const target=end.slice();
       if(i){
@@ -1547,8 +1682,12 @@ window.createDefenseArt = function (kit, config) {
         target[2]-=Math.sin(angle)*Math.sin(theta)*spread;
         target[1]+=spread*Math.cos(angle);
       }
-      const streak=model("tracer"+k,(part,_b,_o,face)=>{
-        const color=k>=15?rifleLight[k-15]:colors[k],w=k===1||k===17?.021:k===16?.043:.036;
+      const streak=model("tracer"+k+"-"+level,(part,_b,_o,face)=>{
+        const color=grade[level]||(k>=15?rifleLight[k-15]:colors[k]),w=(k===1||k===17?.021:k===16?.043:.036)*boost;
+        // Split luminous wake stays in the tracer mesh, including on shotgun pellets.
+        if(level>1)for(const sign of [-1,1]){
+          face([0,0,.02],[sign*w*2.6,w,-.15],[sign*w*3,-.5*w,level===3?-.93:-.57],[white,color,0x010406]);
+        }
         for(let j=0;j<4;j++){
           const x=j%2?0:w,y=j%2?w:0,s=j<2?1:-1;
           face([-x,-y,0],[x,y,0],[0,0,-1],[color,white,0x000000]);
@@ -1564,12 +1703,14 @@ window.createDefenseArt = function (kit, config) {
       streak.lookAt(...target);
     }
   }
-  function freeze(pos){
-    const wave=model("frost",(_p,_b,_o,_f,ring)=>{
-      ring(.16,1,.075,0x95ffff);ring(.2,.94,.032,white);
+  function freeze(pos,id){
+    const level=pads.get(-id-1)?.level??1;
+    const wave=model("frost"+level,(_p,_b,_o,_f,ring)=>{
+      ring(.16,1,.075,grade[level]||0x95ffff);ring(.2,.94,.032,white);
     });
     wave.material=bloom;
     add(wave,pos,pos,530,0,"frost");
+    effects.at(-1).radius=config.towers[1][1]*config.unit*(config.towerRange?.[level-1]??1);
   }
   let nextGlow=0,poseMoving=false;
   function frame(now,player,hp){
@@ -1613,7 +1754,7 @@ window.createDefenseArt = function (kit, config) {
     for(let i=contacts.length-1;i>=0;i--){
       const hit=contacts[i];
       if(now>=hit.time){
-        if(now-hit.time<250)impact(hit.pos,hit.k);
+        if(now-hit.time<250)impact(hit.pos,hit.k,hit.level);
         contacts.splice(i,1);
       }
     }
@@ -1625,15 +1766,16 @@ window.createDefenseArt = function (kit, config) {
       m.position.lerpVectors(e.a,e.b,t);
       m.position.y+=4*e.arc*t*(1-t);
       switch(e.style){
+        case "upgrade":{
+          const radius=e.radius*(.62+.38*smooth(t*4));
+          m.rotation.y=ease*.58;
+          m.scale.set(radius,Math.sin(Math.PI*t),radius);break;
+        }
         case "beam":m.scale.x=m.scale.y=e.radius*(1-t*t);break;
         case "plume":m.scale.x=m.scale.y=e.radius*(1-t*t);break;
         case "mist":m.scale.setScalar(.4+Math.sin(Math.PI*t)*5.4);break;
         case "flare":m.scale.setScalar(1.6+t*2.7);break;
         case "pierce":m.scale.y=.16+Math.sin(Math.PI*t)*1.33;break;
-        case "pulse":case "plasma":{
-          const r=e.style==="pulse"?config.towers[PULSE][1]*config.unit:3.8*config.unit;
-          m.scale.set(.39+ease*r,1-t,.39+ease*r);break;
-        }
         case "lob":m.rotation.set(t*10,t*8,t*3);break;
         case "shell":
           tangent.subVectors(e.b,e.a);
@@ -1647,9 +1789,9 @@ window.createDefenseArt = function (kit, config) {
           m.scale.setScalar((e.style==="shrapnel"?3.6:1.05)*ease);
           m.position.y-=t*t*(e.style==="shrapnel"?2.1:.81);
           break;
-        case "shock":case "frost":{
-          const r=e.style==="shock"?5.7:config.towers[1][1]*config.unit;
-          m.scale.set(.45+ease*r,1-t,.45+ease*r);break;
+        case "pulse":case "plasma":case "shock":case "frost":{
+          const r=.39+ease*(e.radius-.39);
+          m.scale.set(r,1-t,r);break;
         }
       }
     }
@@ -1671,5 +1813,5 @@ window.createDefenseArt = function (kit, config) {
     creatures.dispose();
     finish.dispose();grain.dispose();material.dispose();blastMat.dispose();glowTex.dispose();glowMat.dispose();
   }
-  return {pose,update,preview,focus,reload,frame,burst,shot,dispose,monster,freeze};
+  return {pose,update,preview,focus,reload,frame,burst,shot,kick,dispose,monster,freeze};
 };

@@ -699,6 +699,60 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stats["gun"], 0)
         self.assertEqual(self.s["cash"], 150)
 
+    async def test_upgrade_validation_and_shared_cash(self):
+        self.h._send_text = AsyncMock()
+        self.h.broadcast_fun = AsyncMock()
+        stats = self.p.mode_stats
+        for args in ((), (0,), (-1, 1), (10, 1), (5, 1), (False, 1), (0, True), (0, 1.0), (0, 2), (0, 1, 3)):
+            with self.subTest(args=args):
+                await self.cmd("df_upgrade", *args)
+                self.assertEqual(json.loads(self.h._send_text.call_args.args[1])[0], "df_error")
+                self.assertEqual(stats["levels"], [1] * 10)
+                self.assertEqual(self.s["cash"], 150)
+        self.h.broadcast_fun.assert_not_awaited()
+        stats.update(ready=25, loading=16)
+        stats["ammo"][0] -= 3
+        await self.cmd("df_upgrade", 0, 1)
+        messages = self.h.broadcast_fun.call_args_list
+        self.assertEqual(messages[0].args[0], ["df_levels", self.p.id, [2] + [1] * 9])
+        self.assertEqual(messages[0].kwargs["room_id"], self.r.id)
+        self.assertEqual(messages[1].args[0][1]["cash"], 50)
+        self.assertEqual((stats["ready"], stats["loading"], stats["ammo"][0]), (25, 16, 57))
+        await self.cmd("df_upgrade", 0, 2)
+        self.assertEqual(json.loads(self.h._send_text.call_args.args[1]), ["df_error", "补给不足"])
+        self.s["cash"] = 450
+        for expected in (1, 2, 2, 3):  # Stale/double clicks and at-cap requests cannot spend twice.
+            await self.cmd("df_upgrade", 0, expected)
+        self.assertEqual((stats["levels"][0], self.s["cash"]), (3, 250))
+        self.s["phase"] = "lost"
+        await self.cmd("df_upgrade", 1, 1)
+        self.assertEqual((stats["levels"][1], self.s["cash"]), (1, 250))
+
+    async def test_upgrade_visibility_and_reset(self):
+        self.s.update(unlimited=True, cash=0)
+        await self.cmd("df_buy", 0, 5)
+        await self.cmd("df_buy", 0, 0)
+        await self.cmd("df_upgrade", 5, 1)  # Still owned outside the active slots.
+        await self.cmd("df_buy", 2, 5)
+        await self.cmd("df_upgrade", df.GRENADE, 1)
+        self.assertEqual(self.s["cash"], 0)
+        self.h._send_text = AsyncMock()
+        q = app.Player(object(), 2, name="joiner", room_id=self.r.id, joined=True)
+        self.h.clients[q.ws] = q
+        await self.m.on_join(self.h, self.r, q)
+        init = json.loads(self.h._send_text.call_args.args[1])
+        self.assertEqual(init[1]["upgradeCosts"], [100, 200])
+        self.assertEqual(init[4], {"1": [1, 1, 1, 1, 2, 2, 1, 1, 1, 1], "2": [1] * 10})
+        await self.m.handle_command(self.h, self.r, q, ["df_upgrade", 0, 1])
+        self.assertEqual(self.p.mode_stats["levels"][0], 1)
+        self.h.broadcast_fun = AsyncMock()
+        self.s["phase"] = "lost"
+        await self.cmd("df_reset")
+        reset = [c.args[0] for c in self.h.broadcast_fun.call_args_list if c.args[0][0] == "df_levels"]
+        self.assertCountEqual(reset, [["df_levels", i, [1] * 10] for i in (1, 2)])
+        self.assertEqual(self.p.mode_stats["levels"], [1] * 10)
+        self.assertEqual(q.mode_stats["levels"], [1] * 10)
+
     async def test_unlimited_supply_keeps_placement_and_upgrade_limits(self):
         self.r.unlimited = True
         self.s["phase"] = "lost"
@@ -773,6 +827,89 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
                 if gun == 9 and len(positions) == 5:
                     self.assertAlmostEqual(shot[4][2] / df.UNIT, 16, delta=0.5)
         self.assertEqual(self.s["cash"], 0)
+
+    async def test_upgraded_firearms(self):
+        put(self.p, [0, 0, 0])
+        self.s["unlimited"] = True
+        line = [(0, i) for i in range(14, 23)]
+        for gun, positions, expected in (
+            (0, [(0, 8)], [44]),
+            (5, [(0, 8)], [61]),
+            (6, [(0, 8)], [667]),
+            (7, [(0, 20)], [28]),  # Long-range damage drop and armour bonus.
+            (1, line, [117] * 8 + [0]),
+            (9, line, [414] * 6 + [0] * 3),
+            (8, [(0, 8), (4.2, 8), (5, 8)], [94, 56, 0]),
+        ):
+            with self.subTest(gun=gun):
+                mobs = self.targets(*positions)
+                if len(mobs) == 1:
+                    mobs[0]["type"] = "brute"
+                await self.cmd("df_buy", 0, gun)
+                await self.cmd("df_upgrade", gun, 1)
+                await self.cmd("df_upgrade", gun, 2)
+                self.now += 2
+                await self.cmd("df_fire", 0, 1.2, 0, 0, 0, 1, 180)
+                self.assertEqual([1000 - z["hp"] for z in mobs], expected)
+
+    async def test_upgraded_sword(self):
+        put(self.p, [0, 0, 0])
+        self.s["unlimited"] = True
+        z = self.targets((0, 2))[0]
+        await self.cmd("df_gun", df.SWORD)
+        for level in (1, 2):
+            await self.cmd("df_upgrade", df.SWORD, level)
+        await self.cmd("sword", 1, 0)
+        self.now += 1
+        await self.cmd("sword_charge", True)
+        self.now += 1
+        await self.cmd("sword", 2, 3)
+        self.now += 1
+        await self.cmd("wave")
+        self.assertEqual(z["hp"], 1000 - 171 - 369 - 212)
+        self.assertAlmostEqual(z["d"], 100 - 3.5 * 1.2 * df.UNIT)
+
+    async def test_explosives_keep_launch_tier(self):
+        put(self.p, [0, 0, 0])
+        self.s["unlimited"] = True
+        for gun, damage in ((2, 219), (df.GRENADE, 284)):
+            with self.subTest(gun=gun):
+                self.now += 2
+                self.h.broadcast_fun = AsyncMock()
+                await self.cmd("df_gun", gun)
+                await self.cmd("df_upgrade", gun, 1)
+                await self.cmd("df_fire", 0, 1.2, 0, 0, 0, 1, 15)
+                point = self.s["shots"][0][1]
+                await self.cmd("df_upgrade", gun, 2)
+                radius = df.BLAST_RADIUS[gun]
+                mobs = self.targets((radius * 1.05, 0), (radius * 1.15, 0))
+                for z in mobs:
+                    z.update(y=point[1], z=point[2])
+                await self.advance(0.9)
+                self.assertEqual([1000 - z["hp"] for z in mobs], [damage, 0])
+                burst = next(c.args[0] for c in self.h.broadcast_fun.call_args_list if c.args[0][0] == "df_burst")
+                self.assertEqual(burst[4:], [2, gun])
+                mobs.clear()
+
+    async def test_tower_upgrade_preserves_cooldown_and_extends_range(self):
+        self.s["unlimited"] = True
+        for k, (_, reach, _, damage) in enumerate(df.TOWERS):
+            with self.subTest(kind=k):
+                self.arm_tower(k)
+                z = self.targets((0, reach * 1.12))[0]
+                if k == 3:
+                    z["type"] = "scout"
+                await self.cmd("df_build", 0, k, 1)
+                await df.fire_towers(self.h, self.r, self.s)
+                self.assertEqual(z["hp"], 1000)
+                ready = self.s["towers"][0]["ready"]
+                self.assertGreater(ready, self.s["clock"])
+                await self.cmd("df_build", 0, k, 2)
+                await df.fire_towers(self.h, self.r, self.s)
+                self.assertEqual(z["hp"], 1000)
+                self.s["clock"] = ready
+                await df.fire_towers(self.h, self.r, self.s)
+                self.assertEqual(z["hp"], 1000 - int(damage * 2.16 + 0.5))
 
     def arm_tower(self, kind, pos=(0, 0, 0)):
         self.s["towers"] = {0: {"kind": kind, "pos": pos, "level": 1, "ready": 0}}

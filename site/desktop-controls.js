@@ -349,7 +349,8 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     const item = loadout[index];
     dial.style.setProperty("--tint", window.__defenseTint(item));
     const touch = document.body.classList.contains("touchMode");
-    dial.querySelector("small").textContent = touch ? "0" + (index + 1) : window.__keyLabel("Digit" + (index + 1));
+    const slot = touch ? "0" + (index + 1) : window.__keyLabel("Digit" + (index + 1));
+    dial.querySelector("small").textContent = slot + " · LV " + window.__defense.level(window.__defense.self,item);
     dial.querySelector("b").textContent = window.__defense.names[item];
     dial.querySelector("span").textContent = touch ? "轻触切换" : window.__keyLabel("KeyQ") + " / 滚轮";
     dial.classList.add("show");

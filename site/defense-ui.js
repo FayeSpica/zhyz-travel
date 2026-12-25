@@ -76,7 +76,7 @@
     <div id="dfBar">
       <button id="dfSwitch" title="切换装备">
         <span id="dfProfile"></span>
-        <kbd data-code="KeyQ"></kbd><b></b>
+        <kbd data-code="KeyQ"></kbd><b></b><span id="dfTier"></span>
       </button>
       <button id="dfReload" title="换弹">
         <strong></strong><span></span><small><kbd data-code="KeyR"></kbd><em></em></small>
@@ -158,7 +158,11 @@
   #dfBar.loading{--trim:var(--dfGold)}
   #dfBar button{padding:0;display:grid;align-items:center;gap:.3em .5em;white-space:nowrap;
     border-radius:0;background:none;color:#edf6f9;text-shadow:inherit}
-  #dfBar #dfSwitch{grid-template-columns:auto 1fr;justify-items:start;text-align:left}
+  #dfBar #dfSwitch{grid-template-columns:auto 1fr auto;justify-items:start;text-align:left}
+  #dfTier{font:800 .72em/1.4 system-ui;letter-spacing:.04em;padding:0 .4em;transform:skewX(-6deg);
+    color:#e2eff7;background:#13212fba;border-left:2px solid currentColor}
+  #dfBar[data-level="2"] #dfTier{color:#80f6eb}
+  #dfBar[data-level="3"] #dfTier{color:#ffcf75}
   #dfBar kbd{font-size:.74em;color:#e9f1f6;background:#0b1c2891;line-height:1.35;border-color:#ecf8ff6b}
   #dfBar button:hover kbd{background:var(--trim);color:#122433;text-shadow:none}
   #dfSwitch b{font-size:.89em;letter-spacing:.09em;font-weight:650}
@@ -232,7 +236,7 @@
   document.head.append(css);
   const aim=hud.querySelector("#dfAim"),spread=aim.querySelector(".dfSpread path"),bloom=aim.querySelector(".dfBloom");
   const fovs=[42,48,43,0,0,36,15,44,39,27];
-  let kind=0, held=false, progress=0, frame=0, last=0, flash;
+  let kind=0, held=false, progress=0, frame=0, last=0, expansion=0;
   const amount=()=>progress*progress*(3-2*progress);
   function update(){
     const now=performance.now();
@@ -265,15 +269,15 @@
     release(){focus(false)},
     equip(k){
       focus(false);
-      flash?.cancel();
+      window.__defenseRecoil.reset();
       spread.setAttribute("d",reticles[k]||"");
       spread.setAttribute("stroke",k===8||k===9?tints[k]:"white");
     },
-    shot(){
-      if(!bloom.animate||this.scoped)return;
-      if(!flash)flash=bloom.animate([{transform:"scale(1.46)"},{transform:"scale(1)"}],
-        {duration:160,easing:"ease-out"});
-      else {flash.currentTime=0;flash.play()}
+    bloom(amount){
+      const size=this.scoped?0:Math.round(amount*100);
+      if(size===expansion)return;
+      expansion=size;
+      bloom.style.transform=size?"scale("+(1+size/100)+")":"";
     }
   };
 })();

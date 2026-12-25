@@ -239,6 +239,7 @@
     if (kind === "firecracker") {
       holdCracker(entry.held,root,state.hand,state.shoulder,now - state.thrown);
     } else if (kind === "sword") {
+      entry.held.geometry = bladeGeometry(swordLevel(root));
       const ms = now - state.swing;
       if (ms >= 0 && ms < RECOVER_MS) {
         const move = COMBOS[state.combo];
@@ -260,11 +261,14 @@
 
   // 青霜剑。以握持点为原点，剑尖沿 +Y。金属切面、嵌玉和柄缠合批为一个网格。
   const BLADE_TIP = 0.88;
-  function buildSword() {
+  const swordGeos = [], temper = [null,null,
+    {color:0x55ffe0,color2:0x00a59d}, {color:0xffdf80,color2:0xf07c1b}];
+  function swordLevel(root) {
+    return window.__defense?.active ? root?.userData.bladeLevel || 1 : 1;
+  }
+  function bladeGeometry(level) {
+    if (swordGeos[level]) return swordGeos[level];
     const K = window.__campusMobKit;
-    if (!K) return null;
-    const g = new K.Group();
-    g.name = "Qingshuang";
     const pos = [], colors = [], idx = [];
     const dark = 0x16323c, jade = 0x167a78, mint = 0x83ffdd;
     const bronze = 0x75401c, gold = 0xe4a543, light = 0xffedaa;
@@ -363,9 +367,34 @@
         strip(path,path.map(([x,y,z]) => [x+0.0026*sign,y,z,light]));
       }
       jewel(-0.155,0.032,0.016,0.019,mint,jade);
+      if (level > 1) {
+        // Twin swept quillons framing a luminous inlay along the fuller.
+        const tone = temper[level];
+        jewel(.421,.014,.009,.196,tone.color,tone.color2);
+        for (const sign of [-1,1]) {
+          const wing = [[.038,.124,.018],[.094,.173,.023],[.123,.241,.009],[.116,.275,0]];
+          if (level===3) wing.splice(3,1,[.116,.275,.007],[.094,.332,0]);
+          const edge = (x,y,w)=>[[x*sign,y-w,.013*face,bronze],
+            [(x-w*.48)*sign,y,.025*face,tone.color],[(x-w)*sign,y+w,.01*face,gold]];
+          for(let i=1;i<wing.length;i++)strip(edge(...wing[i-1]),edge(...wing[i]));
+          if (level===3) {
+            const path = [[.028,.171],[.058,.261],[.047,.398],[.022,.555]];
+            strip(path.map(([x,y])=>[x*sign,y,face*.009,light]),
+              path.map(([x,y],i)=>[(x+(i===1?.014:.002))*sign,y,face*.004,gold]));
+          }
+        }
+      }
     }
     const geo = makeGeo(pos, idx);
     geo.setAttribute("color", new K.F32(colors, 3));
+    return swordGeos[level]=geo;
+  }
+  function buildSword() {
+    const K = window.__campusMobKit;
+    if (!K) return null;
+    const g = new K.Group();
+    g.name = "Qingshuang";
+    const geo = bladeGeometry(1);
     const steel = new K.Mesh(geo, new K.Basic({ vertexColors: true, side: K.DoubleSide, toneMapped: false }));
     g.add(steel);
     // 把光晕收在剑刃两侧，避免挥剑时整块矩形变白。
@@ -978,6 +1007,11 @@
 
   // 冷却时间比剑光长，三招各复用一份网格。弧面只在建模时计算三角函数。
   const blades = new Map();
+  function tintBlade(blade,combo,level) {
+    const tone=temper[level]||combo;
+    blade.arc.material.map=bladeTexture(tone);
+    blade.flash.material.color.setHex(tone.color);
+  }
   function buildBlade(K, combo) {
     const pos = [], uv = [], idx = [];
     const steps = combo.finisher ? 80 : 48;
@@ -1014,6 +1048,7 @@
     if (!K || !root) return;
     if (!blades.has(combo)) blades.set(combo, buildBlade(K, combo));
     const blade = blades.get(combo);
+    tintBlade(blade,combo,swordLevel(root));
     const { pivot, flash } = blade;
     root.getWorldPosition(pivot.position);
     strikeId = strikeId % 65535 + 1;
@@ -1098,8 +1133,9 @@
     if (!K || !K.BufferGeo) return;
     trail = spareTrail || buildTrail(K);
     spareTrail = null;
-    trail.c1 = rgbOf(COMBOS[comboId].color);
-    trail.c2 = rgbOf(COMBOS[comboId].color2);
+    const tone=temper[swordLevel(swordRoot)]||COMBOS[comboId];
+    trail.c1 = rgbOf(tone.color);
+    trail.c2 = rgbOf(tone.color2);
     trail.geo.setDrawRange(0, 0);
     K.scene.add(trail.mesh);
   }
@@ -1417,7 +1453,7 @@
     comboIdx = index;
     for (let i = 0; i < pose.length; i++) initialPose[i] = pose[i];
     swingStart = now;
-    swordGroup?.userData.glow.material.color.setHex(COMBOS[index].color);
+    swordGroup?.userData.glow.material.color.setHex((temper[swordLevel(swordRoot)]||COMBOS[index]).color);
     startTrail(index);
     window.__campusActionAudio?.play("cut", COMBOS[index].windup / 1000);
   }
@@ -1476,7 +1512,7 @@
     if (swordGroup) {
       const glow = swordGroup.userData.glow;
       glow.visible = true;
-      glow.material.color.setHex(move.color);
+      glow.material.color.setHex((temper[swordLevel(swordRoot)]||move).color);
       glow.material.opacity = t < 1 ? t * .7 : .9 + .1 * Math.sin(age / 72);
     }
     if (!held.full) {
@@ -1573,7 +1609,10 @@
       setSwordDir(carryDirection(glide));
     }
     if (glide || wake?.mesh.visible) updateWake(glide,root,left);
-    if (swordGroup?.visible) swordGroup.userData.updateSilk(performance.now());
+    if (swordGroup?.visible) {
+      swordGroup.children[0].geometry=bladeGeometry(swordLevel(root));
+      swordGroup.userData.updateSilk(performance.now());
+    }
     if (trail && swingStart) updateTrail(document.timeline?.currentTime ?? performance.now());
     if (flip && flip.legs) applyFlipTuck(flip, flip.currentTuck || 0);
   };
@@ -1653,12 +1692,13 @@
   }
 
   // 剑气由一道弧形亮刃和两缕错开的尾流组成，随距离展开。
-  let waveGeo;
-  function spawnWave(pos,yaw,now) {
+  const waveGeos=[];
+  function spawnWave(pos,yaw,now,level=swordLevel(swordRoot)) {
     const K = window.__campusMobKit;
+    let waveGeo=waveGeos[level];
     if (!waveGeo) {
       const verts = [], colors = [], idx = [];
-      for (let band = 0; band < 3; band++) {
+      for (let band = 0; band < 2+level; band++) {
         for (let i=0;i<=48;i++) {
           const t = i/48, a = (t-.5)*1.326;
           const width = Math.sin(t*Math.PI);
@@ -1667,11 +1707,13 @@
             const r = 1 - band*.062 + offset*width*(band ? .047 : .14);
             verts.push(Math.sin(a)*r, Math.sin(a*3+band)*.19+band*.125, Math.cos(a)*r);
           }
-          colors.push(0,0,0, .02,.46,.66, .75,1,.96, 0,0,0);
+          if(level===3)colors.push(0,0,0,.75,.27,.01,1,.91,.49,0,0,0);
+          else colors.push(0,0,0, .02,level===2?.74:.46,.66, .75,1,.96, 0,0,0);
           if (i) for (let j=base;j<base+3;j++) idx.push(j-4,j,j+1,j-4,j+1,j-3);
         }
       }
       waveGeo = makeGeo(verts,idx);
+      waveGeos[level]=waveGeo;
       waveGeo.setAttribute("color",new K.F32(colors,3));
     }
     const mesh = new K.Mesh(waveGeo,new K.Basic({vertexColors:true,side:K.DoubleSide,
@@ -1695,11 +1737,13 @@
       state.swing = now;
       state.combo = index;
     }
-    if (origin) return spawnWave(origin,yaw,now);
+    const level=window.__defense?.active?window.__defense.level(id,3):1;
+    if (origin) return spawnWave(origin,yaw,now,level);
     const combo = COMBOS[index];
     if (!remoteBlades.has(combo)) remoteBlades.set(combo,[]);
     const pool = remoteBlades.get(combo);
     const blade = pool.pop() || buildBlade(window.__campusMobKit,combo);
+    tintBlade(blade,combo,level);
     blade.pivot.position.copy(group.position);
     blade.pivot.position.y += 1.12;
     blade.pivot.rotation.set(0,yaw,combo.tilt,"YXZ");

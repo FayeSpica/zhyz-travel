@@ -31,7 +31,14 @@ ENDS = tuple(d[-1] for d in DISTANCES)
 CAPACITY = (60, 8, 6, 0, 0, 30, 5, 40, 24, 4)
 RELOAD = (2.7, 0.46, 2.15, 0, 0, 1.86, 2.65, 1.42, 2.08, 2.95)
 PRICES = (0, 0, 0, 0, 0, 95, 150, 85, 165, 210)
+UPGRADE_COSTS = (100, 200)
+WEAPON_POWER = (1, 1.35, 1.8)
+ARMOR_POWER = (1, 1.15, 1.3)
+EFFECT_RANGE = (1, 1.1, 1.2)
+TOWER_POWER = (1, 1.58, 2.16)
+TOWER_RANGE = (1, 1.08, 1.16)
 SWORD, GRENADE = 3, 4
+BLAST_RADIUS = {2: 8, GRENADE: 10, 8: 3.8}
 # cooldown, reach, damage
 GUNS = (
     (0.13, 68, 19),
@@ -91,6 +98,13 @@ CONFIG = {
     "unit": UNIT,
     "capacity": CAPACITY,
     "prices": PRICES,
+    "upgradeCosts": UPGRADE_COSTS,
+    "weaponPower": WEAPON_POWER,
+    "armorPower": ARMOR_POWER,
+    "blastRadius": BLAST_RADIUS,
+    "effectRange": EFFECT_RANGE,
+    "towerPower": TOWER_POWER,
+    "towerRange": TOWER_RANGE,
     "maxTowers": MAX_TOWERS,
     "reload": RELOAD,
     "guns": GUNS,
@@ -356,6 +370,8 @@ async def melee(hub, room, p, data, now):
     event = ["wave", p.id, p.yaw, pos] if wave else ["sword", p.id, p.name, p.yaw, combo]
     await hub.broadcast_fun(event, room_id=p.room_id, exclude=p.ws)
     yaw = p.yaw * 0.001
+    tier = stats["levels"][SWORD] - 1
+    power = int((118 if wave else 205 if heavy else GUNS[SWORD][2]) * WEAPON_POWER[tier] + 0.5)
     contacts = []
     for z in room.zombies:
         if z.get("dead") or abs(z["y"] - pos[1]) > 2.5:
@@ -366,9 +382,9 @@ async def melee(hub, room, p, data, now):
         reach = (12 if wave else 4.4 if heavy else GUNS[SWORD][1]) * UNIT
         if dist > reach or forward <= 0 or forward < dist * (0.83 if wave else 0.23 if heavy else 0.34):
             continue
-        damage = await hit(hub, room, z, 118 if wave else 205 if heavy else GUNS[SWORD][2])
+        damage = await hit(hub, room, z, power)
         if wave and not z["boss"]:
-            z["d"] = max(0, z["d"] - 3.5 * UNIT)
+            z["d"] = max(0, z["d"] - 3.5 * UNIT * EFFECT_RANGE[tier])
         contacts.append([z["id"], damage, z["hp"]])
     if contacts:
         strike = data[1] if len(data) > 1 and type(data[1]) is int else 0
@@ -413,6 +429,9 @@ async def shoot(hub, room, player, ray, now):
     elif now < stats.get("grenade", 0):
         return
     delay, reach, damage = GUNS[k]
+    level = stats["levels"][k]
+    tier = level - 1
+    power = WEAPON_POWER[tier]
     wall = limit < reach * UNIT + offset - 0.08
     limit = min(limit, reach * UNIT + offset)
     if k == GRENADE:
@@ -428,16 +447,19 @@ async def shoot(hub, room, player, ray, now):
         if contact is not None:
             impacts.append((contact, m))
     impacts.sort(key=lambda pair: pair[0])
+    max_hits = 6 + tier if k == 1 else 4 + tier if k == 9 else 1
     depth = impacts[0][0] if impacts and k != 1 else limit
     if k == 9 and impacts:
-        depth = impacts[:4][-1][0]
+        depth = impacts[:max_hits][-1][0]
     end = [v + d * depth for v, d in zip(origin, direction)]
     hits = []
     if k in (2, GRENADE):
         # Ballistic delay, fixed point of impact. Leading a moving target is up to the player.
         if k == GRENADE:
             end[1] = min(end[1], max(pos[1], 0.08) + 0.26)
-        s["shots"].append((s["clock"] + (0.85 if k == GRENADE else 0.4), end, damage, player.id, k))
+        # Damage and radius follow the launch tier even after a swap, upgrade or disconnect.
+        due = s["clock"] + (0.85 if k == GRENADE else 0.4)
+        s["shots"].append((due, end, int(damage * power + 0.5), player.id, k, level))
         s["shots"].sort(key=lambda shot: shot[0])
     elif k == 8:
         # Plasma discharges only on impact, never at the arbitrary end of a miss.
@@ -446,16 +468,18 @@ async def shoot(hub, room, player, ray, now):
                 if m.get("dead"):
                     continue
                 direct = impacts and impacts[0][1] is m
-                if direct or math.dist(position(m), end) <= 3.8 * UNIT:
-                    hits.append([m["id"], await hit(hub, room, m, damage if direct else 31)])
+                if direct or math.dist(position(m), end) <= BLAST_RADIUS[k] * EFFECT_RANGE[tier] * UNIT:
+                    amount = int((damage if direct else 31) * power + 0.5)
+                    hits.append([m["id"], await hit(hub, room, m, amount)])
     else:
-        for _, m in impacts[: {1: 6, 9: 4}.get(k, 1)]:
+        for _, m in impacts[:max_hits]:
             amount = damage
             if k == 1 and math.dist(position(m), pos) >= 13 * UNIT:
                 amount = 65
             elif k == 7 and math.dist(position(m), pos) > 18 * UNIT:
                 amount = 12
-            hits.append([m["id"], await hit(hub, room, m, amount)])
+            bonus = ARMOR_POWER[tier] if k in (0, 5, 6, 7) and m["type"] in ARMORED else 1
+            hits.append([m["id"], await hit(hub, room, m, int(amount * power * bonus + 0.5))])
     effect = 6 if k == GRENADE else k + 10 if k >= 5 else k
     event = ["df_shot", player.id, effect, pos, end, hits, wall]
     if wall and not impacts and CAPACITY[k]:
@@ -513,12 +537,13 @@ async def fire_towers(hub, room, s):
             continue
         pos, k, level = t["pos"], t["kind"], t["level"]
         _, reach, delay, power = TOWERS[k]
+        distance_limit = reach * UNIT * TOWER_RANGE[level - 1]
         candidates = []
         for m in alive:
             if m.get("dead") or k == 3 and m["type"] not in AIR or k == 14 and m["type"] in AIR:
                 continue
             dist = math.dist(pos, position(m))
-            if dist <= reach * UNIT and (k != 7 or dist >= 9 * UNIT):
+            if dist <= distance_limit and (k != 7 or dist >= 9 * UNIT):
                 candidates.append(m)
         if not candidates:
             t.update(ready=now + 0.16, lock=None, streak=0)
@@ -527,7 +552,7 @@ async def fire_towers(hub, room, s):
         target = targets[0]
         end = position(target)
         t["ready"] = now + delay
-        damage = power * (1 + 0.58 * (level - 1))
+        damage = power * TOWER_POWER[level - 1]
         if k in (8, 9):
             if k == 9 and target["id"] != t.get("lock"):
                 t["streak"] = 0
@@ -547,9 +572,9 @@ async def fire_towers(hub, room, s):
             if k == 11:
                 if now >= m.get("poison", 0):
                     m.update(poisonTick=now + 0.5, venom=0)
-                m.update(poison=now + 2.2, venom=max(m["venom"], round(damage)))
+                m.update(poison=now + 2.2, venom=max(m["venom"], int(damage + 0.5)))
             bonus = 2.5 if k == 12 and m["type"] in ARMORED else 1
-            damage_mob(s, m, round(damage * bonus))
+            damage_mob(s, m, int(damage * bonus + 0.5))
             changed[m["id"]] = m
         points = [position(m) for m in targets[1:]] if k in (6, 13) else []
         await hub.broadcast_fun(["df_shot", -index - 1, k + 3, pos, end, [], False, points], room_id=room.id)
@@ -571,6 +596,28 @@ def tower_cost(kind, level):
     return TOWERS[kind][0] + level * 20
 
 
+def upgrade_weapon(s, stats, data):
+    # Levels belong to weapon IDs, not the three replaceable loadout slots.
+    if s["phase"] == "lost":
+        return "本局已结束"
+    if len(data) != 3 or type(data[1]) is not int or type(data[2]) is not int:
+        return "无效的武器升级请求"
+    _, k, level = data
+    if k not in (SWORD, GRENADE) and k not in stats["owned"]:
+        return "请先购买这件武器"
+    if stats["levels"][k] != level:
+        return "武器等级已变化"
+    if level >= len(WEAPON_POWER):
+        return "武器已满级"
+    if not s["unlimited"]:
+        cost = UPGRADE_COSTS[level - 1]
+        if s["cash"] < cost:
+            return "补给不足"
+        s["cash"] -= cost
+    stats["levels"][k] += 1
+    return None
+
+
 class Defense:
     id = "defense"
     name = "守护高三楼"
@@ -582,9 +629,14 @@ class Defense:
     async def on_join(self, hub, room, player):
         if not room.mode_state:
             fresh(room)
-        player.mode_stats = {"gun": 0, "ammo": list(CAPACITY), "loadout": [0, 1, 2, 3, 4], "owned": [0, 1, 2]}
-        guns = {p.id: p.mode_stats.get("gun", 0) for p in hub._joined_players(hub, room.id)}
-        await hub._send_text(player.ws, json.dumps(["df_init", CONFIG, status(room), guns]))
+        player.mode_stats = {
+            "gun": 0, "ammo": list(CAPACITY), "loadout": [0, 1, 2, 3, 4],
+            "owned": [0, 1, 2], "levels": [1] * len(GUNS),
+        }
+        players = hub._joined_players(hub, room.id)
+        guns = {p.id: p.mode_stats.get("gun", 0) for p in players}
+        levels = {p.id: p.mode_stats["levels"] for p in players}
+        await hub._send_text(player.ws, json.dumps(["df_init", CONFIG, status(room), guns, levels]))
         await hub.broadcast_fun(["df_gun", player.id, 0], room_id=room.id)
 
     async def handle_command(self, hub, room, player, data):
@@ -608,6 +660,15 @@ class Defense:
                 return True
             if cmd == "df_fire":
                 await shoot(hub, room, player, data[1:], now)
+                return True
+            if cmd == "df_upgrade":
+                error = upgrade_weapon(s, stats, data)
+                if error:
+                    await hub._send_text(player.ws, json.dumps(["df_error", error]))
+                    return True
+                await hub.broadcast_fun(["df_levels", player.id, stats["levels"][:]], room_id=room.id)
+                if not s["unlimited"]:
+                    await hub.broadcast_fun(["df_state", status(room, False)], room_id=room.id)
                 return True
             if cmd == "df_buy":
                 if (
@@ -667,6 +728,10 @@ class Defense:
                 start_wave(s, len(hub._joined_players(hub, room.id)))
             elif cmd == "df_reset" and s["phase"] == "lost":
                 fresh(room)
+                for p in hub._joined_players(hub, room.id):
+                    if any(level > 1 for level in p.mode_stats["levels"]):
+                        p.mode_stats["levels"] = [1] * len(GUNS)
+                        await hub.broadcast_fun(["df_levels", p.id, p.mode_stats["levels"][:]], room_id=room.id)
             elif cmd in TOWER_REPLIES and s["phase"] != "lost":
                 # Throttle construction independently. Starting a wave immediately
                 # after placing the last tower must not swallow the G key.
@@ -735,7 +800,7 @@ class Defense:
         towers = s["towers"]
         if type(site) is int:
             old = towers.get(site)
-            if not old or level != old["level"] or level >= 3 or k != old["kind"]:
+            if not old or level != old["level"] or level >= len(TOWER_POWER) or k != old["kind"]:
                 return "队友已调整这座塔"
             pos = old["pos"]
         elif valid_point(site) and level == 0:
@@ -755,7 +820,10 @@ class Defense:
             s["cash"] -= cost
         if level == 0:
             s["next_tower"] += 1
-        towers[site] = {"pos": pos, "kind": k, "level": level + 1, "ready": 0}
+            towers[site] = {"pos": pos, "kind": k, "level": 1, "ready": 0}
+        else:
+            # Preserve firing cooldown, lock and ramp-up across upgrades.
+            towers[site]["level"] += 1
         return None
 
     async def tick(self, hub, room, now, dt):
@@ -771,16 +839,14 @@ class Defense:
         s["clock"] += dt
         clock = s["clock"]
         while s["shots"] and s["shots"][0][0] <= clock:
-            _, point, power, owner, kind = s["shots"].pop(0)
+            _, point, power, owner, kind, level = s["shots"].pop(0)
             hits = []
             if s["phase"] == "fight":
+                radius = BLAST_RADIUS[kind] * EFFECT_RANGE[level - 1] * UNIT
                 for z in room.zombies:
-                    if (
-                        not z.get("dead")
-                        and math.dist(point, position(z)) <= (10 if kind == GRENADE else 8) * UNIT
-                    ):
+                    if not z.get("dead") and math.dist(point, position(z)) <= radius:
                         hits.append([z["id"], await hit(hub, room, z, power)])
-            await hub.broadcast_fun(["df_burst", owner, point, hits], room_id=room.id)
+            await hub.broadcast_fun(["df_burst", owner, point, hits, level, kind], room_id=room.id)
         if s["phase"] == "ready":
             return b""
         dirty = False
