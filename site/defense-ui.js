@@ -75,6 +75,10 @@
       <button id="dfHome"><svg viewBox="0 0 24 24"><path d="M12 2l9 4v5q0 7-9 11-9-4-9-11V6Z M12 6v12"/></svg>回防<kbd data-code="KeyH"></kbd></button>
     </div>
     <div id="dfBar">
+      <button id="dfSupply" type="button" hidden>
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 13l3-6h20l3 6v13H3zm0 2h10m6 0h10M9 8v18M23 8v18M13 13h6v6h-6z"/></svg>
+        <b></b><small></small><kbd data-code="KeyT"></kbd>
+      </button>
       <button id="dfSwitch" title="切换装备">
         <span id="dfProfile"></span>
         <kbd data-code="KeyQ"></kbd><b></b><span id="dfTier"></span>
@@ -173,6 +177,17 @@
   #dfBar button{padding:0;display:grid;align-items:center;gap:.3em .5em;white-space:nowrap;
     border-radius:0;background:none;color:#edf6f9;text-shadow:inherit}
   #dfBar #dfSwitch{grid-template-columns:auto 1fr auto;justify-items:start;text-align:left}
+  #dfBar #dfSupply{position:absolute;right:0;bottom:calc(100% + 15px);padding:8px 12px;gap:2px 10px;
+    grid-template-columns:auto 1fr auto;color:#ffd184;border:1px solid #ffcf774d;border-left:3px solid currentColor;
+    background:linear-gradient(105deg,#272418f7,#091829e8);border-radius:6px;font:700 14px/1.4 system-ui;text-align:left}
+  #dfSupply :is(svg,kbd){grid-row:1/3}
+  #dfSupply kbd{grid-column:3;font-size:13px}
+  #dfSupply small{font-size:12px;font-weight:500;color:#e1edf2}
+  #df #dfSupply svg{width:32px;height:32px}
+  #dfBar #dfSupply.ready{border-color:currentColor;box-shadow:0 0 15px #ffc12438}
+  #dfBar #dfSupply[data-kind=frost]{color:#91dcff}
+  #dfBar #dfSupply[data-kind=repair]{color:#6ef6cf}
+  @media(max-height:540px){#dfBar #dfSupply{bottom:calc(100% + 6px);padding:4px 8px}}
   #dfTier{font:800 .72em/1.4 system-ui;letter-spacing:.04em;padding:0 .4em;transform:skewX(-6deg);
     color:#e2eff7;background:#13212fba;border-left:2px solid currentColor}
   #dfBar[data-level="2"] #dfTier{color:#80f6eb}

@@ -588,6 +588,130 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.r.mode_state["phase"], "ready")
         self.assertFalse(self.r.zombies)
 
+    async def test_airdrop_window_rolling_and_expiry(self):
+        with patch.object(df.random, "random", return_value=.99):
+            await self.start_fight()
+            self.assertTrue(2 <= self.s["drop_at"] <= 6)
+            await self.advance(1)
+            self.assertFalse(self.s["crates"])
+            await self.advance(5.1)
+            crates = df.status(self.r, False)["crates"]
+            self.assertEqual(len(crates), 1)
+            self.assertIsNone(self.s["drop_at"])
+            df.start_wave(self.s, 1)
+            self.assertIsNone(self.s["drop_at"])
+            self.assertEqual(df.status(self.r)["crates"], crates)
+            df.start_wave(self.s, 1)
+            self.assertFalse(self.s["crates"])
+            self.assertIsNone(self.s["drop_at"])
+            df.start_wave(self.s, 1)
+            self.assertIsNotNone(self.s["drop_at"])  # two dry waves
+            df.drop_crates(self.s, 6)
+            df.start_wave(self.s, 6)
+            self.assertIsNotNone(self.s["drop_at"])  # boss wave
+            df.drop_crates(self.s, 6)
+            self.assertEqual(len(self.s["crates"]), 6)
+
+    async def test_crate_shared_once_with_distance_and_late_join(self):
+        await self.start_fight()
+        self.s["towers"][0] = {"pos": [-114.64, 2.18, -211.4], "level": 1, "kind": 0}
+        df.drop_crates(self.s, 3)
+        crates = df.status(self.r)["crates"]
+        self.assertEqual(len(crates), 2)
+        for _, pos in crates:
+            self.assertGreaterEqual(math.dist(pos, self.s["towers"][0]["pos"]), 2.7)
+            self.assertTrue(self.m.site_error(self.s, pos))
+        key, pos = crates[0]
+        q = app.Player(object(), 2, name="joiner", room_id=self.r.id, joined=True)
+        self.h.clients[q.ws] = q
+        self.h._send_text = AsyncMock()
+        await self.m.on_join(self.h, self.r, q)
+        self.assertEqual(json.loads(self.h._send_text.call_args.args[1])[2]["crates"][0], [key, list(pos)])
+        put(self.p, (pos[0], pos[1]+5, pos[2]))
+        await self.cmd("df_open_crate", key)
+        self.assertIn(key, self.s["crates"])
+        put(self.p, pos)
+        put(q, pos)
+        self.p.hp = 0
+        await self.cmd("df_open_crate", key)
+        self.assertIn(key, self.s["crates"])
+        self.p.hp = 100
+        await asyncio.gather(*(self.m.handle_command(self.h, self.r, p, ["df_open_crate", key]) for p in (q, self.p)))
+        winners = [p for p in (q, self.p) if "supply" in p.mode_stats]
+        self.assertEqual(len(winners), 1)
+        self.assertNotIn(key, self.s["crates"])
+        put(winners[0], crates[1][1])
+        await self.m.handle_command(self.h, self.r, winners[0], ["df_open_crate", crates[1][0]])
+        self.assertIn(crates[1][0], self.s["crates"])
+
+    async def test_orbital_two_charges_no_reload_or_duplicate(self):
+        await self.start_fight()
+        df.drop_crates(self.s, 1)
+        key, crate = next(iter(self.s["crates"].items()))
+        put(self.p, crate["pos"])
+        with patch.object(df.random, "choice", return_value="orbital"):
+            await self.cmd("df_open_crate", key)
+        stats = self.p.mode_stats
+        await self.cmd("df_use_supply", key, 2)  # no targets
+        self.assertEqual(stats["supply"], [key, "orbital", 2])
+        df.spawn(self.r)
+        mob = self.r.zombies[0]
+        mob["hp"] = 2000
+        await self.cmd("df_use_supply", key, 2)
+        self.assertEqual(mob["hp"], 1520)
+        await self.cmd("df_use_supply", key, 1)
+        self.now += 1
+        await self.cmd("df_use_supply", key, 2)
+        self.assertEqual(mob["hp"], 1520)
+        await self.cmd("df_use_supply", key, 1)
+        self.assertNotIn("supply", stats)
+        self.now += 1
+        await self.cmd("df_reload")
+        await self.cmd("df_use_supply", key, 1)
+        self.assertEqual(mob["hp"], 1040)
+        self.assertEqual(stats["ammo"], list(df.CAPACITY))
+
+    async def test_frost_resumes_and_repair_never_overfills(self):
+        await self.start_fight()
+        df.spawn(self.r)
+        normal = self.r.zombies[0]
+        boss = dict(normal, boss=True, id=65001, type="brood")
+        self.r.zombies.append(boss)
+        put(self.p, df.ROAD[-1])
+        stats = self.p.mode_stats
+        stats["supply"] = [1, "frost", 1]
+        await self.cmd("df_use_supply", 1, 1)
+        self.assertNotIn("supply", stats)
+        await self.advance(1)
+        self.assertEqual((normal["d"], boss["d"]), (0, 0))
+        await self.advance(1)
+        self.assertGreater(boss["d"], 0)
+        self.assertEqual(normal["d"], 0)
+        await self.advance(2.1)
+        self.assertGreater(normal["d"], 0)
+        stats["supply"] = [2, "repair", 1]
+        await self.cmd("df_use_supply", 2, 1)
+        self.assertIn("supply", stats)
+        self.s.update(hp=87, phase="break")
+        await self.cmd("df_use_supply", 2, 1)
+        self.assertEqual(self.s["hp"], 100)
+        self.assertNotIn("supply", stats)
+
+    async def test_crates_do_not_survive_loss_or_reset(self):
+        await self.start_fight()
+        df.drop_crates(self.s, 3)
+        key, crate = next(iter(self.s["crates"].items()))
+        put(self.p, crate["pos"])
+        await self.cmd("df_open_crate", key)
+        self.s["hp"] = 0
+        await self.advance(.1)
+        self.assertNotIn("supply", self.p.mode_stats)
+        self.assertFalse(self.s["crates"])
+        await self.cmd("df_reset")
+        await self.start_fight()
+        df.drop_crates(self.r.mode_state, 1)
+        self.assertNotIn(key, self.r.mode_state["crates"])
+
     def test_late_wave_speed_caps(self):
         for left, cap in [(155, 14), (75, 7), (20, 4.4)]:
             self.assertLess(df.march_speed(15, left, 1, False), df.march_speed(5, left, 1, False))

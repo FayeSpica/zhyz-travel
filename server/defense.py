@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import time
 from bisect import bisect_right
 from functools import lru_cache
@@ -79,6 +80,8 @@ BOSS_INTERVAL = 5
 COUNTDOWN_SECONDS = 10
 BREAK_SECONDS = 15
 WAIT_PHASES = ("break", "countdown")
+CRATE_REACH = 2.7 * UNIT
+SUPPLIES = {"orbital": 2, "frost": 1, "repair": 1}
 TOWER_REPLIES = {"df_build": "df_built", "df_remove": "df_removed", "df_relocate": "df_relocated"}
 
 
@@ -93,9 +96,38 @@ def wave_size(wave):
 def start_wave(s, count):
     wave = s["wave"] + 1
     s.update(phase="fight", wave=wave, left=wave_size(wave), spawn=0, wait=0, scale=1 + 0.52 * (count - 1))
+    # Keep unclaimed drops through the next wave. Roll once per room, never per tick.
+    s["crates"] = {i: c for i, c in s["crates"].items() if c["wave"] >= wave - 1}
+    if wave == 1 or wave % BOSS_INTERVAL == 0 or wave - s["last_drop"] >= 3 or random.random() < .55:
+        s["drop_at"] = s["clock"] + random.uniform(2, 6)
+    else:
+        s["drop_at"] = None
+
+
+def drop_crates(s, count):
+    # Known flat courtyard around the objective. Never place a crate inside a tower.
+    s["drop_at"] = None
+    home = ROAD[-1]
+    spots = [(round(home[0] + dx, 2), home[1], round(home[2] + dz, 2))
+             for dx in (-8, -5, -2, 2, 5, 8) for dz in (-4, 0, 4, 8)
+             if 5 <= math.hypot(dx, dz) <= 10]
+    random.shuffle(spots)
+    occupied = [t["pos"] for t in s["towers"].values()] + [c["pos"] for c in s["crates"].values()]
+    needed = (count + 1) // 2
+    for pos in spots:
+        if not needed or len(s["crates"]) >= 6:
+            break
+        if any(math.dist(p, pos) < 2.7 for p in occupied):
+            continue
+        s["next_crate"] += 1
+        s["last_drop"] = s["wave"]
+        s["crates"][s["next_crate"]] = {"pos": pos, "wave": s["wave"]}
+        occupied.append(pos)
+        needed -= 1
 
 
 CONFIG = {
+    "crateReach": CRATE_REACH,
     "roads": ROADS,
     "unit": UNIT,
     "capacity": CAPACITY,
@@ -149,6 +181,8 @@ def fresh(room):
         "towers": {},
         # Keep stale requests from a previous match from targeting a new tower.
         "next_tower": room.mode_state.get("next_tower", 0),
+        "next_crate": room.mode_state.get("next_crate", 0),
+        "crates": {}, "drop_at": None, "last_drop": 0,
         "shots": [],
         "sync": 0.0,
         "clock": 0.0,
@@ -167,12 +201,14 @@ def status(room, include_towers=True):
         "cash": s["cash"],
         "kills": s["kills"],
         "remaining": len(alive) + s["left"],
+        "hasTargets": bool(alive),
         "wait": math.ceil(s["wait"]),
         "distance": round(remaining(lead) / UNIT) if lead else None,
         "lane": lead["lane"] % 3 if lead else None,
         "routes": active_routes(route_wave),
         "nextRoutes": active_routes(route_wave + 1),
         "unlimited": s["unlimited"],
+        "crates": [[i, c["pos"]] for i, c in s["crates"].items()],
     }
     if s["phase"] == "ready" or s["phase"] in WAIT_PHASES:
         payload["intel"] = forecast(route_wave, s["serial"])
@@ -719,6 +755,62 @@ def upgrade_weapon(s, stats, data):
     return None
 
 
+async def supply_action(hub, room, player, data, now):
+    """One server-owned consumable slot, independent of loadout and unlimited ammo."""
+    s, stats = room.mode_state, player.mode_stats
+    pos = player.position()
+    if (s["phase"] in ("ready", "lost") or not pos or player.hp <= 0 or player.car_mode
+            or len(data) < 2 or type(data[1]) is not int):
+        return
+    item = stats.get("supply")
+    key = data[1]
+    if data[0] == "df_open_crate":
+        crate = s["crates"].get(key)
+        if len(data) != 2 or not crate or item or math.dist(pos, crate["pos"]) > CRATE_REACH:
+            return
+        del s["crates"][key]
+        choices = ("orbital", "frost", "repair") if s["hp"] < 100 else ("orbital", "frost")
+        kind = random.choice(choices)
+        stats["supply"] = item = [key, kind, SUPPLIES[kind]]
+        await hub._send_text(player.ws, json.dumps(["df_supply", item]))
+        await hub.broadcast_fun(["df_special", player.id, "open", crate["pos"]], room_id=room.id)
+    else:
+        # Include the remaining count so a duplicate cannot spend the next charge.
+        if (not item or len(data) != 3 or type(data[2]) is not int or (key, data[2]) != (item[0], item[2])
+                or now < stats.get("supply_ready", 0)):
+            return
+        kind = item[1]
+        alive = [m for m in room.zombies if not m.get("dead")]
+        hits = []
+        point = ROAD[-1]
+        if kind == "repair":
+            if s["hp"] >= 100:
+                return
+            s["hp"] = min(100, s["hp"] + 30)
+        elif s["phase"] != "fight" or not alive:
+            return
+        elif kind == "orbital":
+            point = position(min(alive, key=remaining))
+            amount = 450 + min(s["wave"], 40) * 30
+            for m in alive:
+                if math.dist(point, position(m)) <= 9 * UNIT:
+                    hits.append([m["id"], await hit(hub, room, m, amount)])
+        elif kind == "frost":
+            point = pos
+            for m in alive:
+                duration = 1.5 if m["boss"] else 4
+                m["frozen"] = s["clock"] + duration
+                hits.append([m["id"], duration])
+                m.pop("strike", None)
+        item[2] -= 1
+        stats["supply_ready"] = now + .8
+        if not item[2]:
+            del stats["supply"]
+        await hub._send_text(player.ws, json.dumps(["df_supply", stats.get("supply")]))
+        await hub.broadcast_fun(["df_special", player.id, kind, point, hits], room_id=room.id)
+    await hub.broadcast_fun(["df_state", status(room, False)], room_id=room.id)
+
+
 class Defense:
     id = "defense"
     name = "守护高三楼"
@@ -760,6 +852,9 @@ class Defense:
             s = room.mode_state
             stats = player.mode_stats
             value = data[1] if len(data) > 1 and type(data[1]) is int else -1
+            if cmd in ("df_open_crate", "df_use_supply"):
+                await supply_action(hub, room, player, data, now)
+                return True
             if cmd in ("sword", "sword_charge", "wave"):
                 await melee(hub, room, player, data, now)
                 return True
@@ -855,6 +950,8 @@ class Defense:
                 fresh(room)
                 for p in hub._joined_players(hub, room.id):
                     p.mode_stats.pop("threat_after", None)
+                    p.mode_stats.pop("supply", None)
+                    p.mode_stats.pop("supply_ready", None)
                     await stop_spin(hub, p)
                     if any(level > 1 for level in p.mode_stats["levels"]):
                         p.mode_stats["levels"] = [1] * len(GUNS)
@@ -883,6 +980,8 @@ class Defense:
         court = -122 <= x <= -90 and -226 <= z <= -197 and abs(y - 2.18) < 0.35
         if not court and (abs(y) > 0.55 or not self.walkable(x, z)):
             return "请选择室外平地或三拱内院"
+        if any(math.dist(pos, c["pos"]) < 2.7 for c in s["crates"].values()):
+            return "请避开补给宝箱"
         if math.dist(pos, ROAD[-1]) < 4.2 or any(
             i != moving and math.dist(pos, t["pos"]) < 3.1 for i, t in s["towers"].items()
         ):
@@ -991,6 +1090,9 @@ class Defense:
             dt = max(0, dt - before)
             start_wave(s, len(players))
         if s["phase"] == "fight":
+            if s["drop_at"] is not None and clock >= s["drop_at"]:
+                drop_crates(s, len(players))
+                dirty = True
             s["spawn"] -= dt
             if s["left"] and s["spawn"] <= 0 and len(room.zombies) < MAX_LIVE:
                 spawn(room)
@@ -998,12 +1100,15 @@ class Defense:
             heralds = [
                 position(m)
                 for m in room.zombies
-                if m["type"] == "herald" and not m.get("dead") and clock >= m.get("jam", 0)
+                if m["type"] == "herald" and not m.get("dead") and clock >= max(m.get("jam", 0), m.get("frozen", 0))
             ]
             targets = {p.id: (p, pos) for p in players if p.hp > 0 and not p.car_mode and (pos := p.position())}
             attacks = []
             for z in room.zombies:
                 if z.get("dead"):
+                    continue
+                if clock < z.get("frozen", 0):
+                    z["velocity"] = 0
                     continue
                 left = remaining(z) / UNIT
                 waiting, nearby = passing_attack(z, targets, clock, self.walkable, attacks)
@@ -1053,6 +1158,9 @@ class Defense:
                 room.zombies.clear()
                 if not s["hp"]:
                     s.update(phase="lost", left=0)
+                    s["crates"].clear()
+                    for player in players:
+                        player.mode_stats.pop("supply", None)
                 else:
                     if s["wave"] % BOSS_INTERVAL == 0:
                         s["hp"] = min(100, s["hp"] + 15)

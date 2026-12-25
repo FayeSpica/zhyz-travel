@@ -348,6 +348,11 @@
     return {layer,streams,anchors,roads:config.roads,key:s.routes.join()};
   }
   window.defenseMapStale=now=>!mini||now-mini.painted>=115;
+  function crateMark(g,a,b){
+    plate(g,a,b,13,10,2);fill(g,"#ffca63");line(g,ink,1.6);
+    path(g,[[a-6,b-1],[a+6,b-1]]);line(g,ink,1.4);
+    plate(g,a,b,3,4,1);fill(g,ink);
+  }
   window.drawDefenseMini=function(g,x,y,boundary,native,player,yaw,config,s){
     if(!s.routes?.length)return false;
     if(!mini||mini.key!==s.routes.join()||mini.roads!==config.roads||mini.layer.width!==g.canvas.width)
@@ -382,6 +387,10 @@
       const boss=p[5]?.startsWith("巢母·"),r=boss?7:4.3;
       path(g,[[a,b-r],[a+r,b],[a,b+r],[a-r,b]],true);
       fill(g,boss?"#ffb134":"#ff495d");line(g,boss?pale:"#490d20",1.25);
+    }
+    if(s.crates?.length){
+      // A single callout keeps clustered drops from covering the crystal.
+      crateMark(g,161,207);type(g,"宝箱 ×"+s.crates.length,196,207,12,"#ffda87");
     }
     g.translate(x(player[0]),y(player[1]));g.rotate(-yaw);
     const cone=g.createRadialGradient(0,0,1,0,0,35);
@@ -426,6 +435,7 @@
         for(const {kind,level,tx,ty} of cache.markers) towerMark(ctx,tx,ty,kind,level,false);
       }
     }
+    for(const [,p] of state?.crates||[])crateMark(ctx,x(p[0]),y(-p[2]));
     // Gate names remain readable when a tower is built next to a map callout.
     for(const [i,gate] of cache.gates.entries()){
       if(i===lane || (small && world?.length))badge(ctx,gate,i,small,i===lane);

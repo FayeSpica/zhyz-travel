@@ -90,7 +90,7 @@ window.createDefenseArt = function (kit, config) {
       }`
   });
   function model(key,draw) {
-    const detailed=/^(gun|tower|patrol|prism|altar|halo|pad)/.test(key);
+    const detailed=/^(gun|tower|patrol|prism|altar|halo|pad|crate)/.test(key);
     if (!models.has(key)) {
       const vertices=[], shades=[], responses=[];
       function face(a,b,c,col,light=1) {
@@ -1749,6 +1749,64 @@ window.createDefenseArt = function (kit, config) {
     add(wave,pos,pos,530,0,"frost");
     effects.at(-1).radius=config.towers[1][1]*config.unit*(config.towerRange?.[level-1]??1);
   }
+  // All drops share two meshes' geometry, including the inlaid lock and beacon.
+  const crates=new Map();
+  function syncCrates(rows){
+    for(const [id,box] of crates)if(!rows.some(r=>r[0]===id)){
+      box.root.removeFromParent();crates.delete(id);
+    }
+    for(const [id,pos] of rows){
+      if(crates.has(id))continue;
+      const root=place(model("crate",(part,box)=>{
+        box(0,.46,0,1.52,.8,1.05,phosphate,.12);
+        box(0,.87,0,1.59,.34,1.12,0xe69529,.09);
+        box(0,.68,0,1.55,.046,1.09,grade[3]);
+        box(0,1.04,0,.56,.034,.44,black);
+        box(0,1.064,0,.34,.019,.08,gilt);
+        box(0,1.064,0,.08,.019,.34,gilt);
+        for(const side of [-1,1]){
+          box(side*.56,.56,0,.16,1.05,1.17,gunmetal,.05);
+          box(side*.56,.98,0,.085,.22,1.19,steel);
+          box(side*.775,.4,0,.09,.33,.48,black);
+          box(side*.821,.44,0,.04,.069,.34,aqua);
+          box(0,.65,side*.56,.32,.35,.13,black);
+          box(0,.65,side*.64,.17,.17,.045,grade[3]);
+          box(0,.31,side*.525,.77,.17,.027,black);
+          for(let j=-3;j<=3;j++)box(j*.097,.31,side*.55,.032,.126,.025,gunmetal);
+          for(const sign of [-1,1]){
+            box(side*.56,.13,sign*.45,.27,.26,.36,black);
+            box(side*.56,.44,sign*.594,.12,.19,.05,brass);
+            part(side*.56,.44,sign*.63,.056,.015,.056,steel,6,1,true);
+            box(side*.319,.89,sign*.56,.24,.068,.025,phosphate);
+            box(side*.319,.891,sign*.58,.18,.028,.018,grade[3]);
+          }
+        }
+      }),pos);
+      const mark=model("dropSignal",(_p,_b,_o,face,ring)=>{
+        ring(.025,1.13,.052,grade[3],0,32);
+        for(let i=0;i<4;i++){
+          const a=i*Math.PI/2,b=a+Math.PI/2;
+          const l=polar(a,.22,1.69),r=polar(b,.22,1.69);
+          face(l,r,[0,2.02,0],[0xa54509,0x8e5007,gilt]);
+          face(l,r,[0,1.34,0],[0x803007,0x56240a,grade[3]]);
+          face(polar(a,.09,1.94),polar(b,.09,1.94),[0,6,0],[0x642709,0x642709,0x000000]);
+        }
+      });
+      mark.material=bloom;root.add(mark);
+      root.rotation.y=.28;root.scale.setScalar(config.unit);
+      crates.set(id,{root,mark,start:performance.now(),pos});
+    }
+  }
+  function special(kind,p){
+    if(kind==="open"||kind==="repair"){
+      upgradePulse(p,kind==="open"?3:2,kind==="open"?1.5:4,kind==="open"?1:2.2);
+    }else if(kind==="orbital"){
+      beam([p[0],p[1]+55,p[2]],p,"rail",grade[3],1.3,490);
+      impact(p,2,3);
+      const shock=model("orbitalShock",(_p,_b,_o,_f,ring)=>ring(.15,1,.18,gold));
+      shock.material=bloom;add(shock,p,p,510,0,"shock");effects.at(-1).radius=9*config.unit;
+    }else if(kind==="frost")freeze(p,0);
+  }
   let nextGlow=0,poseMoving=false;
   function frame(now,player,hp){
     const reduced=coarse||!!document.body?.classList.contains("siege-low");
@@ -1769,6 +1827,15 @@ window.createDefenseArt = function (kit, config) {
       glints.rotation.y=now*.0004;
       glints.position.y=home[1]+2.52+Math.sin(now*.0026)*.24;
       glow.position.y=halo.position.y=crystal.position.y=home[1]+2.62+Math.sin(now*.002)*.13;
+    }
+    let beacon=false;
+    for(const {root,mark,start,pos} of crates.values()){
+      root.visible=(pos[0]-player[0])**2+(pos[2]-player[2])**2<90**2;
+      if(!root.visible)continue;
+      const t=Math.min(1,(now-start)/650);
+      root.position.y=pos[1]+7*(1-t*t);
+      mark.rotation.y=now*.002;
+      beacon=true;
     }
     for(const tower of pads.values()){
       const p=tower.root.position;
@@ -1832,7 +1899,7 @@ window.createDefenseArt = function (kit, config) {
         }
       }
     }
-    if((visible&&now>=nextGlow)||animate||poseMoving){
+    if(((visible||beacon)&&now>=nextGlow)||animate||poseMoving){
       poseMoving=false;
       nextGlow=now+33;
       window.__campusRequestRender?.();
@@ -1851,5 +1918,5 @@ window.createDefenseArt = function (kit, config) {
     creatures.dispose();
     finish.dispose();grain.dispose();material.dispose();blastMat.dispose();glowTex.dispose();glowMat.dispose();
   }
-  return {pose,view,update,preview,focus,reload,frame,burst,shot,kick,dispose,monster,freeze};
+  return {pose,view,update,preview,focus,reload,frame,burst,shot,kick,dispose,monster,freeze,syncCrates,special};
 };

@@ -51,7 +51,8 @@ window.createDefenseCreatures=function(kit,config,grain){
         lit+=vec3(.97,.89,.82)*pow(gloss,12.+shell*45.)*(.056+.57*shell+polish*.29);
         lit+=vec3(.97,.45,.26)*pow(max(0.,dot(N,normalize(vec3(-1.,.1,.14)))),8.)*.20;
         if(tint.w>1.5)lit=tint.rgb*(2.25+motion.y*.25)+vec3(.12)*pow(gloss,8.);
-        lit+=motion.z*vec3(.65,.14,.06);
+        if(motion.z<0.)lit=lit*vec3(.35,.76,1.)+vec3(.06,.32,.6);
+        else lit+=motion.z*vec3(.65,.14,.06);
         gl_FragColor=vec4(lit,1.);
         #include <colorspace_fragment>
       }`
@@ -423,6 +424,9 @@ window.createDefenseCreatures=function(kit,config,grain){
       const detailed=d2<((near?31:26)*scale)**2;
       if(detailed!==near){near=detailed;body.geometry=sculpt(type,!near)}
       const now=performance.now(),phase=now*.001*tempo+id;
+      if(now<group.userData.frozenUntil){
+        impact=-1;body.position.z=0;delete group.userData.strike;return;
+      }
       swing=Math.sin(phase);flap=Math.cos(phase);
       impact=Math.max(0,1-(now-(group.userData.hit??-500))/176);
       body.rotation.x=(type==="sprinter"?.184:type==="hound"?.066*flap:0)-.19*Math.sin(impact*Math.PI);

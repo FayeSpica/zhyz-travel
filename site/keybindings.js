@@ -7,7 +7,7 @@
     }],
     ["战斗与守护高三楼", {
       KeyQ:"切换道具", KeyJ:"使用武器", KeyB:"商店 / 道具瞄准", KeyF:"前线 / 自由飞行", KeyH:"回防", KeyG:"立即开波",
-      KeyE:"升级工事", KeyM:"移动工事", KeyX:"拆除工事",
+      KeyE:"升级工事", KeyM:"移动工事", KeyX:"拆除工事", KeyT:"开启宝箱", KeyZ:"使用宝箱奖励",
       Digit1:"主武器 1", Digit2:"主武器 2", Digit3:"主武器 3", Digit4:"青霜剑", Digit5:"手雷"
     }],
     ["视角与工具", {
@@ -27,7 +27,7 @@
     // Keep existing custom bindings when introducing additional actions.
     if (saved) {
       const used = new Set(Object.values(saved));
-      for (const code of ["KeyG","KeyE","KeyM","KeyX"]) if (!saved[code]) {
+      for (const code of ["KeyG","KeyE","KeyM","KeyX","KeyT","KeyZ"]) if (!saved[code]) {
         saved[code] = [code, ...keys].find(k => !used.has(k));
         used.add(saved[code]);
       }
