@@ -182,18 +182,23 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
   document.addEventListener("mousemove", e => {
     if (!locked() || (follow && e.target !== canvas)) return;
     const ads = window.__defense?.active && window.__defenseADS;
-    const scale = ads?.amount ? 1 - ads.amount * (1 - ads.fov / 62) : 1;
+    const scale = ads?.sensitivity || 1;
     if (e.movementX || e.movementY) look(e.movementX * scale, e.movementY * scale);
   });
   canvas.addEventListener("pointerleave", e => {
     if (follow && e.pointerType === "mouse") release();
   });
+  canvas.addEventListener("contextmenu", e => {
+    if (window.__defense?.active && desktop()) e.preventDefault();
+  }, true);
   let dragStart;
   canvas.addEventListener("pointerdown", e => {
     if (e.pointerType !== "mouse" || e.ctrlKey || !available()) return;
     // Keep compatibility mouse events for button chords. Pointer events alone
     // only report down for the first button and up for the last.
     if (e.button === 2 && window.__defenseADS?.start()) {
+      // Keep mouse events for held ADS chords, suppress native right-click for the toggle.
+      if (window.__defense.gun === 6) e.preventDefault();
       e.stopImmediatePropagation();
       if (!locked()) capture();
       return;
@@ -225,7 +230,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
       window.__campusHands?.cancel("mouse");
   });
   function mouseUp(e) {
-    if (e.button === 2) window.__defenseADS?.release();
+    if (e.button === 2) window.__defenseADS?.buttonUp();
     if (e.button !== 0 || (e.pointerType && e.pointerType !== "mouse")) return;
     if (window.__defense?.active) { dragStart = null; return; }
     if (!dragStart && available()) window.__campusHands?.release("mouse");

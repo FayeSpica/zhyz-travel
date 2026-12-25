@@ -18,7 +18,7 @@
     ["多管火箭巢","同时打击 3 个目标","M9 7h26v20H9zM13 11v4h4v-4zM20 11v4h4v-4zM27 11v4h4v-4zM13 19v4h4v-4zM20 19v4h4v-4zM27 19v4h4v-4z"],
     ["地刺陷阱","贴地群伤 · 对空无效","M5 30 9 14l4 16 5-24 4 24 4-24 5 24 4-16 4 16z"]
   ];
-  const hints=["长按预旋","近身散射","延迟爆破","近战重击","投掷爆破","中远程连射","高倍精瞄","近身速射","电浆溅射","直线贯穿"];
+  const hints=["长按预旋","近身散射","延迟爆破","近战重击","投掷爆破","中远程连射","右键 2× / 5×","近身速射","电浆溅射","直线贯穿"];
   const colors=["#ffda7a","#58f4dc","#ff7761","#7fc2ff","#ffda7a","#d5f77e","#c9a2ff","#ff7761","#ffda7a","#c9a2ff","#58f4dc","#d5f77e","#ffda7a","#ff7761","#d5f77e"];
   const shop=document.querySelector("#dfShop"),box=document.getElementById("dfStore");
   const css=document.createElement("style");

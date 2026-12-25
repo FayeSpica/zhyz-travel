@@ -293,7 +293,7 @@
       bar.style.setProperty("--tint",window.__defenseTint(k));
       $("dfProfile").innerHTML=window.__defenseIcon(k);
       $("dfSwitch").querySelector("b").textContent=names[k];
-      $("dfSwitch").title=isGun?"切换装备 · 按住右键精瞄":"切换装备";
+      $("dfSwitch").title=k===6?"单击右键 · 2× / 5× / 收镜":isGun?"切换装备 · 按住右键精瞄":"切换装备";
     }
     bar.classList.toggle("loading",!!loading);
     bar.classList.toggle("low",low&&!loading);
@@ -462,7 +462,7 @@
     if(placing!=null&&now>=previewAt){preview(w,pos);previewAt=now+50}
     if(!playing()||blocked()||placing!=null){
       window.__defenseInteract?.clear();
-      if(holding)release(true);
+      if(holding||window.__defenseADS.active)release(true);
     }else if(state.towers.length)window.__defenseInteract?.frame(now,w,pos,state,config,actions);
     else window.__defenseInteract?.clear();
     decals?.frame(now);
@@ -718,6 +718,7 @@
     get gun(){return guns[self]??0}, get names(){return names},
     get sword(){return active&&guns[self]===3},
     get placing(){return placing!=null},
+    get reloading(){return !!loading},
     cycle:step=>choose((loadout.indexOf(selected)+step+loadout.length)%loadout.length),
     pose(root,group,distance){
       if(!art)return;

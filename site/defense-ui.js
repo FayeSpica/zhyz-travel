@@ -92,7 +92,7 @@
       <circle r="239" stroke="#748d98" stroke-opacity=".46"/>
       <circle r="247" stroke="#07111a" stroke-width="6"/>
       ${scopeAxes}
-    </svg></div>
+    </svg><span id="dfMagnification"></span></div>
     <div id="dfAim" aria-hidden="true"><svg viewBox="0 0 64 64">
       <g transform="translate(32 32)">
         <circle id="dfSpin" r="24" fill="none" stroke="#80f6eb" pathLength="100" stroke-dasharray="100" transform="rotate(-90)" style="display:none"/>
@@ -227,6 +227,8 @@
     width:min(80dvh,84vw);aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 120vmax #030910ef;
     background:radial-gradient(closest-side,transparent 58%,#07121a25 84%,#04111ddd)}
   #df.scoped #dfScope{display:block}
+  #dfMagnification{position:absolute;bottom:11%;left:55%;font:700 clamp(12px,2dvh,20px) monospace;
+    color:#effaff;letter-spacing:.04em;text-shadow:0 1px 3px #08121b;background:#08121b99;border-radius:4px;padding:2px 6px}
   #dfScope svg{display:block;width:100%;height:100%;stroke:#091018;stroke-width:1.15;filter:drop-shadow(0 0 .75px #d6f6ff80)}
   #dfAim svg{display:block;width:64px;height:64px;overflow:visible;stroke-width:1.65;
     filter:drop-shadow(0 1px 1px #061421) drop-shadow(0 0 1px #0009)}
@@ -263,7 +265,9 @@
   `;
   document.head.append(css);
   const aim=hud.querySelector("#dfAim"),spread=aim.querySelector(".dfSpread"),bloom=aim.querySelector(".dfBloom");
-  const fovs=[42,48,43,0,0,36,15,44,39,27];
+  const fovs=[42,48,43,0,0,36,0,44,39,27];
+  const sniper=6, label=hud.querySelector("#dfMagnification");
+  let stage=0, power=2, sensitivity=1;
   let kind=0, held=false, progress=0, frame=0, last=0, expansion=0;
   const amount=()=>progress*progress*(3-2*progress);
   // Scale in sight-local SVG coordinates, never relative to an asymmetric path's bounds.
@@ -272,11 +276,12 @@
   }
   function update(){
     const now=performance.now();
-    const speed=held?(kind===6?225:150):-135;
+    const speed=held?(kind===sniper?155:150):-135;
     progress=Math.min(1,Math.max(0,progress+(now-last)/speed));
     last=now;
     scaleReticle();
-    hud.classList.toggle("scoped",kind===6 && progress>.82);
+    hud.classList.toggle("scoped",kind===sniper && progress>.82);
+    if(!progress)sensitivity=1;
     frame=progress===(held?1:0)?0:requestAnimationFrame(update);
     window.__campusRequestRender?.();
   }
@@ -290,18 +295,41 @@
   window.__defenseADS={
     get active(){return held},
     get amount(){return amount()},
-    get fov(){return fovs[kind]},
-    get scoped(){return kind===6 && progress>.82},
+    get scoped(){return kind===sniper && progress>.82},
+    get sensitivity(){return sensitivity},
+    // Use the actual projection so both camera modes get the same magnification.
+    fieldOfView(base){
+      const zoom=amount();
+      if(kind!==sniper){
+        sensitivity=1-zoom*(1-fovs[kind]/62);
+        return base+(fovs[kind]-base)*zoom;
+      }
+      sensitivity=1+(1/power-1)*zoom;
+      return Math.atan(Math.tan(base*Math.PI/360)*sensitivity)*360/Math.PI;
+    },
     start(){
       const d=window.__defense;
-      if(!d?.active||d.placing||aim.hidden||!fovs[d.gun])return false;
+      if(!d?.active||d.placing||d.reloading||aim.hidden||(!fovs[d.gun]&&d.gun!==sniper))return false;
       kind=d.gun;
-      focus(true);
+      if(kind===sniper){
+        stage=(stage+1)%3;
+        if(stage){
+          power=stage===1?2:5;
+          label.textContent=power+"×";
+        }
+        focus(stage!==0);
+        window.__campusRequestRender?.();
+      }else focus(true);
       return true;
     },
-    release(){focus(false)},
+    buttonUp(){if(kind!==sniper)focus(false)},
+    release(){stage=0;focus(false)},
     equip(k){
-      focus(false);
+      this.release();
+      if(frame)cancelAnimationFrame(frame);
+      frame=progress=0;sensitivity=1;kind=k;
+      hud.classList.remove("scoped");
+      scaleReticle();
       window.__defenseRecoil.reset();
       spread.setAttribute("d",reticles[k]||"");
       spread.setAttribute("stroke",k===8||k===9?tints[k]:"white");
