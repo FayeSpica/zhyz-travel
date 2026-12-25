@@ -106,6 +106,10 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.now += seconds
         await self.m.tick(self.h, self.r, self.now, seconds)
 
+    async def spin_up(self):
+        await self.cmd("df_spin", True)
+        self.now += df.SPIN_UP
+
     async def start_fight(self):
         if self.s["phase"] == "ready":
             await self.cmd("df_start")
@@ -143,6 +147,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
     async def test_countdown_training_and_skip(self):
         await self.cmd("df_start")
         put(self.p, df.ROAD[-2])
+        await self.spin_up()
         await self.cmd("df_fire", *sight(self.p, df.ROAD[-1]))
         self.assertEqual(self.p.mode_stats["ammo"][0], df.CAPACITY[0] - 1)
         await self.cmd("df_build", [-108.7, 2.18, -206.1], 1, 0)
@@ -183,6 +188,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         df.spawn(self.r)
         z = self.r.zombies[0]
         put(self.p, df.sample(25)[0])
+        await self.spin_up()
         ray = sight(self.p, z)
         for bad in [
             [],
@@ -335,16 +341,17 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         z = self.r.zombies[0]
         hp = z["hp"]
         put(self.p, df.ROAD[-1])
-        await df.shoot(self.h, self.r, self.p, sight(self.p, z), 1)
+        await self.spin_up()
+        await df.shoot(self.h, self.r, self.p, sight(self.p, z), self.now)
         self.assertEqual(z["hp"], hp)
         put(self.p, df.sample(18)[0])
         reverse = sight(self.p, z)
         reverse[3:6] = [-v for v in reverse[3:6]]
-        await df.shoot(self.h, self.r, self.p, reverse, 2)
+        await df.shoot(self.h, self.r, self.p, reverse, self.now + 1)
         self.assertEqual(z["hp"], hp)
 
         for _ in range(5):
-            await df.shoot(self.h, self.r, self.p, sight(self.p, z), 3)
+            await df.shoot(self.h, self.r, self.p, sight(self.p, z), self.now + 2)
         self.assertEqual(z["hp"], hp - df.GUNS[0][2])
         for command in ("wave", "sword", "equip", "car"):
             self.assertTrue(await self.m.handle_command(self.h, self.r, self.p, [command]))
@@ -367,12 +374,101 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             await self.m.tick(self.h, self.r, 2, 0.1)
         self.assertEqual(self.s["kills"], 3)
 
+    async def test_gatling_trigger_edges_and_coast(self):
+        put(self.p, df.ROAD[-2])
+        ray = sight(self.p, df.ROAD[-1])
+        stats = self.p.mode_stats
+        self.h.broadcast_fun = AsyncMock()
+        self.assertEqual((df.CONFIG["spinUp"], df.CONFIG["spinDown"]), (0.48, 0.72))
+        for args in ((), (1,), ("true",), (True, 1), (False,)):
+            await self.cmd("df_spin", *args)
+        await self.cmd("df_fire", *ray)
+        self.h.broadcast_fun.assert_not_awaited()
+        await self.cmd("df_spin", True)
+        self.h.broadcast_fun.assert_awaited_once_with(["df_spin", self.p.id, True, 0], room_id=self.r.id)
+        self.now += 0.24
+        await self.cmd("df_spin", True)  # Duplicate input cannot restart or accelerate the motor.
+        self.assertEqual(self.h.broadcast_fun.await_count, 1)
+        await self.cmd("df_spin", False)
+        self.assertAlmostEqual(self.h.broadcast_fun.call_args.args[0][3], 0.5)
+        self.now += 0.18
+        await self.cmd("df_spin", True)
+        self.assertAlmostEqual(self.h.broadcast_fun.call_args.args[0][3], 0.25)
+        self.now += 0.33  # 30 ms short of full speed.
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(stats["ammo"][0], 200)
+        self.now += 0.01  # 20 ms early is within grace.
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(stats["ammo"][0], 199)
+        self.now += 0.03  # Grace cannot stack with the next round's cooldown.
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(stats["ammo"][0], 199)
+        await self.cmd("df_spin", False)
+        self.h.broadcast_fun.assert_awaited_with(["df_spin", self.p.id, False, 1], room_id=self.r.id)
+        self.now += 0.1
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(stats["ammo"][0], 199)
+        self.now += 0.63
+        await self.cmd("df_spin", True)
+        self.assertEqual(self.h.broadcast_fun.call_args.args[0][3], 0)
+
+    async def test_gatling_full_belt_and_reload(self):
+        put(self.p, df.ROAD[-2])
+        ray = sight(self.p, df.ROAD[-1])
+        stats = self.p.mode_stats
+        self.assertEqual(df.GUNS[0], (0.05, 68, 14))
+        await self.spin_up()
+        start = self.now
+        for n in range(200):
+            self.now = start + n * 0.05
+            if n == 199:
+                self.h.broadcast_fun = AsyncMock()
+            await self.cmd("df_fire", *ray)
+            self.assertEqual(stats["ammo"][0], 199 - n)
+        self.assertAlmostEqual(stats["ready"] - start, 10)
+        self.assertNotIn("spin", stats)
+        self.assertAlmostEqual(stats["loading"] - self.now, 3.4)
+        events = [c.args[0] for c in self.h.broadcast_fun.call_args_list]
+        self.assertEqual(events[-2:], [["df_spin", self.p.id, False, 0], ["df_reload", self.p.id, 0, 3400]])
+        await self.advance(3.39)
+        await self.cmd("df_spin", True)
+        self.assertNotIn("spin", stats)
+        self.assertEqual(stats["ammo"][0], 0)
+        await self.advance(0.02)
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(stats["ammo"][0], 200)
+        await self.spin_up()
+        await self.cmd("df_fire", *ray)
+        self.assertEqual(stats["ammo"][0], 199)
+
+    async def test_gatling_late_join_and_switch_reset(self):
+        put(self.p, df.ROAD[-2])
+        self.h._send_text = AsyncMock()
+        await self.cmd("df_spin", True)
+        self.now += 0.24
+        q = app.Player(object(), 2, name="joiner", room_id=self.r.id, joined=True)
+        self.h.clients[q.ws] = q
+        await self.m.on_join(self.h, self.r, q)
+        init, spin = [json.loads(c.args[1]) for c in self.h._send_text.call_args_list]
+        self.assertEqual(init[0], "df_init")
+        self.assertEqual(spin[:3], ["df_spin", self.p.id, True])
+        self.assertAlmostEqual(spin[3], 0.5)
+        self.now += 0.24
+        await self.cmd("df_gun", 1)
+        await self.cmd("df_spin", True)
+        self.assertNotIn("spin", self.p.mode_stats)
+        await self.cmd("df_gun", 0)
+        await self.cmd("df_spin", True)
+        await self.cmd("df_fire", *sight(self.p, df.ROAD[-1]))
+        self.assertEqual(self.p.mode_stats["ammo"][0], 200)
+
     async def test_training_and_reload(self):
         put(self.p, df.ROAD[-2])
         ray = sight(self.p, df.ROAD[-1])
         stats = self.p.mode_stats
         self.h.broadcast_fun = AsyncMock()
         self.assertEqual(stats["ammo"], list(df.CAPACITY))
+        await self.spin_up()
         await self.cmd("df_fire", *ray)
         self.assertEqual(self.h.broadcast_fun.call_args.args[0][0], "df_shot")
         self.assertEqual(stats["ammo"][0], df.CAPACITY[0] - 1)
@@ -399,6 +495,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         put(self.p, df.ROAD[-2])
         ray = sight(self.p, df.ROAD[-1])
         stats = self.p.mode_stats
+        await self.spin_up()
         await self.cmd("df_fire", *ray)
         await self.cmd("df_reload")
         await self.cmd("df_gun", 1)
@@ -572,6 +669,8 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
                     if math.dist(df.position(z), pos) < 60:
                         stats = self.p.mode_stats
                         if "loading" not in stats:
+                            if "spin" not in stats:
+                                await self.cmd("df_spin", True)
                             await self.cmd("df_fire", *sight(self.p, z))
                             if "loading" in stats:
                                 reloads += 1
@@ -717,7 +816,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(messages[0].args[0], ["df_levels", self.p.id, [2] + [1] * 9])
         self.assertEqual(messages[0].kwargs["room_id"], self.r.id)
         self.assertEqual(messages[1].args[0][1]["cash"], 50)
-        self.assertEqual((stats["ready"], stats["loading"], stats["ammo"][0]), (25, 16, 57))
+        self.assertEqual((stats["ready"], stats["loading"], stats["ammo"][0]), (25, 16, df.CAPACITY[0] - 3))
         await self.cmd("df_upgrade", 0, 2)
         self.assertEqual(json.loads(self.h._send_text.call_args.args[1]), ["df_error", "补给不足"])
         self.s["cash"] = 450
@@ -833,7 +932,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.s["unlimited"] = True
         line = [(0, i) for i in range(14, 23)]
         for gun, positions, expected in (
-            (0, [(0, 8)], [44]),
+            (0, [(0, 8)], [33]),
             (5, [(0, 8)], [61]),
             (6, [(0, 8)], [667]),
             (7, [(0, 20)], [28]),  # Long-range damage drop and armour bonus.
@@ -848,6 +947,8 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
                 await self.cmd("df_buy", 0, gun)
                 await self.cmd("df_upgrade", gun, 1)
                 await self.cmd("df_upgrade", gun, 2)
+                if gun == df.GATLING:
+                    await self.spin_up()
                 self.now += 2
                 await self.cmd("df_fire", 0, 1.2, 0, 0, 0, 1, 180)
                 self.assertEqual([1000 - z["hp"] for z in mobs], expected)

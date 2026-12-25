@@ -22,6 +22,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 4 12 8-12 8z"/></svg>
       继续战斗 <kbd>Esc</kbd>
     </button>
+    <button type="button" id="dfPerspective">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8V3h5m10 0h5v5m0 8v5h-5M7 21H2v-5"/><circle cx="12" cy="12" r="4"/></svg>
+      <span></span><kbd></kbd>
+    </button>
     <button type="button" id="dfReturn">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-8 9 8M5 10v11h5v-7h4v7h5V10"/></svg>
       返回主页
@@ -131,6 +135,8 @@
     for (const code of movement) window.dispatchEvent(new KeyboardEvent("keyup",{code}));
     movement.clear();
     menu.querySelector("header b").textContent = $("dfRoom").textContent;
+    $("dfPerspective").querySelector("span").textContent = window.__campusWorld.firstPerson ? "切换至第三人称" : "切换至第一人称";
+    $("dfPerspective").querySelector("kbd").textContent = window.__keyLabel?.("KeyC") || "C";
     confirmId = null;
     if (!pending) notice.textContent = "";
     renderRoster();
@@ -143,6 +149,7 @@
     if (resumeLook && eligible()) window.__campusDesktop?.capture();
   }
   $("dfContinue").onclick = resume;
+  $("dfPerspective").onclick = () => { resume(); $("perspective").click(); };
   $("dfReturn").onclick = () => {
     const url = new URL(location.href);
     url.searchParams.delete("room");
@@ -155,6 +162,7 @@
     const esc = e.code === "Escape" || e.key === "Escape";
     if (menu.open) {
       e.stopImmediatePropagation();
+      if(e.code==="KeyC"&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey)$("dfPerspective").click();
       if (e.repeat && (e.code === "Space" || e.code === "Enter")) e.preventDefault();
       if (esc) {
         e.preventDefault();

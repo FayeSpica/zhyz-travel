@@ -16,7 +16,7 @@
   const style = document.createElement("style");
   style.textContent = `
     #dfTowerFocus{
-      left:50%;top:calc(43% + 46px);transform:translateX(-50%);display:grid;align-items:center;
+      left:50%;top:calc(var(--dfSight,43%) + 46px);transform:translateX(-50%);display:grid;align-items:center;
       grid-template-columns:repeat(5,auto);gap:6px 13px;white-space:nowrap;padding:8px 14px;background:var(--dfPanel);border:1px solid #bbecff42;
       border-left:3px solid var(--grade);border-radius:5px;box-shadow:0 4px 16px #02131d52;
       pointer-events:none;font-variant-numeric:tabular-nums}
@@ -31,8 +31,8 @@
     #dfTowerFocus .confirm{color:#ffac92}
     #dfTowerFocus .confirm kbd{color:#24130d;border-color:#ffccb4;background:#ffac92}
     @media(max-height:560px),(max-width:990px){
-      #dfTowerFocus{top:calc(43% + 32px);font-size:12px;padding:5px 10px;gap:3px 10px}
-      #dfTowerFocus:not([hidden])~#dfNotice{top:calc(43% + 99px)}
+      #dfTowerFocus{top:calc(var(--dfSight,43%) + 32px);font-size:12px;padding:5px 10px;gap:3px 10px}
+      #dfTowerFocus:not([hidden])~#dfNotice{top:calc(var(--dfSight,43%) + 99px)}
     }
     @media(max-width:990px){
       #df:has(#dfTowerFocus:not([hidden])) #dfIntel ul{display:none}
@@ -71,7 +71,7 @@
     for (const tower of state.towers) {
       const p = tower[3], dx = pos[0]-p[0], dy = pos[1]-p[1], dz = pos[2]-p[2];
       if (dx*dx + dy*dy + dz*dz > range2) continue;
-      ray ||= world.aimRay(innerWidth * .5, innerHeight * .43);
+      ray ||= world.aimRay(innerWidth * .5, innerHeight * window.__defense.sight);
       if (!ray) return;
       const hit = entry(ray, tower, unit, depth);
       if (hit < depth) {

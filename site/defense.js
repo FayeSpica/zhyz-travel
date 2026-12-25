@@ -2,7 +2,7 @@
   "use strict";
   const $=id=>document.getElementById(id),world=()=>window.__campusWorld;
   const hud=$("df"),shop=$("dfShop"),prompt=$("dfPrompt"),aim=$("dfAim");
-  const names=["水瓶重机枪","墨水霰弹枪","汽水榴弹炮","青霜剑","手雷","突击步枪","狙击步枪","冲锋枪","电浆步枪","磁轨步枪"];
+  const names=["水瓶加特林","墨水霰弹枪","汽水榴弹炮","青霜剑","手雷","突击步枪","狙击步枪","冲锋枪","电浆步枪","磁轨步枪"];
   const store=window.__defenseStore,towers=store.names,gates=["南门","东门","西门"];
   let loadout=[0,1,2,3,4],owned=[0,1,2];
   const initialLevels=names.map(()=>1);
@@ -12,6 +12,41 @@
   let active=false,socket,self,config,state,art,guns={},pending,raf,noticeTimer,hitTimer;
   let holding=false,aimUntil=0,nextFire=0,travelAt=0,selected=null,lastArea=0;
   let moving=null,decals,lastCount=0,placing=null,site,previewAt=0,ammo=[],loading,grenadeAt=0,lastTimer=-1;
+  let first=false,preparedSight=false;
+  const sight=()=>first ? .5 : placing!=null ? .515 : .43;
+  const motors=new Map(),spinRing=$("dfSpin");
+  // Reserve unacknowledged rounds near the end of a belt. Ignore stale
+  // reservations if a shot missed the server's timing window.
+  const inFlight=[];
+  function motor(id){
+    if(!motors.has(id))motors.set(id,new window.DefenseRotor(config));
+    return motors.get(id);
+  }
+  function stopMotor(reset=false){
+    const rotor=motors.get(self);
+    if(!rotor)return;
+    if(rotor.on||reset){
+      const now=performance.now();
+      if(rotor.on)send("df_spin",false);
+      window.__campusActionAudio?.motor?.(false,reset?0:rotor.speed(now));
+      if(reset)motors.delete(self);
+      else rotor.set(false,now);
+      spinRing.style.display="none";
+    }
+  }
+  function spin(now){
+    const rotor=motor(self);
+    if(!rotor.on){
+      rotor.set(true,now);
+      send("df_spin",true);
+      window.__campusActionAudio?.motor?.(true,rotor.initial);
+      spinRing.style.display="";
+    }
+    const speed=rotor.speed(now);
+    if(speed<1){spinRing.style.strokeDashoffset=100*(1-speed);return false}
+    if(spinRing.style.display!=="none")spinRing.style.display="none";
+    return true;
+  }
   const send=(...data)=>{if(active&&socket?.readyState===1)socket.send(JSON.stringify(data))};
   const playing=()=>active&&config&&state&&state.phase!=="lost";
   const blocked=()=>window.__campusModeOpen||window.__campusDead||document.hidden||shop.open||
@@ -77,7 +112,7 @@
     if(!window.__campusDesktop?.locked())$("mouseLook")?.click();
   }
   function preview(w,pos){
-    const ray=w.aimRay(innerWidth*.5,innerHeight*.515);
+    const ray=w.aimRay(innerWidth*.5,innerHeight*sight());
     if(!ray)return;
     const limit=28,dist=w.sightDistance(ray,limit);
     const p=ray.origin.map((v,i)=>v+ray.direction[i]*dist);
@@ -140,7 +175,7 @@
     $("dfDanger").textContent=fight?`剩余 ${s.remaining}${s.lane==null?"":"　·　"+gates[s.lane]+"距水晶 "+s.distance+" m"}`:"";
     prompt.hidden=fight||placing!=null;
     aim.hidden=end||guns[self]===3&&placing==null;
-    aim.style.top=placing==null?"43%":"51.5%";
+    aim.style.top=placing!=null&&!first?"51.5%":"";
     $("dfBuild").disabled=end;
     if(!fight){
       prompt.firstChild.textContent=({ready:"三拱内院 · 备战",countdown:"入侵信号锁定",break:s.wave%config.bossInterval===0?"击退巢母 · 修复水晶":s.unlimited?"防守成功 · 准备下一波":"防守成功 · 补给 +50",lost:"防线失守"})[s.phase];
@@ -206,10 +241,23 @@
   $("dfSwitch").onclick=()=>window.__defense.cycle(1);
   function fire(now,pos){
     const w=world(),k=guns[self];
-    if(socket?.readyState!==1||k===3||k!==selected||now<nextFire||k===4&&now<grenadeAt)return;
+    if(socket?.readyState!==1||k===3||k!==selected||k===4&&now<grenadeAt)return;
     if(loading&&(k!==1||!ammo[1]))return;
+    if(k===0&&ammo[k]&&!spin(now)){
+      // Pay the first collision query during spin-up, then aim again at discharge.
+      if(!preparedSight&&motor(self).speed(now)>.16){
+        const ray=w.aimRay(innerWidth*.5,innerHeight*sight());
+        if(ray){w.sightDistance(ray,config.guns[k][1]*config.unit);preparedSight=true}
+      }
+      return;
+    }
+    if(now<nextFire)return;
     if(config.capacity[k]&&!ammo[k]){sound(9);reload();nextFire=now+300;return}
-    const ray=w.aimRay(innerWidth*.5,innerHeight*.43);
+    if(k===0){
+      while(inFlight.length&&now-inFlight[0]>240)inFlight.shift();
+      if(inFlight.length>=ammo[0])return;
+    }
+    const ray=w.aimRay(innerWidth*.5,innerHeight*sight());
     if(!ray)return;
     const [delay,reach]=config.guns[k];
     const distance=w.sightDistance(ray,reach*config.unit+Math.hypot(...ray.origin.map((v,i)=>v-pos[i])));
@@ -218,6 +266,7 @@
     // The first campus raycast can be expensive. Start the cooldown at send,
     // not at pointerdown, or the server rejects round two as too early.
     const at=performance.now();
+    if(k===0)inFlight.push(at);
     sound(k===4?8:k>=5?k+10:k);
     // Fire through the last rendered reticle, then move the camera for the
     // next round. Local kick must not depend on the round-trip to df_shot.
@@ -226,7 +275,9 @@
       art?.kick(w.getActorRoot(),k,at);
     }
     aimUntil=at+800;
-    nextFire=at+(k===4?460:delay*1000);
+    // Carry a small amount of frame jitter at 20 rounds/s, never a stalled frame.
+    const drift=k===0&&at-nextFire<32?Math.min(14,at-nextFire):0;
+    nextFire=at-drift+(k===4?460:delay*1000);
     if(k===4){grenadeAt=at+delay*1000;holding=false;paintGun()}
   }
   function press(){
@@ -245,6 +296,7 @@
   }
   function release(cancel=false){
     holding=false;
+    stopMotor();
     if(cancel){window.__defenseADS?.release();window.__campusHands?.cancel("defense")}
     else window.__campusHands?.release("defense");
   }
@@ -281,7 +333,7 @@
     if(!active)return;
     raf=requestAnimationFrame(frame);
     const w=world(),kit=window.__campusMobKit;
-    if(!config||!kit||!w?.isWalking()||document.hidden){holding=false;return}
+    if(!config||!kit||!w?.isWalking()||document.hidden){if(holding)release(true);return}
     const pos=w.getPlayer()?.position;
     if(!pos)return;
     if(!art){art=window.createDefenseArt(kit,config);art.update(state.towers)}
@@ -328,8 +380,9 @@
     clearTimeout(hitTimer);hitTimer=setTimeout(()=>{$("dfHit").textContent="";aim.classList.remove("hit")},220);
   }
   function leave(){
-    release(true);active=false;cancelAnimationFrame(raf);
+    stopMotor(true);motors.clear();inFlight.length=0;release(true);active=false;cancelAnimationFrame(raf);
     window.__defenseRecoil.reset();
+    first=false;hud.classList.remove("first");
     window.__defenseInteract?.clear();
     window.__dfBrief?.stop();
     decals?.dispose();decals=null;
@@ -376,6 +429,7 @@
     }
     if(cmd==="df_state"){
       if(a.phase==="ready" && state?.phase!=="ready"){
+        stopMotor(true);motors.clear();
         const home=config.roads[0].at(-1);
         pending=[[home[0]-3.22,home[1],home[2]-5.65],.38];
       }
@@ -399,6 +453,8 @@
       window.__campusRequestRender?.();
     }
     if(cmd==="df_gun"){
+      if(a===self)stopMotor(true);
+      else motors.delete(a);
       guns[a]=b;
       if(a===self){
         aimUntil=0;loading=null;
@@ -407,7 +463,12 @@
       }
       window.__campusRequestRender?.();
     }
+    if(cmd==="df_spin"&&a!==self&&config){
+      motor(a).set(b,performance.now(),c);
+      window.__campusRequestRender?.();
+    }
     if(cmd==="df_reload"){
+      if(c&&a===self)stopMotor(true);
       const root=a===self?world()?.getActorRoot():world()?.getRemoteGroup(a)?.children[0];
       if(root)art?.reload(root,b,c);
       if(a===self){
@@ -418,6 +479,8 @@
     }
     if(cmd==="df_ammo"){
       const k=guns[self];
+      if(a[0]<ammo[0])inFlight.shift();
+      if(a[0]>ammo[0])inFlight.length=0;
       if(loading&&k===1&&a[k]>ammo[k])sound(6);
       ammo=a;
       if(loading&&ammo[k]===config.capacity[k]){loading=null;sound(7)}
@@ -444,7 +507,7 @@
       art?.burst(config.roads[0].at(-1),2);
     }
     if(cmd==="list"){
-      for(const id of Object.keys(guns))if(!a.some(v=>v[0]===+id)){delete guns[id];delete levels[id]}
+      for(const id of Object.keys(guns))if(!a.some(v=>v[0]===+id)){delete guns[id];delete levels[id];motors.delete(+id)}
     }
     if(cmd==="df_shot"&&art){
       const local=world().getPlayer()?.position;
@@ -491,6 +554,19 @@
   };
   window.__defense={
     level,
+    get sight(){return sight()},
+    view(renderer,camera,fp){
+      if(fp!==first){
+        first=fp;
+        hud.classList.toggle("first",fp);
+        aim.style.top=placing!=null&&!fp?"51.5%":"";
+        window.__defenseInteract?.clear();
+        previewAt=0;
+        notice(fp?"第一人称":"第三人称");
+      }
+      if(fp&&art&&playing()&&placing==null&&!window.__campusDead&&!window.__defenseADS.scoped)
+        art.view(renderer,camera,world().getActorRoot());
+    },
     cancel(){release(true);window.__defenseInteract?.clear()},
     get self(){return self},
     get active(){return active}, get unit(){return config?.unit||1}, get aiming(){return active && (window.__defenseADS?.active||holding||performance.now()<aimUntil)},press,
@@ -511,14 +587,14 @@
       if(!art)return;
       const id=group?Object.keys(guns).find(i=>world().getRemoteGroup(+i)===group):self;
       const k=guns[id]??0;
-      art.pose(root,k,group?distance<45:!world().firstPerson,level(id,k));
+      art.pose(root,k,!group||distance<45,level(id,k),k===0?motors.get(+id):null);
     }
   };
   function connect(){
     if(!window.__campusNet)return setTimeout(connect,100);
     socket=window.__campusNet.connect("fun");
     socket.onmessage=message;
-    socket.onclose=()=>{holding=false;setTimeout(connect,150)};
+    socket.onclose=()=>{stopMotor(true);holding=false;setTimeout(connect,150)};
   }
   connect();
 })();

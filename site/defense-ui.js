@@ -42,7 +42,7 @@
   window.__defenseTint=k=>tints[k];
   // One fixed reticle per weapon. Only the outer markings bloom on firing.
   const reticles=[
-    "M-18 0h10m16 0h10M0-14v6m0 16v7M-18-3v6m36-6v6",
+    "M-18 0h10m16 0h10M0-15v7m0 16v7M-18-3v6m36-6v6",
     "M-6-15a16 16 0 0 0-9 9m0 12a16 16 0 0 0 9 9m12 0a16 16 0 0 0 9-9m0-12a16 16 0 0 0-9-9M-20 0h6m28 0h6",
     "M-17-6v6h10m14 0h10v-6M-8 9h16M-5 15H5M-3 21h6",
     "",
@@ -88,10 +88,13 @@
       <circle r="247" stroke="#07111a" stroke-width="6"/>
       ${scopeAxes}
     </svg></div>
-    <div id="dfAim" aria-hidden="true"><svg viewBox="-32 -32 64 64">
-      <g class="dfBloom"><g class="dfSpread"><path/></g></g>
-      <circle class="dfDot" r="1.7" fill="white" stroke="none"/>
-      <path class="dfConfirm" d="M-6-6l-5-5m17 5 5-5M-6 6l-5 5M6 6l5 5"/>
+    <div id="dfAim" aria-hidden="true"><svg viewBox="0 0 64 64">
+      <g transform="translate(32 32)">
+        <circle id="dfSpin" r="24" fill="none" stroke="#80f6eb" pathLength="100" stroke-dasharray="100" transform="rotate(-90)" style="display:none"/>
+        <g class="dfBloom"><path class="dfSpread" vector-effect="non-scaling-stroke"/></g>
+        <circle class="dfDot" cx="0" cy="0" r="1.8" fill="white" stroke="#08121b" stroke-width=".7"/>
+        <path class="dfConfirm" d="M-6-6l-5-5m17 5 5-5M-6 6l-5 5M6 6l5 5"/>
+      </g>
     </svg></div><div id="dfHit"></div>
     <div id="dfNotice"></div><div id="dfPrompt"><strong></strong><span></span><button id="dfPlay"><kbd data-code="KeyG"></kbd><b></b></button></div>
     <div id="dfPlace" hidden></div>
@@ -116,6 +119,8 @@
   #df{display:none;font:600 13px/1.45 system-ui,sans-serif;color:white;pointer-events:none;user-select:none;
       --dfPanel:linear-gradient(110deg,#0d1a28f7,#132634f0);--dfMint:#84f7e1;--dfGold:#ffca72}
   body.walking.mode-defense #df{display:block}
+  #df.first{--dfSight:50%}
+  #df.first.ads #dfAim .dfBloom{display:none}
   body:has(#cover,#name-prompt,#liveCard:not([hidden]),#touchMenu:not([hidden]),#tourBox.map-expanded,#modeSelectModal:not([hidden])) #df{visibility:hidden}
   #df [hidden]{display:none!important}
   #df>div{position:fixed;z-index:12}
@@ -172,6 +177,8 @@
   .dfWeaponIcon .dfEtch{fill:none;stroke:#102435b8;stroke-width:1.8}
   #dfBar #dfReload{grid-template-columns:auto auto;justify-content:end;align-items:baseline;
     font-variant-numeric:tabular-nums;gap:.4em .62em}
+  #dfBar[data-item="0"] #dfReload strong{font-size:3.55em}
+  #dfBar[data-item="0"] #dfReload span{font-size:1.14em}
   #dfReload strong{font:800 4.6em/.84 "Helvetica Neue",Arial,sans-serif;letter-spacing:-.055em;
     color:var(--count);transform:skewX(-6deg);font-variant-numeric:tabular-nums}
   #dfReload span{font:600 1.45em/1 "Helvetica Neue",Arial,sans-serif;color:#e7f4ffc4}
@@ -191,17 +198,14 @@
   #dfPrompt span{color:#c4d9e7;grid-row:2;font-size:12px}
   #dfPrompt #dfPlay{grid-column:2;grid-row:1/3;align-self:stretch;padding:8px 15px;border-radius:5px}
   #dfPlay kbd{background:#fff4ce5c;font-size:13px}
-  #dfAim,#dfHit{left:50%;top:43%;transform:translate(-50%,-50%)}
-  #df #dfScope{display:none;left:50%;top:43%;transform:translate(-50%,-50%);z-index:11;
+  #dfAim,#dfHit{left:50%;top:var(--dfSight,43%);transform:translate(-50%,-50%)}
+  #df #dfScope{display:none;left:50%;top:var(--dfSight,43%);transform:translate(-50%,-50%);z-index:11;
     width:min(80dvh,84vw);aspect-ratio:1;border-radius:50%;box-shadow:0 0 0 120vmax #030910ef;
     background:radial-gradient(closest-side,transparent 58%,#07121a25 84%,#04111ddd)}
   #df.scoped #dfScope{display:block}
   #dfScope svg{display:block;width:100%;height:100%;stroke:#091018;stroke-width:1.15;filter:drop-shadow(0 0 .75px #d6f6ff80)}
   #dfAim svg{display:block;width:64px;height:64px;overflow:visible;stroke-width:1.65;
     filter:drop-shadow(0 1px 1px #061421) drop-shadow(0 0 1px #0009)}
-  #dfAim .dfSpread{transition:transform .15s;transform-origin:center}
-  #dfAim .dfBloom{transform-origin:center}
-  #df.ads #dfAim .dfSpread{transform:scale(.68)}
   #dfAim .dfConfirm{opacity:0;stroke:#ffb76f;stroke-width:2.25}
   #dfAim.hit .dfConfirm{opacity:1}
   #df.ads #dfAim .dfDot{fill:#ffad76}
@@ -234,15 +238,20 @@
   }
   `;
   document.head.append(css);
-  const aim=hud.querySelector("#dfAim"),spread=aim.querySelector(".dfSpread path"),bloom=aim.querySelector(".dfBloom");
+  const aim=hud.querySelector("#dfAim"),spread=aim.querySelector(".dfSpread"),bloom=aim.querySelector(".dfBloom");
   const fovs=[42,48,43,0,0,36,15,44,39,27];
   let kind=0, held=false, progress=0, frame=0, last=0, expansion=0;
   const amount=()=>progress*progress*(3-2*progress);
+  // Scale in sight-local SVG coordinates, never relative to an asymmetric path's bounds.
+  function scaleReticle(){
+    bloom.setAttribute("transform","scale("+((1+expansion/100)*(1-.32*amount()))+")");
+  }
   function update(){
     const now=performance.now();
     const speed=held?(kind===6?225:150):-135;
     progress=Math.min(1,Math.max(0,progress+(now-last)/speed));
     last=now;
+    scaleReticle();
     hud.classList.toggle("scoped",kind===6 && progress>.82);
     frame=progress===(held?1:0)?0:requestAnimationFrame(update);
     window.__campusRequestRender?.();
@@ -277,7 +286,7 @@
       const size=this.scoped?0:Math.round(amount*100);
       if(size===expansion)return;
       expansion=size;
-      bloom.style.transform=size?"scale("+(1+size/100)+")":"";
+      scaleReticle();
     }
   };
 })();

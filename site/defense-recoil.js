@@ -5,7 +5,7 @@
   // Angles in degrees, times in ms. Lift persists between rounds of a burst,
   // punch is the short impact felt even when the sustained lift has capped.
   const profiles = [
-    {lift:.46, punch:.21, cap:3.1, side:.14, ads:.56, rise:36, hold:135, recover:445}, // HMG
+    {lift:.21, punch:.08, cap:3.1, side:.068, ads:.56, rise:19, hold:80, recover:415, pulseEnd:36},
     {lift:1.3, punch:1.05, cap:1.3, side:.19, ads:.65, rise:51, hold:90, recover:400},
     {lift:1.8, punch:1.12, cap:1.8, side:.22, ads:.61, rise:60, hold:115, recover:530},
     null, null, // sword, grenade
@@ -84,3 +84,26 @@
     }
   };
 })();
+
+// Integrate a linear motor ramp analytically, so barrel angle is independent
+// of frame rate and a second trigger pull picks up the coasting rotor.
+window.DefenseRotor=class {
+  constructor({spinUp,spinDown}){
+    this.up=spinUp*1000;this.down=spinDown*1000;
+    this.on=false;this.start=this.initial=this.phase=0;
+  }
+  speed(now){
+    const ms=Math.max(0,now-this.start);
+    return this.on?Math.min(1,this.initial+ms/this.up):Math.max(0,this.initial-ms/this.down);
+  }
+  angle(now){
+    const ms=Math.max(0,now-this.start);
+    const ramp=Math.min(ms,this.on?(1-this.initial)*this.up:this.initial*this.down);
+    const area=(this.initial+this.speed(now))*.5*ramp+(this.on?ms-ramp:0);
+    return this.phase+area*Math.PI/50; // 600 rpm
+  }
+  set(on,now,speed=this.speed(now)){
+    this.phase=this.angle(now)%(Math.PI*2);
+    this.initial=speed;this.on=on;this.start=now;
+  }
+};

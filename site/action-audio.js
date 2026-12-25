@@ -101,16 +101,21 @@
   }
   function loadShots() {
     return loading ||= load("/audio/defense-545d98d8544faca7.wav", 2.009)
-      .then(decoded => { bank = decoded; })
+      .then(decoded => {
+        bank=decoded;
+        if(context&&context.state!=="closed"){
+          rotorLoop(context);
+          rotaryReport(context);
+        }
+      })
       .catch(() => { loading = null; console.warn("未能预载枪械音效"); });
   }
 
   // [source offset, source length, playback rate, gain, delay]. The existing action
   // clip supplies the short impact (2.4) and cloth swish (1.54) for hand movements.
-  // The low thump alone disappears on a phone. Layer a midrange crack on the attack,
-  // leaving a short silence before the next machine-gun shot for separation.
+  // The low thump alone disappears on a phone. Layer a midrange crack on the attack.
   const shots = [
-    [[0,.098,.90,.62], [.321,.151,1.62,.49,.007], [2.401,.027,.79,.37,.003]], // 重机枪
+    [[0,.098,.90,.62], [.321,.151,1.62,.49,.007], [2.401,.027,.79,.37,.003]], // 双联机炮备用
     [[.18,.127,.53,.45], [1.29,.42,1.13,.82,.009], [.32,.29,.97,.48,.024],
       [.253,.061,.63,.28,.297], [2.40,.030,.64,.27,.407]], // 霰弹展开、泵动
     [[.32,.295,.91,.64], [2.4,.037,.59,.38], [.85,.43,1.27,.39,.015]], // 榴弹发射
@@ -131,6 +136,116 @@
     [[.181,.137,.78,.57], [.32,.55,1.29,.62,.014], [1.291,.36,.74,.49,.032],
       [1.585,.16,.69,.54,.007]] // 电磁轨道
   ];
+
+  // Pre-mix four short reports from the existing weapon bank. At 20 shots/sec
+  // the low tail may overlap the next attack, but only one voice starts per shot.
+  let reports, reportIndex=0;
+  function rotaryReport(ctx) {
+    if (!reports) {
+      const rate=bank.sampleRate, raw=bank.getChannelData(0);
+      reports=Array.from({length:4},(_,n)=>{
+        const clip=ctx.createBuffer(1,Math.round(rate*.068),rate), out=clip.getChannelData(0);
+        const boom=Math.round(rate*(.323+.0012*n)), bolt=Math.round(rate*(.181+.0005*n));
+        for(let i=0;i<out.length;i++){
+          const t=i/rate;
+          const crack=raw[Math.floor(i*(.97+.02*n))];
+          const body=raw[boom+Math.floor(i*(1.42-.04*n))];
+          const snap=raw[bolt+Math.floor(i*1.19)]*Math.max(0,1-t/.021);
+          const envelope=Math.min(1,t/.0007,Math.max(0,(.068-t)/.043)**2);
+          out[i]=.85*Math.tanh(.94*crack+.84*body+.6*snap)*envelope;
+        }
+        return [[0,clip.duration,1,1,0,clip]];
+      });
+    }
+    reportIndex=(reportIndex+1+(Math.random()<.4?1:0))%reports.length;
+    return reports[reportIndex];
+  }
+
+  // Eight revolutions at 600 rpm. A broad bearing rumble, six passing vanes
+  // and two feed impacts per revolution avoid a pitched oscillator whine.
+  let rotor, spinning;
+  function rotorLoop(ctx) {
+    if (rotor) return rotor;
+    const rate=24000, clip=ctx.createBuffer(1,rate*.8,rate), out=clip.getChannelData(0);
+    const feed=bank.getChannelData(0);
+    // Recut the existing gun bank and bolt recordings into a short loop.
+    // Normalise the eight slices so the original decay doesn't pump each turn.
+    let low=0, sub=0, high=0;
+    for(let i=0;i<out.length;i++){
+      const noise=feed[Math.floor((.85+i/rate)*bank.sampleRate)]*2.1;
+      low+=.062*(noise-low);
+      sub+=.012*(low-sub);
+      high+=.49*(noise-high);
+      const phase=i%2400, chamber=phase%1200, vane=phase%400;
+      const rumble=(low-sub)*(1.25+.72*(1-phase/2400));
+      const scrape=(high-low)*(.15+.36*(1-vane/400)**3);
+      const impact=chamber<480?
+        feed[Math.floor((.253+chamber/rate*.82)*bank.sampleRate)]*(1-chamber/480)**2:0;
+      const seam=Math.min(1,i/48,(out.length-1-i)/48);
+      out[i]=.92*Math.tanh(rumble+scrape+impact*.86)*seam;
+    }
+    for(let start=0;start<out.length;start+=2400){
+      let power=0;
+      for(let i=start;i<start+2400;i++)power+=out[i]*out[i];
+      const scale=Math.min(5,.2/Math.sqrt(power/2400+.00001));
+      for(let i=start;i<start+2400;i++){
+        const edge=Math.min(1,(i-start)/144,(start+2399-i)/144);
+        out[i]=Math.tanh(out[i]*(1+(scale-1)*edge));
+      }
+    }
+    return rotor=clip;
+  }
+
+  // Only transition events touch the graph. Playback rate and gain continue
+  // on the device clock even when the browser drops frames during a wave.
+  function motor(on,speed=0) {
+    if (document.hidden || (on?!bank:!spinning)) return;
+    const ctx=on?getContext():spinning.ctx;
+    if (!ctx || ctx.state==="closed") return;
+    speed=Number.isFinite(speed)?Math.max(0,Math.min(1,speed)):0;
+    const now=ctx.currentTime;
+    if (on) {
+      if (spinning?.ctx===ctx && spinning.on) return;
+      // If the trigger is pulled again during coast-down, retire the old
+      // loop in 12 ms. A scheduled stop cannot be cancelled in Web Audio.
+      if (spinning?.ctx===ctx) {
+        const {gain,source}=spinning;
+        const level=gain.gain.value;
+        gain.gain.cancelScheduledValues(now);
+        gain.gain.setValueAtTime(level,now);
+        gain.gain.linearRampToValueAtTime(0,now+.012);
+        source.stop(now+.012);
+      }
+      const source=ctx.createBufferSource(), gain=ctx.createGain();
+      source.buffer=rotorLoop(ctx);
+      source.loop=true;
+      source.connect(gain).connect(gunMix(ctx).local);
+      spinning={ctx,source,gain,on:true};
+      source.onended=()=>{
+        source.disconnect();gain.disconnect();
+        if (spinning?.source===source) spinning=null;
+      };
+      const end=now+Math.max(.012,.48*(1-speed));
+      source.playbackRate.setValueAtTime(.19+.81*speed,now);
+      source.playbackRate.linearRampToValueAtTime(1,end);
+      gain.gain.setValueAtTime(0,now);
+      gain.gain.linearRampToValueAtTime(.14+.19*speed,now+.009);
+      gain.gain.linearRampToValueAtTime(.33,end);
+      source.start(now);
+    } else if (spinning.on || speed===0) {
+      // Switching weapons or leaving a room can cut an existing coast short.
+      spinning.on=false;
+      const {gain,source}=spinning, end=now+Math.max(.012,.72*speed);
+      const level=gain.gain.value;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(level,now);
+      gain.gain.linearRampToValueAtTime(0,end);
+      source.playbackRate.cancelScheduledValues(now);
+      source.playbackRate.setValueAtTime(.19+.81*speed,now);
+      source.playbackRate.linearRampToValueAtTime(.19,end);
+      source.stop(end);
+    }
+  }
 
   // Offline edits of defense-545d98d8544faca7 and action-c93247f6d3a11eb3.
   // [offset, duration, trim, fallback shot]. Keep the complete volley on one voice.
@@ -225,7 +340,7 @@
       if (now < distantAt || voices.size >= 8) return;
       distantAt = now + .095;
     } else {
-      const gap = kind === 9 ? .24 : kind === 3 || kind === 10 ? .1 : .045;
+      const gap = kind === 0 ? .025 : kind === 9 ? .24 : kind === 3 || kind === 10 ? .1 : .045;
       if (now - bus.last[kind] < gap) return;
       bus.last[kind] = now;
     }
@@ -242,16 +357,16 @@
       gain.setValueAtTime(.72, now + .058);
       gain.linearRampToValueAtTime(1, now + .16);
     }
-    layers(bus, shots[kind], volume, limit, remote ? bus.distant : bus.local, false, kind < 4 || kind >= 15);
+    layers(bus, kind===0?rotaryReport(ctx):shots[kind], volume, limit, remote ? bus.distant : bus.local, false, kind < 4 || kind >= 15);
   }
 
   function layers(bus, cue, volume, limit, output, turret, vary = true) {
     const ctx = bus.ctx, now = ctx.currentTime;
     const variation = vary ? .98 + Math.random() * .04 : 1;
     let count = 0;
-    for (const [offset, length, rate, level, delay = 0] of cue) {
+    for (const [offset, length, rate, level, delay = 0, rendered] of cue) {
       if (count >= limit) break;
-      const clip = offset >= 1.54 ? buffer : bank;
+      const clip = rendered || (offset >= 1.54 ? buffer : bank);
       if (!clip) continue;
       const speed = rate * variation;
       const start = now + delay, end = start + length / speed;
@@ -278,11 +393,17 @@
 
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return;
+    if (spinning) {
+      spinning.source.stop();
+      spinning.source.disconnect();
+      spinning.gain.disconnect();
+      spinning=null;
+    }
     for (const source of active.values()) source.stop();
     active.clear();
     for (const source of voices) source.stop();
     voices.clear();
     if (mix) mix.towerVoices = 0;
   });
-  window.__campusActionAudio = { getContext, preload, play, loadGuns, gun, tower };
+  window.__campusActionAudio = { getContext, preload, play, loadGuns, gun, tower, motor };
 })();

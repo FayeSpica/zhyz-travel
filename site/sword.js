@@ -181,6 +181,12 @@
 
   window.__campusHands = {
     get weapon() { return weapon; },
+    firstBlade(level,now){
+      const move=COMBOS[comboIdx];
+      return {geometry:bladeGeometry(level),combo:comboIdx,
+        age:swingStart?now-swingStart-pauseOffset(now,lastStrike):Infinity,
+        windup:move.windup,cut:move.cut,charge:held?.base?weight:0};
+    },
     select, press, release, cancel,
     onThrow() { thrownAt = performance.now(); },
     paper: () => paper,

@@ -225,7 +225,7 @@ window.createDefenseArt = function (kit, config) {
       const x=s*(k===7?.06:k===6?.071:.074);
       hull(x,trim,[[-.147,.009,.065,.119],[-.092,.019,.048,.136],[-.035,.015,.059,.124]]);
       box(x*1.21,.096,-.089,.013,.026,.082,c);
-      if(energy||level===3){
+      if(k!==0&&(energy||level===3)){
         const a=(energy?.14:width*.49)*s;
         hull(a,trim,[[end-.128,.008,y-.018,y+.02],[end-.085,.022,y-.052,y+.044],
           [end+.021,.016,y-.025,y+.037],[end+.063,.006,y+.004,y+.021]]);
@@ -239,14 +239,14 @@ window.createDefenseArt = function (kit, config) {
         part(xx,.221,-.141,.027,.009,.027,c,6,1,true);
       }
     }
-    if(!energy){
+    if(!energy&&k!==0){
       part(0,y,end-.039,width,.105,width,gunmetal,10,1.04,true);
       for(const z of [end-.092,end-.011])part(0,y,z,width*1.08,.016,width*1.08,c,10,1,true);
     }
   }
-  function rifle(k,level){
+  function rifle(k,level,first){
     const paint=plate(riflePaint[k-5],level),c=grade[level]||rifleLight[k-5],sniper=k===6,compact=k===7,energy=k>=8;
-    return model("gun-shop"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
+    return model("gun-shop"+k+"-"+level+(first?"-eye":""),(part,box,oval,face,ring,hull)=>{
       fittings(k,level,part,box,hull);
       const tube=(x,y,z,r,l,col,n=12)=>part(x,y,z,r,l,r,col,n,1,true);
       const stock=compact?-.211:-.314;
@@ -285,6 +285,8 @@ window.createDefenseArt = function (kit, config) {
         for(let j=0;j<4;j++)part(0,.317+j*.011,-.029,.073,.005,.073,steel,12);
         tube(-.087,.109,-.048,.027,.082,steel);
         oval(-.088,.112,-.093,.024,.023,.026,black);
+      }else if(first){
+        window.defenseReflex(box,c);
       }else{
         box(0,.202,-.038,.089,.038,.076,phosphate);
         for(const side of [-1,1])box(.042*side,.243,-.043,.012,.08,.061,gunmetal);
@@ -339,10 +341,32 @@ window.createDefenseArt = function (kit, config) {
       }
     });
   }
-  function gun(k,level){
-    if(k>=5)return rifle(k,level);
+  function barrels(level){
+    const drum=model("gun-rotor"+level,(part,box)=>{
+      const tube=(x,y,z,d,len,c,n=12)=>part(x,y,z,d,len,d,c,n,1,true);
+      tube(0,0,.658,.041,.312,gunmetal);
+      for(let i=0;i<6;i++){
+        const a=i*Math.PI/3,x=.061*Math.sin(a),y=.061*Math.cos(a);
+        tube(x,y,.65,.043,.349,i===0?alloy:steel);
+        tube(x,y,.784,.051,.103,phosphate);
+        tube(x,y,.832,.055,.022,i===0?brass:steel);
+        tube(x,y,.845,.036,.007,bore);
+        if(i===0||level>1)tube(x,y,.752,.054,.012,grade[level]||brass);
+      }
+      for(const z of [.527,.702,.791]){
+        tube(0,0,z,.183,.032,black,18);
+        tube(0,0,z-.014,.189,.009,level===3?brass:alloy,18);
+        box(.091,0,z,.012,.048,.025,grade[level]||accents[0]);
+        box(0,.091,z,.028,.012,.022,brass);
+      }
+    });
+    drum.position.y=.111;
+    return drum;
+  }
+  function gun(k,level,first=false){
+    if(k>=5)return rifle(k,level,first);
     const accent=grade[level]||accents[k], paint=plate([0x496870,0x5c3d38,0x71704e][k],level);
-    return model("gun"+k+"-"+level,(part,box,oval,face,ring,hull)=>{
+    return model("gun"+k+"-"+level+(first?"-eye":""),(part,box,oval,face,ring,hull)=>{
       fittings(k,level,part,box,hull);
       const tube=(x,y,z,w,l,col,n=12)=>part(x,y,z,w,l,w,col,n,1,true);
       const bolt=(x,y,z,r=.017)=>{
@@ -368,6 +392,8 @@ window.createDefenseArt = function (kit, config) {
       box(0,.074,-.305,.094,.164,.026,black);
       for(let j=0;j<8;j++)box(0,.022+.014*j,-.319,.062,.005,.005,0x525555);
       bolt(0,.144,-.317,.014);bolt(0,.004,-.317,.014);
+      if(first)window.defenseReflex(box,accent);
+      else {
       // Low ring sight on the scattergun, range optic on the launcher.
       const y=k===1?.229:.25, w=k===1?.067:.098;
       box(0,.204,-.032,.097,.025,.108,gunmetal);
@@ -382,6 +408,7 @@ window.createDefenseArt = function (kit, config) {
         box(0,y+sign*w*.209,rear-.008,.002,.012,.002,0xb8eee7);
       }
       if(k!==1)part(0,.304,-.048,.039,.019,.039,gunmetal,12);
+      }
       for(const side of [-1,1]){
         for(let j=0;j<4;j++)box(.069*side,.142,.184-j*.029,.008,.021,.017,bore);
         box(.064*side,.091,-.021,.016,.049,.122,steel);
@@ -404,14 +431,9 @@ window.createDefenseArt = function (kit, config) {
           box(sign*.09,.128,.29+.029*j,.006,.049,.017,bore);
           box(sign*.09,.059,.29+.029*j,.006,.018,.018,steel);
         }
-        for(let i=0;i<6;i++){
-          const x=.049*Math.sin(i*1.047),y=.111+.049*Math.cos(i*1.047);
-          tube(x,y,.661,.038,.338,steel,8);tube(x,y,.799,.044,.081,black,8);
-          tube(x,y,.841,.029,.005,bore,8);
-        }
-        for(const z of [.282,.519,.698,.751]){
+        for(const z of [.282,.505]){
           tube(0,.111,z,.168,.035,phosphate);
-          tube(0,.111,z-.016,.171,.008,z===.519?brass:alloy);
+          tube(0,.111,z-.016,.171,.008,z===.505?brass:alloy);
         }
         box(0,.005,.284,.08,.122,.062,black);
       }else if(k===1){
@@ -1202,7 +1224,7 @@ window.createDefenseArt = function (kit, config) {
     pendingReload.set(root,{k,start:performance.now(),duration:Math.max(0,durationMs)});
     poseMoving=true;
   }
-  function pose(root,k,visible,level=1) {
+  function pose(root,k,visible,level=1,motor) {
     root.userData.bladeLevel=k===3?level:1;
     let state=weapons.get(root);
     if(!visible){if(state)state.mesh.visible=state.gear.visible=false;return}
@@ -1210,6 +1232,7 @@ window.createDefenseArt = function (kit, config) {
     if(state?.k===k&&state.level!==level){
       if(level>state.level)upgradePulse(root.getWorldPosition(tangent).toArray(),level,1.44,.67);
       if(k!==3)state.mesh.geometry=(k===4?grenade(level):gun(k,level)).geometry;
+      if(state.drum)state.drum.geometry=barrels(level).geometry;
       state.level=level;
     }
     if(!state || state.k!==k){
@@ -1228,9 +1251,14 @@ window.createDefenseArt = function (kit, config) {
         mesh.add(feed);
       }
       state={mesh,k,level,feed,gear,scale,body:root.getObjectByName("Body"),equip:now,right:arm(root,"R"),left:arm(root,"L"),ready:0};
+      if(k===0){state.drum=barrels(level);mesh.add(state.drum)}
       weapons.set(root,state);
     }
     const {mesh,right,left,feed}=state;
+    if(motor){
+      state.drum.rotation.z=motor.angle(now);
+      if(motor.on||motor.speed(now)>0)poseMoving=true;
+    }
     const pending=pendingReload.get(root);
     if(pending){
       pendingReload.delete(root);
@@ -1256,7 +1284,7 @@ window.createDefenseArt = function (kit, config) {
     const local=root===window.__campusWorld.getActorRoot();
     const ads=local?(window.__defenseADS?.amount??(window.__defenseADS?.active?1:0)):0;
     const age=now-(state.firedAt??-Infinity);
-    const firing=age<960 || (local&&(window.__defense.aiming||ads>.01));
+    const firing=motor?.on||age<960 || (local&&(window.__defense.aiming||ads>.01));
     const kick=window.__defenseRecoil.stock(k,age);
     const draw=1-smooth((now-state.equip)/395);
     const elapsed=Math.min(60,now-(state.lastPose||now));
@@ -1596,6 +1624,13 @@ window.createDefenseArt = function (kit, config) {
     weapon.firedAt=now;
     weapon.ready=Math.max(.81,weapon.ready);
   }
+  let eye;
+  function view(renderer,camera,root){
+    const state=weapons.get(root);
+    if(!state)return;
+    eye??=window.createDefenseView(kit,{model,gun,grenade,foreGrip,recoil,muzzles});
+    eye.render(renderer,camera,state,root);
+  }
   function shot(id,k,a,b,root,points){
     const weapon=weapons.get(root),tower=id<0?pads.get(-id-1):null;
     const start=[a[0],a[1]+(id<0?1.37:.85)*config.unit,a[2]],end=id<0?[b[0],b[1]+.68*config.unit,b[2]]:b;
@@ -1618,6 +1653,8 @@ window.createDefenseArt = function (kit, config) {
       if(weapon.mesh.visible)weapon.mesh.localToWorld(k===6?tangent.set(0,0,0):
         tangent.set(0,k===1?.14:.115,muzzles[slot])).toArray(start);
     }
+    const first=id===window.__defense.self&&window.__campusWorld.firstPerson;
+    if(first)eye?.origin(start,slot);
     const dx=end[0]-start[0],dy=end[1]-start[1],dz=end[2]-start[2];
     const dist=Math.hypot(dx,dy,dz),theta=Math.atan2(dx,dz);
     if(k===19){
@@ -1638,7 +1675,7 @@ window.createDefenseArt = function (kit, config) {
       hitAt=performance.now()+time;
       return;
     }
-    if(k!==6){
+    if(k!==6&&!first){
       const fire=model("jet"+level,(_p,_b,_o,face)=>{
         for(let i=0;i<9;i++){
           const a=i*Math.PI*2/9,x=Math.cos(a),y=Math.sin(a);
@@ -1805,6 +1842,7 @@ window.createDefenseArt = function (kit, config) {
     }
   }
   function dispose(){
+    eye?.dispose();
     base.removeFromParent();
     for(const [root,w] of weapons){root.scale.copy(w.scale);releaseArms(w);w.mesh.removeFromParent();w.gear.removeFromParent()}
     for(const g of models.values())g.dispose();
@@ -1813,5 +1851,5 @@ window.createDefenseArt = function (kit, config) {
     creatures.dispose();
     finish.dispose();grain.dispose();material.dispose();blastMat.dispose();glowTex.dispose();glowMat.dispose();
   }
-  return {pose,update,preview,focus,reload,frame,burst,shot,kick,dispose,monster,freeze};
+  return {pose,view,update,preview,focus,reload,frame,burst,shot,kick,dispose,monster,freeze};
 };

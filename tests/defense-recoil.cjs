@@ -30,7 +30,7 @@ function burst(k,interval,zoom,hz){
   assert.equal(spread,0);
   return frames;
 }
-for(const [k,interval] of [[0,130],[1,680],[2,1240],[5,110],[6,1050],[7,74],[8,280],[9,1480]]){
+for(const [k,interval] of [[0,50],[1,680],[2,1240],[5,110],[6,1050],[7,74],[8,280],[9,1480]]){
   const hip=burst(k,interval,0,30), aimed=burst(k,interval,1,60);
   assert.deepEqual(burst(k,interval,0,144),hip);
   assert(aimed.every((v,i)=>v.x<hip[i].x));
@@ -43,6 +43,18 @@ for(const k of [3,4]){
   recoil.shot(k,0,1);
   assert.deepEqual(view(35),{x:0,y:0});
 }
+const rotor=new window.DefenseRotor({spinUp:.48,spinDown:.72});
+rotor.set(true,0);
+assert.equal(rotor.speed(240),.5);
+assert.equal(rotor.speed(480),1);
+assert(Math.abs(rotor.angle(480)/(Math.PI*2)-2.4)<1e-6);
+rotor.set(false,480);
+assert.equal(rotor.speed(840),.5);
+rotor.set(true,840);
+assert.equal(rotor.speed(1080),1);
+rotor.set(false,1200);
+assert.equal(rotor.speed(1920),0);
+assert.equal(rotor.angle(1920),rotor.angle(2400));
 recoil.shot(0,0,0);
 const kick=view(50).x;
 assert.equal(recoil.compensate(.01,50),.01);

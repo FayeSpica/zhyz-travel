@@ -28,8 +28,10 @@ def lengths(road):
 DISTANCES = tuple(map(lengths, ROADS))
 ENDS = tuple(d[-1] for d in DISTANCES)
 # Magazine capacity and reload time. The shotgun inserts one shell per interval.
-CAPACITY = (60, 8, 6, 0, 0, 30, 5, 40, 24, 4)
-RELOAD = (2.7, 0.46, 2.15, 0, 0, 1.86, 2.65, 1.42, 2.08, 2.95)
+CAPACITY = (200, 8, 6, 0, 0, 30, 5, 40, 24, 4)
+RELOAD = (3.4, 0.46, 2.15, 0, 0, 1.86, 2.65, 1.42, 2.08, 2.95)
+SPIN_UP, SPIN_DOWN = 0.48, 0.72
+FIRE_GRACE = 0.025
 PRICES = (0, 0, 0, 0, 0, 95, 150, 85, 165, 210)
 UPGRADE_COSTS = (100, 200)
 WEAPON_POWER = (1, 1.35, 1.8)
@@ -37,11 +39,11 @@ ARMOR_POWER = (1, 1.15, 1.3)
 EFFECT_RANGE = (1, 1.1, 1.2)
 TOWER_POWER = (1, 1.58, 2.16)
 TOWER_RANGE = (1, 1.08, 1.16)
-SWORD, GRENADE = 3, 4
+GATLING, SWORD, GRENADE = 0, 3, 4
 BLAST_RADIUS = {2: 8, GRENADE: 10, 8: 3.8}
 # cooldown, reach, damage
 GUNS = (
-    (0.13, 68, 19),
+    (0.05, 68, 14),
     (0.68, 24, 115),
     (1.24, 76, 162),
     (0.4, 3.45, 95),
@@ -97,6 +99,8 @@ CONFIG = {
     "roads": ROADS,
     "unit": UNIT,
     "capacity": CAPACITY,
+    "spinUp": SPIN_UP,
+    "spinDown": SPIN_DOWN,
     "prices": PRICES,
     "upgradeCosts": UPGRADE_COSTS,
     "weaponPower": WEAPON_POWER,
@@ -322,6 +326,18 @@ async def ammo(hub, p):
     await hub._send_text(p.ws, json.dumps(["df_ammo", p.mode_stats["ammo"]]))
 
 
+def spin_speed(stats, now):
+    # Evaluate only on an input edge or a late join. No per-tick rotor packets.
+    held, initial, since = stats.get("spin", (False, 0, now))
+    elapsed = max(0, now - since)
+    return min(1, initial + elapsed / SPIN_UP) if held else max(0, initial - elapsed / SPIN_DOWN)
+
+
+async def stop_spin(hub, p):
+    if p.mode_stats.pop("spin", None) is not None:
+        await hub.broadcast_fun(["df_spin", p.id, False, 0], room_id=p.room_id)
+
+
 async def reload(hub, p, now):
     stats = p.mode_stats
     k = stats["gun"]
@@ -329,6 +345,7 @@ async def reload(hub, p, now):
         return
     count = CAPACITY[k] - stats["ammo"][k] if k == 1 else 1
     stats["loading"] = now + RELOAD[k]
+    await stop_spin(hub, p)
     await hub.broadcast_fun(["df_reload", p.id, k, round(RELOAD[k] * count * 1000)], room_id=p.room_id)
 
 
@@ -402,7 +419,7 @@ async def shoot(hub, room, player, ray, now):
         or not pos
         or player.hp <= 0
         or player.car_mode
-        or now < stats.get("ready", 0) - 0.025
+        or now < stats.get("ready", 0) - FIRE_GRACE
         or not isinstance(ray, list)
         or len(ray) != 7
         or not all(type(v) in (float, int) and -5000 < v < 5000 for v in ray)
@@ -415,6 +432,14 @@ async def shoot(hub, room, player, ray, now):
     k = stats["gun"]
     if k == SWORD:
         return
+    fire_time = max(now, stats.get("ready", 0))
+    if k == GATLING:
+        held, initial, since = stats.get("spin", (False, 0, now))
+        full_speed = since + (1 - initial) * SPIN_UP
+        if not held or now < full_speed - FIRE_GRACE:
+            return
+        # Grace can advance an arriving packet but must not compound into a higher rate.
+        fire_time = max(fire_time, full_speed)
     if CAPACITY[k]:
         await finish_reload(hub, player, now)
         if not stats["ammo"][k]:
@@ -438,7 +463,7 @@ async def shoot(hub, room, player, ray, now):
         stats["grenade"] = now + delay
         stats["ready"] = now + 0.46
     else:
-        stats["ready"] = max(now, stats.get("ready", 0)) + delay
+        stats["ready"] = fire_time + delay
     impacts = []
     for m in room.zombies:
         if m.get("dead") or math.dist(pos, position(m)) > reach * UNIT + 1:
@@ -637,6 +662,13 @@ class Defense:
         guns = {p.id: p.mode_stats.get("gun", 0) for p in players}
         levels = {p.id: p.mode_stats["levels"] for p in players}
         await hub._send_text(player.ws, json.dumps(["df_init", CONFIG, status(room), guns, levels]))
+        now = time.monotonic()
+        for p in players:
+            if "spin" in p.mode_stats:
+                held = p.mode_stats["spin"][0]
+                speed = spin_speed(p.mode_stats, now)
+                if held or speed:
+                    await hub._send_text(player.ws, json.dumps(["df_spin", p.id, held, speed]))
         await hub.broadcast_fun(["df_gun", player.id, 0], room_id=room.id)
 
     async def handle_command(self, hub, room, player, data):
@@ -657,6 +689,22 @@ class Defense:
                 return True
             if cmd == "df_reload":
                 await reload(hub, player, now)
+                return True
+            if cmd == "df_spin":
+                if len(data) != 2 or type(data[1]) is not bool or stats["gun"] != GATLING:
+                    return True
+                held = data[1]
+                if held == stats.get("spin", (False,))[0]:
+                    return True
+                if held:
+                    if s["phase"] == "lost" or player.hp <= 0 or player.car_mode:
+                        return True
+                    await finish_reload(hub, player, now)
+                    if "loading" in stats or not stats["ammo"][GATLING]:
+                        return True
+                speed = spin_speed(stats, now)
+                stats["spin"] = (held, speed, now)
+                await hub.broadcast_fun(["df_spin", player.id, held, speed], room_id=room.id)
                 return True
             if cmd == "df_fire":
                 await shoot(hub, room, player, data[1:], now)
@@ -698,6 +746,7 @@ class Defense:
             if cmd == "df_gun" and value in stats["loadout"]:
                 if stats["gun"] != value:
                     await finish_reload(hub, player, now)
+                    await stop_spin(hub, player)
                     stats.pop("loading", None)
                     stats.pop("charge", None)
                     stats["gun"] = value
@@ -729,6 +778,7 @@ class Defense:
             elif cmd == "df_reset" and s["phase"] == "lost":
                 fresh(room)
                 for p in hub._joined_players(hub, room.id):
+                    await stop_spin(hub, p)
                     if any(level > 1 for level in p.mode_stats["levels"]):
                         p.mode_stats["levels"] = [1] * len(GUNS)
                         await hub.broadcast_fun(["df_levels", p.id, p.mode_stats["levels"][:]], room_id=room.id)
