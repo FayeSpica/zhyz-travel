@@ -1,0 +1,230 @@
+{
+  "ArtsPink": {
+    "pack": "red_brick_03",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.6,
+    "uvScale": 0.8
+  },
+  "ArtsStone": {
+    "pack": "painted_plaster_wall",
+    "median_m_per_uv": 1.28,
+    "target_m": 2.5,
+    "uvScale": 0.51
+  },
+  "Asphalt": {
+    "pack": "asphalt_02",
+    "median_m_per_uv": 3.7,
+    "target_m": 3.0,
+    "uvScale": 1.23
+  },
+  "Brick": {
+    "pack": "red_brick_03",
+    "median_m_per_uv": 2.56,
+    "target_m": 1.6,
+    "uvScale": 1.6
+  },
+  "Bronze": {
+    "pack": "metal_plate_02",
+    "median_m_per_uv": 3.74,
+    "target_m": 2.0,
+    "uvScale": 1.87
+  },
+  "Court": {
+    "pack": "rectangular_paving",
+    "median_m_per_uv": 4.0,
+    "target_m": 2.0,
+    "uvScale": 2.0
+  },
+  "Dome": {
+    "pack": "metal_plate_02",
+    "median_m_per_uv": 3.763,
+    "target_m": 2.0,
+    "uvScale": 1.88
+  },
+  "FloorTile": {
+    "pack": "red_brick_pavers",
+    "median_m_per_uv": 4.8,
+    "target_m": 1.5,
+    "uvScale": 3.2
+  },
+  "Foliage": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 20.607,
+    "target_m": 2.0,
+    "uvScale": 10.3
+  },
+  "Foliage2": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 20.89,
+    "target_m": 2.0,
+    "uvScale": 10.45
+  },
+  "Garden": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 5.15,
+    "target_m": 2.0,
+    "uvScale": 2.58
+  },
+  "Grass": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 5.15,
+    "target_m": 2.0,
+    "uvScale": 2.57
+  },
+  "GrayStone": {
+    "pack": "painted_plaster_wall",
+    "median_m_per_uv": 3.7,
+    "target_m": 2.5,
+    "uvScale": 1.48
+  },
+  "GreyTile": {
+    "pack": "square_tiles",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.8,
+    "uvScale": 0.71
+  },
+  "Hedge": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 21.326,
+    "target_m": 2.0,
+    "uvScale": 10.66
+  },
+  "Hedge2": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 5.15,
+    "target_m": 2.0,
+    "uvScale": 2.58
+  },
+  "Hedge3": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 20.675,
+    "target_m": 2.0,
+    "uvScale": 10.34
+  },
+  "LeafLight": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 20.535,
+    "target_m": 2.0,
+    "uvScale": 10.27
+  },
+  "LeafShade": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 20.529,
+    "target_m": 2.0,
+    "uvScale": 10.26
+  },
+  "Limestone": {
+    "pack": "painted_plaster_wall",
+    "median_m_per_uv": 3.7,
+    "target_m": 2.5,
+    "uvScale": 1.48
+  },
+  "Path": {
+    "pack": "rectangular_paving",
+    "median_m_per_uv": 2.56,
+    "target_m": 2.0,
+    "uvScale": 1.28
+  },
+  "Patina": {
+    "pack": "metal_plate_02",
+    "median_m_per_uv": 3.731,
+    "target_m": 2.0,
+    "uvScale": 1.87
+  },
+  "Pave": {
+    "pack": "rectangular_paving",
+    "median_m_per_uv": 2.56,
+    "target_m": 2.0,
+    "uvScale": 1.28
+  },
+  "Pave2": {
+    "pack": "rectangular_paving",
+    "median_m_per_uv": 2.8,
+    "target_m": 2.0,
+    "uvScale": 1.4
+  },
+  "Peach": {
+    "pack": "red_brick_03",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.6,
+    "uvScale": 0.8
+  },
+  "PeachDeep": {
+    "pack": "red_brick_03",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.6,
+    "uvScale": 0.8
+  },
+  "Plinth": {
+    "pack": "painted_plaster_wall",
+    "median_m_per_uv": 3.7,
+    "target_m": 2.5,
+    "uvScale": 1.48
+  },
+  "Porcelain": {
+    "pack": "square_tiles",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.8,
+    "uvScale": 0.71
+  },
+  "Roof": {
+    "pack": "clay_roof_tiles_02",
+    "median_m_per_uv": 2.362,
+    "target_m": 2.0,
+    "uvScale": 1.18
+  },
+  "RoseTile": {
+    "pack": "red_brick_pavers",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.5,
+    "uvScale": 0.85
+  },
+  "Scroll": {
+    "pack": "metal_plate_02",
+    "median_m_per_uv": 3.743,
+    "target_m": 2.0,
+    "uvScale": 1.87
+  },
+  "Stucco": {
+    "pack": "painted_plaster_wall",
+    "median_m_per_uv": 1.28,
+    "target_m": 2.5,
+    "uvScale": 0.51
+  },
+  "Terrazzo": {
+    "pack": "painted_plaster_wall",
+    "median_m_per_uv": 3.7,
+    "target_m": 2.5,
+    "uvScale": 1.48
+  },
+  "Track": {
+    "pack": "asphalt_02",
+    "median_m_per_uv": 3.7,
+    "target_m": 3.0,
+    "uvScale": 1.23
+  },
+  "Trunk": {
+    "pack": "bark_brown_01",
+    "median_m_per_uv": 14.425,
+    "target_m": 1.2,
+    "uvScale": 12.02
+  },
+  "Turf": {
+    "pack": "leafy_grass",
+    "median_m_per_uv": 5.15,
+    "target_m": 2.0,
+    "uvScale": 2.57
+  },
+  "WashTile": {
+    "pack": "square_tiles",
+    "median_m_per_uv": 1.28,
+    "target_m": 1.8,
+    "uvScale": 0.71
+  },
+  "WestPaver": {
+    "pack": "rectangular_paving",
+    "median_m_per_uv": 2.25,
+    "target_m": 2.0,
+    "uvScale": 1.13
+  }
+}
