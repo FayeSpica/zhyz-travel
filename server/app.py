@@ -5245,7 +5245,8 @@ def game_assets():
     shared = {"index.html", "mode-cover.webp", "mob-marker.svg"}
     shared.update(re.findall(r'"/?([a-z0-9-]+\.js)"', entry))
     shared.discard("deploy-config.js")  # Runtime configuration, not a static asset.
-    shared.update("large/" + name for name in re.findall(r'/local-assets/([a-z0-9-]+\.glb)', entry))
+    models = {"large/" + name for name in re.findall(r'/local-assets/([a-z0-9-]+\.glb)', entry)}
+    shared.update(models)
     bell = (SITE_DIR / "school-bell.js").read_text(encoding="utf-8")
     shared.update(re.findall(r'/(audio/[a-z0-9-]+\.m4a)', bell))
     shared.update(re.findall(r'/(audio/[a-z0-9-]+\.wav)', entry))
@@ -5254,6 +5255,7 @@ def game_assets():
     extra.add("defense-portraits.webp")
     return {
         "base": sum((SITE_DIR / name).stat().st_size for name in shared),
+        "models": {Path(name).stem.split("-")[0]: (SITE_DIR / name).stat().st_size for name in models},
         "extra": len(bundle) + sum((SITE_DIR / name).stat().st_size for name in extra),
         "digest": hashlib.sha256(bundle).hexdigest()[:16],
     }

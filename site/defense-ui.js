@@ -113,10 +113,22 @@
   body.mode-defense.walking:not(.night,.siege-low) #stage canvas{filter:saturate(.81) contrast(1.09) brightness(.88)}
   body.mode-defense.walking #stage:after{content:"";position:absolute;inset:0;pointer-events:none;
     background:radial-gradient(ellipse at 50% 45%,transparent 38%,#08132828 66%,#071123aa 105%)}
-  body.mode-defense :is(#jsHud,#campus-hp,#touchNav,#touchLocation,#fc-touch-dock,#sword-touch-btn,#sword-live,#gas-live,#firecracker-live,#sword-tools,#gas-tools,#firecracker-tools,#team-fab,[data-car-mode="car"],#jsTabBtn,#lookDot,#weaponDial,#demoWalk,#walkHeader,#walkPanel,#walkExit>:not(#warp),#status-hud,#meter,#downloadAssets,#pad){display:none!important}
+  body.mode-defense :is(#jsHud,#campus-hp,#touchNav,#touchLocation,#fc-touch-dock,#sword-touch-btn,#sword-live,#gas-live,#firecracker-live,#sword-tools,#gas-tools,#firecracker-tools,#team-fab,[data-car-mode="car"],#jsTabBtn,#lookDot,#weaponDial,#demoWalk,#walkHeader,#walkPanel,#walkExit>:not(#warp),#meter,#downloadAssets,#pad){display:none!important}
   body.mode-defense.walking #credit{right:50%!important;transform:translateX(50%);bottom:5px!important;white-space:nowrap}
-  body.mode-defense.walking #walkExit{padding:0!important;right:20px!important;top:18px!important;background:none;box-shadow:none}
-  body.mode-defense #walkExit #warp{background-color:#10202df2;color:white;border-radius:7px;min-height:38px;padding-left:12px;max-width:148px}
+  body.mode-defense #status-hud{
+    left:auto!important;right:164px!important;top:22px!important;z-index:8;opacity:.78;
+    height:38px;gap:8px;color:white;font:600 13px/1.25 system-ui;font-variant-numeric:tabular-nums;
+    text-shadow:0 1px 2px #00101e,0 0 4px #00101ed9}
+  body.mode-defense #status-hud span:nth-child(n+4){display:none}
+  body.mode-defense #status-hud span:first-child{min-width:48px}
+  body.mode-defense #status-hud span:nth-child(3){min-width:64px}
+  body.mode-defense #status-hud .status-ok{color:#fff}
+  @media(max-width:1050px){
+    body.mode-defense #status-hud{right:20px!important;top:64px!important;height:25px;font-size:11px}
+    body.mode-defense{--dfMapTop:96px}
+  }
+  body.mode-defense.walking #walkExit{left:auto!important;width:auto!important;scale:none;padding:0!important;right:20px!important;top:18px!important;background:none;box-shadow:none}
+  body.mode-defense #walkExit #warp{background-color:#10202df2;color:white;border-radius:7px;min-height:38px;padding-left:12px;width:128px;max-width:128px}
   body.mode-defense.walking #campusLive{left:20px!important;top:62px!important;z-index:18;scale:none}
   body.mode-defense #campusLive .bar{background:#0e1a26ed;border-radius:7px;border:1px solid #e1edff22}
   body.mode-defense #campusLive .bar button{font-size:12px;min-height:27px;padding:4px 8px}

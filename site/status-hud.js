@@ -119,6 +119,10 @@
       hud.style.visibility = "hidden";
       return;
     }
+    if (document.body.classList.contains("mode-defense")) {
+      hud.style.visibility = "visible";
+      return; // Fixed next to quick travel, independent of the chat panel.
+    }
     const isVisible = (el) => {
       if (!el) return false;
       const cs = window.getComputedStyle(el);
@@ -177,8 +181,12 @@
     positionHud();
   }
 
+  let lastRender;
   function fpsLoop() {
-    frames += 1;
+    // Only count a presented scene once, even if the display refreshes faster.
+    const stamp = window.__campusLastRenderAt;
+    if (!window.__defense?.active || stamp !== lastRender) frames += 1;
+    lastRender = stamp;
     window.requestAnimationFrame(fpsLoop);
   }
 

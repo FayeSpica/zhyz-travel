@@ -593,7 +593,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <p id="perfNote">自动调节分辨率和远景。</p></aside>
 <div id="cover" data-model="/local-assets/campus-29745ccb16c05480.glb" data-bytes="133112868"><div class="loading"><div class="loadTop">珠海一中<span>梅华西路校本部</span></div>
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
-<div role="status" id="loadState">请选择模式后进入游戏</div><small id="loadSize"></small><button id="retry" hidden>重新加载</button></div></div>
+<div role="status" id="loadState">请选择模式后进入游戏</div><div id="loadEta" hidden></div><small id="loadSize"></small><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
 <script defer src="appearance.js"></script>
 <script defer src="mode-lobby.js"></script>
@@ -603,6 +603,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <script defer src="render-quality.js"></script>
 <script src="/deploy-config.js"></script>
 <script src="/action-audio.js"></script>
+<script defer src="load-progress.js"></script>
 <script>
 (function () {
   var DEPLOY = window.__DEPLOY_CONFIG__ || {};
@@ -668,8 +669,9 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   window.__campusIcePrefetch = window.__campusEntry.then(function(){
     return fetch(window.__campusIceUrl, {cache:"force-cache"});
   }).then(function(r){
-    if(!r.ok) throw Error("ice GLB HTTP "+r.status); return r.arrayBuffer();
-  }).then(function(buf){ window.__campusIceBuffer = buf; return buf; }).catch(function(e){ console.warn("ice prefetch failed",e); return null; });
+    if(!r.ok) throw Error("ice GLB HTTP "+r.status);
+    return window.__campusLoad?.read(r,"ice") ?? r.arrayBuffer();
+  }).then(function(buf){ window.__campusIceBuffer = buf; return buf; }).catch(function(e){ window.__campusLoad?.skip("ice");console.warn("ice prefetch failed",e); return null; });
   var tourRemote = OSS_URLS["/" + TOUR_FILE];
   var tourUrl = local || !tourRemote ? TOUR_FILE : tourRemote;
   document.write('<script defer src="' + tourUrl + '"><\/script>');
@@ -913,6 +915,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #packSizes div{display:flex;flex-wrap:wrap;gap:0 8px;justify-content:space-between}
 #packSizes b{color:#00685e}
 #dfPromo [data-pack-info]{color:#bae1ea;font-size:12px;line-height:1.6}
+#loadEta{margin-top:4px;font:600 14px/1.6 system-ui;font-variant-numeric:tabular-nums}
 #loadSize{display:block;opacity:.8;margin-top:4px}
 #modeSelectModal .mode-news b{white-space:nowrap;color:#7140be}
 #modeSelectModal .mode-card>*{flex-shrink:0}
