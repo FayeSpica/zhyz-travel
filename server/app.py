@@ -34,6 +34,7 @@ import subprocess
 import tempfile
 import time
 from datetime import datetime
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -5220,9 +5221,58 @@ def _server_env() -> str:
     return "prod"
 
 
+# Classic scripts in dependency order. One request makes a failed download
+# retryable without registering a second set of controls or socket handlers.
+DEFENSE_MODULES = (
+    "audio", "dial", "cast", "brief", "creatures", "view", "art", "map", "rifts",
+    "intel", "recoil", "ui", "store", "platforms", "interact", "decals",
+    "defense", "menu",
+)
+
+
+@lru_cache(maxsize=1)
+def defense_bundle():
+    files = [SITE_DIR / ("defense.js" if name == "defense" else f"defense-{name}.js")
+             for name in DEFENSE_MODULES]
+    return b"\n;\n".join(path.read_bytes() for path in files)
+
+
+@lru_cache(maxsize=1)
+def game_assets():
+    # Count published file sizes, including the already compressed campus,
+    # excluding historical recordings, admin, support and runtime API data.
+    entry = (SITE_DIR / "index.html").read_text(encoding="utf-8")
+    shared = {"index.html", "mode-cover.webp", "mob-marker.svg"}
+    shared.update(re.findall(r'"/?([a-z0-9-]+\.js)"', entry))
+    shared.discard("deploy-config.js")  # Runtime configuration, not a static asset.
+    shared.update("large/" + name for name in re.findall(r'/local-assets/([a-z0-9-]+\.glb)', entry))
+    bell = (SITE_DIR / "school-bell.js").read_text(encoding="utf-8")
+    shared.update(re.findall(r'/(audio/[a-z0-9-]+\.m4a)', bell))
+    shared.update(re.findall(r'/(audio/[a-z0-9-]+\.wav)', entry))
+    bundle = defense_bundle()
+    extra = set(re.findall(r'/(audio/[a-z0-9-]+\.(?:wav|m4a))', bundle.decode("utf-8")))
+    extra.add("defense-portraits.webp")
+    return {
+        "base": sum((SITE_DIR / name).stat().st_size for name in shared),
+        "extra": len(bundle) + sum((SITE_DIR / name).stat().st_size for name in extra),
+        "digest": hashlib.sha256(bundle).hexdigest()[:16],
+    }
+
+
+async def defense_script(request: web.Request) -> web.Response:
+    if request.query.get("v") != game_assets()["digest"]:
+        raise web.HTTPNotFound()
+    response = web.Response(body=defense_bundle(), content_type="application/javascript",
+                            headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                     "Vary": "Accept-Encoding"})
+    response.enable_compression()
+    return response
+
+
 async def deploy_config(_: web.Request) -> web.Response:
     """运行期本地配置（OSS 签名地址等），不进 Git 仓库。"""
-    payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version(), "env": _server_env()}
+    payload = {"ossUrls": PUBLIC_ASSET_URLS, "version": _game_version(), "env": _server_env(),
+               "assets": game_assets()}
     return web.Response(
         text="window.__DEPLOY_CONFIG__=" + json.dumps(payload, ensure_ascii=False) + ";",
         content_type="application/javascript",
@@ -5303,6 +5353,7 @@ def make_app() -> web.Application:
     app["hub"] = hub
     app.router.add_get("/", index)
     app.router.add_get("/deploy-config.js", deploy_config)
+    app.router.add_get("/defense-pack.js", defense_script)
     app.router.add_get("/campus/ws", hub.handle_ws)
     app.router.add_get("/campus/live", hub.handle_live)
     app.router.add_get("/campus/fun", hub.handle_fun)

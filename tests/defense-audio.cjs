@@ -48,6 +48,8 @@ async function test(){
   vm.runInNewContext(fs.readFileSync(path.join(site,"action-audio.js"),"utf8"),
     {window,document,console,fetch,AbortController,setTimeout,clearTimeout});
   const audio=window.__campusActionAudio,ctx=audio.getContext();
+  assert.equal(audio.loadGuns,undefined);
+  vm.runInNewContext(fs.readFileSync(path.join(site,"defense-audio.js"),"utf8"),{window,document,console});
   await Promise.all([audio.loadGuns(),audio.loadGuns(),audio.preload(null,"/audio/action-c93247f6d3a11eb3.wav")]);
   let last=0;
   for(let i=0;i<15;i++){

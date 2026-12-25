@@ -10,6 +10,19 @@
   const summary = description.textContent;
   const deploy = window.__DEPLOY_CONFIG__ || {};
   $("modeVersion").textContent = (deploy.env === "test" ? "测试服 · " : "") + "版本 " + (deploy.version || "开发版");
+  const assets = deploy.assets;
+  const mb = bytes => (bytes / 1e6).toFixed(1) + " MB";
+  if (assets) {
+    const sizes = $("packSizes");
+    sizes.querySelector('[data-size="base"]').textContent = mb(assets.base);
+    sizes.querySelector('[data-size="extra"]').textContent = "+" + mb(assets.extra);
+    sizes.querySelector('[data-size="total"]').textContent = mb(assets.base + assets.extra);
+    sizes.hidden = false;
+    for (const label of modal.querySelectorAll("[data-pack-info]")) {
+      label.textContent = "完整包约 " + mb(assets.base + assets.extra) + " · 含守楼专属 " + mb(assets.extra);
+      label.hidden = false;
+    }
+  }
   const roomParam = new URLSearchParams(location.search).get("room");
   const query = Number(roomParam);
   const invite = Number.isInteger(query) && query >= 100000 && query <= 999999 ? query : null;
@@ -137,6 +150,8 @@
   }
   function start(id) {
     if (id >= 100000 && !supported()) return paint();
+    if ($("loadSize") && assets) $("loadSize").textContent = "本模式资源约 " +
+      mb(assets.base + (id >= 100000 ? assets.extra : 0)) + " · 已缓存的资源会复用";
     window.__campusRoomId = id;
     close();
     if (id >= 100000) window.__dfBrief.link(() => open(true));
@@ -162,9 +177,42 @@
     pending = null;
     paint();
   }
-  let briefed = false;
-  function request(data) {
+  let briefed = false, packageReady;
+  function loadDefense() {
+    if (!assets?.digest) return Promise.reject();
+    return packageReady ||= new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/defense-pack.js?v=" + assets.digest;
+      script.onload = () => window.__defenseMenu && window.__dfBrief ? resolve() : reject();
+      script.onerror = () => {
+        script.remove();
+        packageReady = null;
+        reject();
+      };
+      document.head.append(script);
+    });
+  }
+  async function request(data) {
     if (pending || !supported()) return;
+    // Browsing rooms (including invite links) never fetches the combat pack.
+    // Install socket listeners before reserving a seat, even on a slow connection.
+    const ticket = pending = setTimeout(() => {
+      done();
+      say("下载超时，请重试。", true);
+    }, 20000);
+    paint();
+    say("正在加载守楼资源…");
+    try {
+      await loadDefense();
+    } catch {
+      if (pending !== ticket) return;
+      done();
+      say("守楼资源加载失败，请重试或刷新页面。", true);
+      return;
+    }
+    if (pending !== ticket) return;
+    done();
+    if (!supported() || lobby.hidden) return;
     if (!started && !briefed) {
       lobby.hidden = true;
       clearInterval(reload);
@@ -314,7 +362,7 @@
     e.stopImmediatePropagation();
     if (e.type === "keydown" && e.key === "Escape" && !pending && !modal.hidden && !e.repeat) {
       if (!promo.hidden) dismissPromo();
-      else if (!$("dfBrief").hidden) window.__dfBrief.back();
+      else if ($("dfBrief")?.hidden === false) window.__dfBrief.back();
       else if (!lobby.hidden) open();
     }
   }

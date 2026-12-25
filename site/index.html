@@ -593,10 +593,10 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <p id="perfNote">自动调节分辨率和远景。</p></aside>
 <div id="cover" data-model="/local-assets/campus-29745ccb16c05480.glb" data-bytes="133112868"><div class="loading"><div class="loadTop">珠海一中<span>梅华西路校本部</span></div>
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
-<div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
+<div role="status" id="loadState">请选择模式后进入游戏</div><small id="loadSize"></small><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
 <script defer src="appearance.js"></script>
-<script defer src="defense-cast.js"></script><script defer src="defense-brief.js"></script><script defer src="defense-lobby.js"></script>
+<script defer src="mode-lobby.js"></script>
 <script defer src="touch-camera.js"></script>
 <script defer src="keybindings.js"></script>
 <script defer src="desktop-controls.js"></script>
@@ -675,7 +675,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-creatures.js"></script><script defer src="defense-view.js"></script><script defer src="defense-art.js"></script><script defer src="defense-map.js"></script><script defer src="defense-intel.js"></script><script defer src="defense-recoil.js"></script><script defer src="defense-ui.js"></script><script defer src="defense-store.js"></script><script defer src="defense-platforms.js"></script><script defer src="defense-interact.js"></script><script defer src="defense-decals.js"></script><script defer src="defense.js"></script><script defer src="defense-menu.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -844,6 +844,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
         <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-6 0h12"/></svg>
         <span>建议使用<strong>电脑横屏</strong>打开，畅玩 3D 校园塔防大作</span>
       </div>
+      <small data-pack-info hidden></small>
       <div class="promo-actions">
         <button type="button" id="promoGo">选择行动房间</button>
         <button type="button" id="promoSkip">查看其他模式</button>
@@ -862,7 +863,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     </header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>守护高三楼新增随机空投。到三拱内院靠近金色宝箱，按 T 开箱，按 Z 使用限次轨道炮、冰封或水晶修复。</span>
+      <span>守护高三楼首波增至 18 只。留意紫色虚空门，备战时按 Shift + F 侦察增援路线。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
@@ -876,10 +877,15 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
       <span class="mode-opt-head"><b>守护高三楼</b><em class="mode-new-tag mode-hot">火热 · 推荐</em><span class="mode-online" data-online="2"></span></span>
       <span class="mode-desc">电脑横屏 · 1–6 人合作塔防 · 组队守三路，每五波迎战巢母。</span>
     </button>
+    <div id="packSizes" hidden>
+      <div><b>完整资源包 <span data-size="total"></span></b><span>首次加载估算 · 缓存可减少流量</span></div>
+      <div><span>基础包 <b data-size="base"></b></span><span>守楼专属 <b data-size="extra"></b> · 按需下载</span></div>
+    </div>
     <button id="modeEnter" type="button">进入游戏</button>
   </div>
   <section id="defenseLobby" hidden aria-labelledby="lobbyTitle">
     <header><button id="roomBack" type="button">‹ 返回</button><h2 id="lobbyTitle">守护高三楼</h2><button id="roomRefresh" type="button">刷新</button></header>
+    <p data-pack-info hidden></p>
     <form id="roomCreate">
       <input id="roomName" type="text" maxlength="14" autocomplete="off" aria-label="房间名称" placeholder="房间名称（可选）">
       <label class="access"><input id="roomPublic" type="checkbox" autocomplete="off" checked>允许他人加入</label>
@@ -903,6 +909,11 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #supportOpen svg{color:#e65568}
 #supportOpen:hover{background:#ffdfdf}
 #modeSelectModal .mode-news{display:flex;align-items:baseline;gap:10px;padding:10px 12px;border-radius:10px;background:#f0ecfa;color:#50416a;font-size:12px;line-height:1.6}
+#packSizes{grid-column:1/-1;color:#486469;font:12px/1.65 system-ui;font-variant-numeric:tabular-nums}
+#packSizes div{display:flex;flex-wrap:wrap;gap:0 8px;justify-content:space-between}
+#packSizes b{color:#00685e}
+#dfPromo [data-pack-info]{color:#bae1ea;font-size:12px;line-height:1.6}
+#loadSize{display:block;opacity:.8;margin-top:4px}
 #modeSelectModal .mode-news b{white-space:nowrap;color:#7140be}
 #modeSelectModal .mode-card>*{flex-shrink:0}
 #modeSelectModal .mode-opt{display:flex;flex-direction:column;gap:5px;text-align:left;width:100%;padding:12px 14px;border-radius:12px;border:2px solid #d5e5e2;background:#f2f8f7;cursor:pointer;white-space:normal;line-height:1.45;transition:border-color .15s,background .15s}
@@ -921,7 +932,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #dfPromo{position:relative;isolation:isolate;overflow:auto;overscroll-behavior:contain;width:min(100%,960px);max-height:calc(100dvh - 32px);
  background:linear-gradient(120deg,#102b40,#061322 55%);color:#effaff;border:1px solid #82d8fc69;border-radius:18px;box-shadow:0 28px 95px #02091188}
 #dfPromo .promo-scene{position:absolute;inset:0 0 0 36%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 36%);background:
- linear-gradient(0deg,#06132288,transparent 24%),url("defense-promo.webp") center/cover no-repeat}
+ linear-gradient(0deg,#06132288,transparent 24%),url("mode-cover.webp") center/cover no-repeat}
 #dfPromo .promo-copy{position:relative;width:55%;padding:clamp(32px,6vw,64px) 0 clamp(32px,6vw,64px) 6%}
 #dfPromo .promo-kicker{display:flex;align-items:center;gap:14px;color:#b0cbdf;letter-spacing:2px;font-weight:700;font-size:13px}
 #dfPromo .promo-kicker b{background:#ffb655;color:#321c05;padding:4px 10px;transform:skew(-8deg);border-radius:2px}
@@ -954,7 +965,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 }
 @media(max-width:640px){
  #dfPromo{width:min(100%,440px)}
- #dfPromo .promo-scene{position:relative;height:clamp(120px,32dvh,288px);mask-image:none;background:linear-gradient(0deg,#091b2c,transparent 30%),url("defense-promo.webp") center 41%/cover;inset:auto}
+ #dfPromo .promo-scene{position:relative;height:clamp(120px,32dvh,288px);mask-image:none;background:linear-gradient(0deg,#091b2c,transparent 30%),url("mode-cover.webp") center 41%/cover;inset:auto}
  #dfPromo .promo-copy{width:100%;padding:0 6% 24px;background:linear-gradient(#091b2c,#061322)}
  #modeSelectModal #dfPromoTitle{font-size:clamp(38px,12.8vw,56px);margin:12px 0}
  #dfPromo .promo-features{letter-spacing:0;font-size:clamp(12px,3.45vw,14px)}

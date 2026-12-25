@@ -348,6 +348,28 @@
     return {layer,streams,anchors,roads:config.roads,key:s.routes.join()};
   }
   window.defenseMapStale=now=>!mini||now-mini.painted>=115;
+  function drawRifts(g,x,y,config,s,small){
+    if(!s?.rifts?.length)return;
+    const color="#eba0ff";
+    for(const [lane] of s.rifts){
+      const [[wx,,wz]]=config.rifts[lane];
+      const px=x(wx),py=y(-wz);
+      g.save();g.translate(px,py);
+      const r=small?6.7:5;
+      g.scale(.75,1);
+      dot(g,0,0,r+2.6,"#240b3ab0");
+      dot(g,0,0,r,"#1d0936",color,small?2.2:1.6);
+      dot(g,0,0,r*.43,"#9644db","#fff2ff",1);
+      g.restore();
+    }
+    if(small){
+      const left=s.rifts.reduce((acc,p)=>acc+p[1],0);
+      type(g,"虚空 ×"+left,186,202,12,color);
+    }else{
+      plate(g,182,232,93,18,4);fill(g,"#150f29ee");line(g,"#c599ff77",.8);
+      type(g,"虚空之门 ×"+s.rifts.length,182,232,10,color);
+    }
+  }
   function crateMark(g,a,b){
     plate(g,a,b,13,10,2);fill(g,"#ffca63");line(g,ink,1.6);
     path(g,[[a-6,b-1],[a+6,b-1]]);line(g,ink,1.4);
@@ -370,7 +392,8 @@
     }
     const forecast=s.intel?.lanes;
     for(let i=0;i<3;i++){
-      const count=forecast?forecast[i]+forecast[i+3]:s.routes.filter(id=>id%3===i).length;
+      const extra=s.rifts?.reduce((n,[id,count])=>n+(id%3===i?count:0),0)||0;
+      const count=forecast?forecast[i]+forecast[i+3]-extra:s.routes.filter(id=>id%3===i).length;
       type(g,count+(forecast?" 只":" 路"),206,134+23*i,12.4,pale);
       if(i===s.lane){
         const [a,b]=mini.anchors[i];
@@ -381,6 +404,7 @@
       const a=x(p[0]),b=y(-p[2]);
       plate(g,a,b,6.3,6.3,1.6);fill(g,towerColor(k));line(g,ink,1.2);
     }
+    drawRifts(g,x,y,config,s,true);
     for(const p of window.__campusWorld?.getRemotePlayers?.()||[]){
       const a=x(p[0]),b=y(-p[2]);
       if(p[6]!=="zombie"){dot(g,a,b,4.5,"#6df5b5",ink,1.4);continue}
@@ -390,7 +414,7 @@
     }
     if(s.crates?.length){
       // A single callout keeps clustered drops from covering the crystal.
-      crateMark(g,161,207);type(g,"宝箱 ×"+s.crates.length,196,207,12,"#ffda87");
+      crateMark(g,161,224);type(g,"宝箱 ×"+s.crates.length,196,224,12,"#ffda87");
     }
     g.translate(x(player[0]),y(player[1]));g.rotate(-yaw);
     const cone=g.createRadialGradient(0,0,1,0,0,35);
@@ -416,7 +440,7 @@
     if(!small){
       const alert=cache.gates[lane]&&Number.isFinite(state.distance);
       const wave=(state?.wave||0)+(["ready","break","countdown"].includes(state?.phase)?1:0);
-      const label=alert?names[lane]+"门来袭 · "+state.distance+" m":"第 "+Math.max(1,wave)+" 波 · "+active.length+" 路";
+      const label=alert?(state.riftLead?"虚空来袭":names[lane]+"门来袭")+" · "+state.distance+" m":"第 "+Math.max(1,wave)+" 波 · "+active.length+" 路";
       type(ctx,label,145,38,9.8,alert?routes[lane]:pale);
     }
     const world=state?.towers;
@@ -435,6 +459,7 @@
         for(const {kind,level,tx,ty} of cache.markers) towerMark(ctx,tx,ty,kind,level,false);
       }
     }
+    drawRifts(ctx,x,y,config,state,small);
     for(const [,p] of state?.crates||[])crateMark(ctx,x(p[0]),y(-p[2]));
     // Gate names remain readable when a tower is built next to a map callout.
     for(const [i,gate] of cache.gates.entries()){

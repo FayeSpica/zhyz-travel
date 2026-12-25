@@ -39,6 +39,12 @@
     #dfIntel section div{padding:5px 0 4px 6px;border-top:2px solid currentColor;background:#a5cfee0b}
     #dfIntel section b{display:block;font-size:12px}
     #dfIntel section span{font-size:11px;color:#ccdae7;white-space:nowrap}
+    #dfIntel .riftPlan{margin:0 10px 6px;border-left:2px solid #d59aff;background:linear-gradient(110deg,#933ede3b,#67479c18);
+      padding:5px 7px;display:flex;align-items:center;gap:6px;color:#f4d9ff;font-size:11px}
+    #dfIntel .riftPlan b{color:#e4b8ff;white-space:nowrap}
+    #dfIntel .riftPlan b:before{content:"";display:inline-block;width:7px;height:10px;border-radius:50%;
+      border:1.5px solid #e4b8ff;box-shadow:0 0 6px #bb77ff;vertical-align:-2px;margin-right:5px}
+    #dfIntel .riftPlan span{flex:1;text-align:right}
     #dfIntel ul{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:3px 7px;padding:0 10px;margin:0}
     #dfIntel li{min-width:0;display:grid;grid-template-columns:36px 1fr;column-gap:5px;align-items:center;
       border-top:1px solid #d2e8ff18;padding:5px 0}
@@ -97,8 +103,11 @@
     plan={active,roads:config.roads,announce:s.phase==="ready"||s.wait>=15};
     if(!panel.isConnected)document.getElementById("df").append(panel);
     const total=lanes.reduce((a,b)=>a+b,0);
+    const rifts=s.rifts||[];
+    const extra=new Map(rifts);
+    const portals=rifts.length?`<div class="riftPlan"><b>虚空之门</b><span>${rifts.map(([id,n])=>roads[id]+" ×"+n).join("　")}</span></div>`:"";
     const summary=gates.map((name,i)=>{
-      const ids=active.filter(id=>id%3===i),count=ids.reduce((a,id)=>a+lanes[id],0);
+      const ids=active.filter(id=>id%3===i),count=ids.reduce((a,id)=>a+lanes[id]-(extra.get(id)||0),0);
       return `<div style="color:${tones[i]}"><b>${name} · ${count}</b><span>${ids.map(id=>roads[id]).join(" / ")}</span></div>`;
     }).join("");
     const kinds=Object.keys(counts).filter(k=>Object.hasOwn(traits,k));
@@ -106,11 +115,12 @@
       `<li class="${k==="brood"?"boss":""}"><i style="--y:${order.indexOf(k)*100/(order.length-1)}%"></i>
       <b>${config.enemyNames[k]}<em>×${counts[k]}</em></b><span>${traits[k]}</span></li>`).join("");
     const air=(counts.manta||0)+(counts.oracle||0)+(counts.scout||0);
-    const tip=counts.brood?"巢母从南门压境，预留重炮火力。":
-      n%3===2?"脊猎犬穿插，路口布地刺拦截。":n%3===0?"优先击杀唤群者，阻断群体加速。":
-      `空中目标 ${air} 只，提前部署防空导弹。`;
+    const shortcut="Shift + "+(window.__keyLabel?.("KeyF")||"F");
+    const tip=counts.brood?"巢母从南门来袭":n%3===2?"路口布地刺拦截猎犬":
+      n%3===0?"优先击杀唤群者":("空中目标 "+air+" 只");
+    const scout=rifts.length?shortcut+" 侦察虚空门 · ":"";
     panel.innerHTML=`<header><i></i>第 ${n} 波 · 敌情预报<b>${total} 只　/　${active.length} 路</b></header>
-      <section>${summary}</section><ul>${cards}</ul><footer role="status"><i></i>${tip}</footer>`;
+      <section>${summary}</section>${portals}<ul>${cards}</ul><footer role="status"><i></i>${scout}${tip}</footer>`;
     panel.hidden=false;
   }
 

@@ -840,6 +840,8 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             z = mob[k]
             self.assertGreater(z["y"] - df.sample(z["d"], z["lane"])[0][1], .5)
 
+    # Keep supply drops away from the six fixed emplacement sites in this simulation.
+    @patch.object(df.random, "shuffle", lambda spots: None)
     async def test_full_game(self):
         placements = [
             ([-99.4, 2.15, -201.5], 1),
@@ -889,6 +891,21 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(move[0], "df_move")
         self.assertEqual(move[1], df.sample(32 * df.UNIT, df.active_routes(2)[0])[0])
 
+    async def test_rift_scout_is_only_available_before_combat(self):
+        self.s.update(phase="break", wave=4, wait=15)
+        self.h._send_text = AsyncMock()
+        for n, lane in enumerate(df.rift_lanes(5)):
+            self.p.mode_stats.pop("travel", None)
+            await self.cmd("df_travel", 2 + n)
+            move = json.loads(self.h._send_text.call_args.args[1])
+            pos = df.sample(df.RIFT_START[lane] + 14, lane)[0]
+            self.assertEqual(move[:2], ["df_move", pos])
+        self.p.mode_stats.pop("travel", None)
+        await self.cmd("df_travel", 5)
+        self.s.update(phase="fight", wave=5)
+        await self.cmd("df_travel", 2)
+        self.assertEqual(self.h._send_text.await_count, 3)
+
     async def test_preview_matches_every_spawn(self):
         from collections import Counter
         for w in range(1, 102):
@@ -902,6 +919,17 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("intel", df.status(self.r))
             while self.s["left"]:
                 df.spawn(self.r)
+            portals = dict(before["rifts"])
+            self.assertEqual(len(portals), 3 if w % 5 == 0 else 1 if w < 3 else 2)
+            self.assertEqual(Counter(m["lane"] for m in self.r.zombies if m["rift"]), portals)
+            self.assertEqual(df.status(self.r)["rifts"], [])
+            for m in self.r.zombies:
+                if m["rift"]:
+                    self.assertFalse(m["boss"])
+                    self.assertEqual(list(df.position(m)), df.CONFIG["rifts"][m["lane"]][0])
+                    self.assertGreaterEqual(df.remaining(m), 64)
+                else:
+                    self.assertEqual(m["d"], 0)
             self.assertEqual(Counter(m["type"] for m in self.r.zombies), intel["counts"])
             self.assertEqual(Counter(m["lane"] for m in self.r.zombies),
                              {i: n for i, n in enumerate(intel["lanes"]) if n})

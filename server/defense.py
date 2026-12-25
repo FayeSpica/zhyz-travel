@@ -78,8 +78,8 @@ TOWERS = (
 # Fixed collision envelopes in model metres, independent of the rotating barrel.
 TOWER_HEIGHTS = (1.9, 2.5, 2, 2.1, 1.9, 2, 2.8, 2.7, 1.9, 2.1, 2.8, 2.4, 2, 2.1, .34)
 MAX_TOWERS = 36
-WAVES = (9, 13, 17, 21, 26)
-MAX_LIVE = 28
+WAVES = (18, 24, 30, 36, 44)
+MAX_LIVE = 36
 BOSS_INTERVAL = 5
 COUNTDOWN_SECONDS = 10
 BREAK_SECONDS = 15
@@ -94,7 +94,7 @@ def wave_size(wave):
     if wave <= len(WAVES):
         return WAVES[wave - 1]
     cycle, stage = divmod(wave - 1, BOSS_INTERVAL)
-    return min(48, 23 + 2 * cycle + stage * 2)
+    return min(84, 34 + 4 * cycle + stage * 3)
 
 
 def start_wave(s, count):
@@ -166,6 +166,35 @@ def sample(distance, lane=0):
     return [round(v + (w - v) * t, 2) for v, w in zip(a, b)], math.atan2(b[0] - a[0], b[2] - a[2])
 
 
+# Measured from the crystal along each cleared path. A rift starts partway
+# along its existing road, so navigation, turret priority and travel agree.
+RIFT_START = tuple(end - left for end, left in zip(ENDS, (104, 66, 92, 116, 73, 64)))
+CONFIG["rifts"] = [sample(d, lane) for lane, d in enumerate(RIFT_START)]
+
+
+@lru_cache(maxsize=32)
+def rift_lanes(wave):
+    plan = active_routes(wave)
+    count = 3 if wave % BOSS_INTERVAL == 0 else 1 if wave < 3 else 2
+    return tuple(plan[(wave - 1 + i) % 3] for i in range(count))
+
+
+@lru_cache(maxsize=32)
+def rift_schedule(wave):
+    # Every third reinforcement uses a portal. Keep the boss at the south gate.
+    lanes = rift_lanes(wave)
+    end = wave_size(wave) - int(wave % BOSS_INTERVAL == 0)
+    return {i: lanes[n % len(lanes)] for n, i in enumerate(range(5, end, 3))}
+
+
+def rifts_remaining(wave, spawned):
+    counts = dict.fromkeys(rift_lanes(wave), 0)
+    for i, lane in rift_schedule(wave).items():
+        if i >= spawned:
+            counts[lane] += 1
+    return [(lane, count) for lane, count in counts.items() if count]
+
+
 def position(z):
     return z["x"], z["y"], z["z"]
 
@@ -210,6 +239,10 @@ def status(room, include_towers=True):
         "wait": math.ceil(s["wait"]),
         "distance": round(remaining(lead) / UNIT) if lead else None,
         "lane": lead["lane"] % 3 if lead else None,
+        "riftLead": bool(lead and lead.get("rift")),
+        "rifts": [] if s["phase"] == "lost" else rifts_remaining(
+            route_wave, wave_size(route_wave) - s["left"] if s["phase"] == "fight" else 0
+        ),
         "routes": active_routes(route_wave),
         "nextRoutes": active_routes(route_wave + 1),
         "unlimited": s["unlimited"],
@@ -258,6 +291,9 @@ def wave_entry(w, index, serial):
     boss = w % BOSS_INTERVAL == 0 and index == size - 1
     formation = OPENING if w == 1 else FORMATION
     kind = "brood" if boss else formation[serial % len(formation)]
+    rift = rift_schedule(w).get(index)
+    if rift is not None:
+        return kind, rift
     # Release the short eastern flank in the second half.
     if boss or index < 3:
         gate = 0
@@ -282,14 +318,17 @@ def forecast(wave, serial):
 def spawn(room):
     s = room.mode_state
     w = s["wave"]
-    kind, lane = wave_entry(w, wave_size(w) - s["left"], s["serial"])
+    index = wave_size(w) - s["left"]
+    kind, lane = wave_entry(w, index, s["serial"])
+    rift = index in rift_schedule(w)
     s["serial"] += 1
     n = s["serial"]
     boss = kind == "brood"
     name, scale, speed, damage = SPECIES[kind]
     extra = max(0, w - len(WAVES))
     hp = round((66 + min(w, len(WAVES)) * 35 + extra * 21) * scale * s["scale"])
-    (x, y, z), yaw = sample(0, lane)
+    start = RIFT_START[lane] if rift else 0
+    (x, y, z), yaw = sample(start, lane)
     room.zombies.append(
         {
             "id": 64000 + 1 + (n - 1) % 1534,
@@ -300,7 +339,8 @@ def spawn(room):
             "x": x,
             "y": y,
             "z": z,
-            "d": 0,
+            "d": start,
+            "rift": rift,
             "lane": lane,
             "yaw": yaw,
             "jump_start": 0,
@@ -311,7 +351,8 @@ def spawn(room):
         }
     )
     s["left"] -= 1
-    s["spawn"] = max(0.52, 1.55 - min(w, 5) * 0.14 - extra * 0.022)
+    # Short staggered packs, then a gap to reload. Never dump a stalled queue in one tick.
+    s["spawn"] = max(.50, .84 - w * .044) + (1.05 if (index + 1) % 6 == 0 else 0)
 
 
 def march_speed(wave, left, pace, nearby):
@@ -941,6 +982,19 @@ class Defense:
                         await reload(hub, player, now)
                 return True
             if cmd == "df_travel" and now >= stats.get("travel", 0):
+                if value >= 2:
+                    if s["phase"] not in ("ready", *WAIT_PHASES):
+                        return True
+                    lanes = rift_lanes(s["wave"] + 1)
+                    if value - 2 >= len(lanes):
+                        return True
+                    lane = lanes[value - 2]
+                    pos, _ = sample(RIFT_START[lane] + 14, lane)
+                    x, _, z = CONFIG["rifts"][lane][0]
+                    facing = math.atan2(x - pos[0], z - pos[2])
+                    stats["travel"] = now + 3
+                    await hub._send_text(player.ws, json.dumps(["df_move", pos, facing]))
+                    return True
                 stats["travel"] = now + 3
                 lead = min((z for z in room.zombies if not z.get("dead")), key=remaining, default=None)
                 lane = lead["lane"] if lead and value else 0

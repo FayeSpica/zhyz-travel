@@ -201,16 +201,20 @@
   window.addEventListener("pointerdown",e=>{
     if(placing!=null&&e.button===2){e.stopImmediatePropagation();e.preventDefault();stopPlacing()}
   },true);
-  function travel(front){
+  let nextRift=0;
+  function travel(front,rift=false){
     if(placing!=null)stopPlacing();
     if(performance.now()<travelAt)return notice("传送冷却中");
-    send("df_travel",front?1:0);
+    if(rift&&state?.intel&&state.rifts?.length){
+      send("df_travel",2+(nextRift++%state.rifts.length));
+    }else send("df_travel",front?1:0);
   }
-  $("dfFront").onclick=()=>travel(true);
+  $("dfFront").onclick=e=>travel(true,e.shiftKey);
+  $("dfFront").title="备战时按住 Shift 传送到虚空之门";
   $("dfHome").onclick=()=>travel(false);
   $("dfPlay").onclick=()=>send(state.phase==="lost"?"df_reset":"df_start");
   function draw(s){
-    const previous=state?.phase;
+    const previous=state?.phase,stateBeforeWave=state?.intel?.wave;
     const count=s.phase==="countdown"?s.wait:0;
     if(lastCount!==count){
       lastCount=count;
@@ -235,7 +239,9 @@
     }
     art?.syncCrates(s.crates||[]);
     state=s;
+    if(s.intel?.wave!==undefined&&s.intel.wave!==stateBeforeWave)nextRift=0;
     window.defenseIntel.update(s,config);
+    window.defenseRifts.update(s,config);
     if(moving){
       const current=tower(moving[0]);
       if(!current||current[2]!==moving[2]||moving[3].some((v,i)=>v!==current[3][i])){
@@ -247,7 +253,7 @@
     $("dfScore").lastElementChild.style.width=s.hp+"%";
     $("dfCash").textContent="⬡  "+(s.unlimited?"∞":s.cash)+" 补给";
     $("dfWave").textContent=`第 ${["break","countdown"].includes(s.phase)?s.wave+1:s.wave||1} 波 · 无尽`;
-    $("dfDanger").textContent=fight?`剩余 ${s.remaining}${s.lane==null?"":"　·　"+gates[s.lane]+"距水晶 "+s.distance+" m"}`:"";
+    $("dfDanger").textContent=fight?`剩余 ${s.remaining}${s.lane==null?"":"　·　"+(s.riftLead?"虚空先锋":gates[s.lane])+"距水晶 "+s.distance+" m"}`:"";
     prompt.hidden=fight||placing!=null;
     aim.hidden=end||guns[self]===3&&placing==null;
     aim.style.top=placing!=null&&!first?"51.5%":"";
@@ -255,7 +261,7 @@
     if(!fight){
       prompt.firstChild.textContent=({ready:"三拱内院 · 备战",countdown:"入侵信号锁定",break:s.wave%config.bossInterval===0?"击退巢母 · 修复水晶":s.unlimited?"防守成功 · 准备下一波":"防守成功 · 补给 +50",lost:"防线失守"})[s.phase];
       prompt.children[1].textContent=end?`守住 ${s.wave-1} 波 · 全队击败 ${s.kills} 只`:s.phase==="ready"?
-        "自由布防或试射 · 每五波迎战巢母":s.phase==="countdown"?"南门、东门、西门 · 准备迎击":`${s.wait} 秒后下一波 · 可继续建造或升级`;
+        "自由布防或试射 · 每五波迎战巢母":s.phase==="countdown"?s.rifts?.length?"三门夹击 · 虚空之门即将开启":"南门、东门、西门 · 准备迎击":`${s.wait} 秒后下一波 · 可继续建造或升级`;
       $("dfPlay").querySelector("kbd").hidden=end;
       $("dfPlay").querySelector("b").textContent=end?"再来一局":s.phase==="ready"?"开始倒计时":"立即开波";
       if(end){
@@ -263,7 +269,7 @@
         release(true);shop.close();
         if(previous!==s.phase)window.__campusDesktop?.release();
       }
-    }else if(previous!==s.phase)notice(s.wave%config.bossInterval===0?"巢母来袭 · 守住三拱":"三路来袭 · 前线直达最紧急一路");
+    }else if(previous!==s.phase)notice(s.wave%config.bossInterval===0?"巢母来袭 · 守住三拱":s.rifts?.length?"虚空之门已开启 · 留意紫色标记":"三路来袭 · 前线直达最紧急一路");
     renderShop();
   }
   hud.addEventListener("click",e=>e.target.closest("button")?.blur());
@@ -405,7 +411,7 @@
     if(e.code==="KeyR")return reload();
     if(e.code==="KeyJ")press();
     else if(e.code.startsWith("Digit"))choose(Number(e.code.slice(5))-1);
-    else travel(e.code==="KeyF");
+    else travel(e.code==="KeyF",e.code==="KeyF"&&e.shiftKey);
   },true);
   window.addEventListener("keyup",e=>{if(active&&e.code==="KeyJ")release()});
   function attacks(events){
@@ -478,6 +484,7 @@
       if(remaining!==lastTimer){lastTimer=remaining;paintGun()}
     }
     window.defenseIntel.frame(kit,now);
+    window.defenseRifts.frame(kit,now,pos);
     art.frame(now,pos,state.hp);
   }
   function report(hits){
@@ -507,6 +514,7 @@
     const fog=window.__campusMobKit?.scene.fog;
     if(fog)fog.color.setHex(0xdde9ef);
     window.defenseIntel.clear();
+    window.defenseRifts.clear();
     window.__defensePlatforms.update([]);
     art?.dispose();art=state=config=pending=null;aimUntil=nextFire=travelAt=0;shop.close();
   }

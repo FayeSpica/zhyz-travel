@@ -7,11 +7,32 @@ from pathlib import Path
 import re
 import unittest
 
-from server import app
-from server.defense_routes import ROADS, active_routes, choose_lane
+from server import app, defense as df
+from server.defense_routes import ROADS, active_routes
 
 
 class RouteTests(unittest.TestCase):
+    def test_defense_pack_is_optional_and_sizes_match_published_files(self):
+        site = app.SITE_DIR
+        entry = (site / "index.html").read_text(encoding="utf-8")
+        self.assertNotRegex(entry, r'(?:src=|url\()["\']/?defense')
+        self.assertNotIn("loadGuns", (site / "action-audio.js").read_text(encoding="utf-8"))
+        bundle = app.defense_bundle()
+        files = list(site.glob("defense*.js"))
+        self.assertEqual(len(files), len(app.DEFENSE_MODULES))
+        for path in files:
+            self.assertEqual(bundle.count(path.read_bytes()), 1, path.name)
+        assets = app.game_assets()
+        self.assertEqual(assets["digest"], hashlib.sha256(bundle).hexdigest()[:16])
+        audio = site / "audio"
+        extra = [site / "defense-portraits.webp", *audio.glob("turrets-*.wav"),
+                 *audio.glob("defense-*.wav"), audio / "dispatch-c60579e60bd16928.m4a"]
+        self.assertEqual(assets["extra"], len(bundle) + sum(p.stat().st_size for p in extra))
+        shared = [site / "index.html", site / "mode-cover.webp", site / "mob-marker.svg",
+                  *site.glob("large/*.glb"), *audio.glob("action-*.wav"), *audio.glob("jianyue-*.m4a")]
+        shared.extend(p for p in site.glob("*.js") if not p.name.startswith("defense"))
+        self.assertEqual(assets["base"], sum(p.stat().st_size for p in shared))
+
     def test_radio_covers_wave_plans_and_countdown(self):
         site = Path(__file__).resolve().parents[1] / "site"
         script = (site / "defense-brief.js").read_text(encoding="utf-8")
@@ -51,10 +72,10 @@ class RouteTests(unittest.TestCase):
     def test_wave_preview_matches_spawn(self):
         self.assertEqual(active_routes(0), (0, 1, 2))
         self.assertEqual(active_routes(1), (0, 1, 2))
-        sizes = (9, 13, 17, 21, 26)
+        self.assertEqual(df.WAVES, (18, 24, 30, 36, 44))
         previous = set()
         for wave in range(1, 32):
-            count = sizes[wave - 1] if wave <= 5 else min(48, 23 + 2 * ((wave - 1) // 5) + (wave - 1) % 5 * 2)
+            count = df.wave_size(wave)
             seen = set()
             for i in range(count):
                 boss = not wave % 5 and i == count - 1
@@ -64,7 +85,11 @@ class RouteTests(unittest.TestCase):
                     gate = 1
                 else:
                     gate = 2 if i % 2 else 0
-                lane = choose_lane(wave, i, boss, gate)
+                kind, lane = df.wave_entry(wave, i, i)
+                self.assertEqual(kind == "brood", boss)
+                if i in df.rift_schedule(wave):
+                    self.assertIn(lane, active_routes(wave))
+                    continue
                 self.assertEqual(lane % 3, gate)
                 if wave == 1 and i < 3:
                     self.assertEqual(lane, 0)
