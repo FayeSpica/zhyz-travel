@@ -61,16 +61,68 @@
     body:has(#dfLink:not([hidden])) #df{visibility:hidden}
   `;
   document.head.append(css);
-  // Optional recorded clips. No out-of-band asset fetch before mode selection.
-  const cues=window.__DEPLOY_CONFIG__?.defenseAudio||{};
-  const tracks={};
-  function play(key,volume=1,loop=false){
-    if(!cues[key]||document.hidden)return;
-    const clip=tracks[key]||=new Audio(cues[key]);
-    clip.volume=volume;clip.loop=loop;clip.currentTime=0;
-    clip.play().catch(()=>{});
+  // Locally voiced dispatches share one decoded buffer. Route keys follow the
+  // ordered server plan, including which approach carries the boss.
+  const regions={
+    "brief": [0.0, 20.4215],
+    "012": [20.5715, 4.35633],
+    "315": [25.07783, 4.48371],
+    "0423": [29.71154, 3.70388],
+    "3452": [33.56542, 3.69196],
+    "012345": [37.40738, 3.74917],
+    "342": [41.30654, 3.96837],
+    "0154": [45.42492, 4.33779],
+    "3450": [49.91271, 3.7595],
+    "01245": [53.82221, 3.41562],
+    "345012": [57.38783, 3.81567],
+    "count1": [61.3535, 0.51779],
+    "count2": [62.02129, 0.46663],
+    "count3": [62.63792, 0.51946],
+    "count4": [63.30738, 0.49475],
+    "count5": [63.95213, 0.51221],
+    "count6": [64.61433, 0.53183],
+    "count7": [65.29617, 0.54854],
+    "count8": [65.99471, 0.52908],
+    "count9": [66.67379, 0.47275],
+    "count10": [67.29654, 0.53404]
+  };
+  let decoded,loading,source,ticket=0;
+  function preload(){
+    if(decoded)return Promise.resolve(decoded);
+    if(loading)return loading;
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+    loading=fetch("/audio/dispatch-d100b4e735128c8b.m4a",{cache:"force-cache",signal:controller.signal})
+      .then(res=>{if(!res.ok)throw Error("radio "+res.status);return res.arrayBuffer()})
+      .then(bytes=>new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,1,24000).decodeAudioData(bytes))
+      .then(clip=>{if(clip.duration<67.83)throw Error("radio incomplete");return decoded=clip})
+      .catch(error=>{loading=null;console.warn("校园广播加载失败",error.message)})
+      .finally(()=>clearTimeout(timer));
+    return loading;
   }
-  function stop(){for(const clip of Object.values(tracks))clip.pause()}
+  function silence(){
+    ticket++;
+    if(source){source.stop();source=null}
+  }
+  async function dispatch(key,volume){
+    silence();
+    const cue=regions[key],token=ticket,ctx=window.__campusActionAudio?.getContext();
+    if(!cue||!ctx||document.hidden)return;
+    const audio=decoded||await preload();
+    if(!audio||ticket!==token||document.hidden||ctx.state==="closed")return;
+    const clip=ctx.createBufferSource(),gain=ctx.createGain();
+    clip.buffer=audio;gain.gain.value=volume;
+    clip.connect(gain).connect(ctx.destination);
+    clip.onended=()=>{clip.disconnect();gain.disconnect();if(clip===source)source=null};
+    source=clip;clip.start(ctx.currentTime,cue[0],cue[1]);
+  }
+  let ambience;
+  function ambient(){
+    const url=window.__DEPLOY_CONFIG__?.defenseAudio?.ambience;
+    if(!url||document.hidden||!window.__defense?.active)return;
+    ambience||=new Audio(url);ambience.volume=.12;ambience.loop=true;
+    ambience.play().catch(()=>{});
+  }
+  function stop(){silence();ambience?.pause()}
   let cast=false,accept,cancel,focusTimer;
   function step(select){
     stop();
@@ -81,7 +133,7 @@
     $("dfNext").textContent=select?"确认出战":"选择出战形象　›";
     screen.querySelector("small").textContent=select?"02　/　02":"01　/　02";
     if(select)window.__defenseCast.mount($("dfCastHost"));
-    else play("brief");
+    else dispatch("brief",.78);
     screen.scrollTop=0;
   }
   function back(){
@@ -95,7 +147,7 @@
   };
   document.addEventListener("visibilitychange",()=>{
     if(document.hidden)stop();
-    else if(window.__defense?.active)play("ambience",.12,true);
+    else ambient();
   });
   window.__dfBrief={
     open(done,returnToRooms){
@@ -113,11 +165,10 @@
     },
     ready(){
       clearTimeout(focusTimer);curtain.hidden=true;
-      if(window.__defense?.active)play("ambience",.12,true);
+      ambient();
     },
-    count(n){
-      for(let i=1;i<=10;i++)tracks["count"+i]?.pause();
-      if(n)play("count"+n,.86);
-    }
+    preload, silence,
+    warn(routes){dispatch(routes.join(""),.50)},
+    count(n){if(n)dispatch("count"+n,.65);else silence()}
   };
 })();

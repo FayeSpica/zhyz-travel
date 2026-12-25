@@ -231,6 +231,167 @@
     return {layer,gates,small,home,merge,paths:points,roads:config.roads,key};
   }
 
+  // The compact view uses the same campus polygon, road centrelines, building
+  // footprints and coordinate transform as the navigator. Cache the relief
+  // separately from contacts, the camera cone and the moving route lights.
+  let mini;
+  function chart(ctx,x,y,boundary,native,config,s){
+    const layer=document.createElement("canvas");
+    layer.width=ctx.canvas.width;layer.height=ctx.canvas.height;
+    const g=layer.getContext("2d");
+    g.scale(layer.width/W,layer.height/H);g.lineJoin=g.lineCap="round";
+    const wash=g.createLinearGradient(0,0,W,H);
+    wash.addColorStop(0,"#0b1a27");wash.addColorStop(1,"#0b1521");
+    g.fillStyle=wash;g.fillRect(0,0,W,H);
+    const project=p=>[x(p[0]),y(p[1])];
+    const campus=boundary.map(project);
+    path(g,campus,true);line(g,"#36566870",5);fill(g,"#1b3745");line(g,"#648998",1);
+    g.save();g.clip();
+    // Fine surveying grid and diagonal hatching in the open courtyards.
+    g.beginPath();
+    for(let i=-400;i<W;i+=5){g.moveTo(i,0);g.lineTo(i+400,H)}
+    line(g,"#8dc7d409",.65);
+    for(const road of native.roads){
+      path(g,road.map(project));line(g,"#0c2230",5.9);line(g,"#3a5766",3.6);
+      line(g,"#7b98a333",.8);
+    }
+    for(const wall of native.walls){
+      const roof=wall.map(project);
+      path(g,roof.map(([u,v])=>[u+1.7,v+3]),true);fill(g,"#091c2aaf");
+      path(g,roof,true);fill(g,"#3b5967");line(g,"#142832",1.5);
+      path(g,roof.map(([u,v])=>[u,v-1.4]),true);fill(g,"#526f7a");line(g,"#829da5",.65);
+    }
+    const trackX=x(0),trackY=y(-111);
+    for(const [offset,c] of [[0,"#92635d"],[1.7,"#ad7264"],[3.4,"#bf8173"],[5,"#285358"]]){
+      g.beginPath();g.roundRect(trackX+offset,trackY+offset,52-offset*2,100-offset*2,26-offset);
+      fill(g,c);line(g,"#ffc4a655",.57);
+    }
+    g.strokeStyle="#96e5cd66";g.lineWidth=.8;
+    g.strokeRect(trackX+9,trackY+19,34,62);
+    g.beginPath();g.arc(trackX+26,trackY+50,6,0,Math.PI*2);g.stroke();
+    path(g,[[trackX+9,trackY+50],[trackX+43,trackY+50]]);g.stroke();
+    g.restore();
+    g.beginPath();
+    for(let i=0;i<400;i+=20){
+      g.moveTo(0,i);g.lineTo(W,i);g.moveTo(i,0);g.lineTo(i,H);
+    }
+    line(g,"#9cd2e414",.55);
+    for(let i=20;i<W;i+=40)for(let j=20;j<H;j+=40){
+      path(g,[[i-1,j],[i+1,j]]);line(g,"#a6ccdc4d",.55);
+      path(g,[[i,j-1],[i,j+1]]);line(g,"#a6ccdc4d",.55);
+    }
+    // Keep landmark names away from the gate badges and objective.
+    for(const [label,u,v] of [["体育馆",56,27],["生活区",132,172],["教学区",93,258],["田径场",145,324]]){
+      plate(g,u,v,43,15,3);fill(g,"#102330ca");type(g,label,u,v+.4,11.3,"#c7dce4");
+    }
+    const streams=[],segments=new Map();
+    const projectRoad=road=>road.map(p=>[x(p[0]),y(-p[2])]);
+    const crystalAt=projectRoad(config.roads[0]).at(-1);
+    for(const id of s.routes){
+      const road=projectRoad(config.roads[id]);
+      let offset=0;
+      for(let i=road.length-1;i>0;i--){
+        const [u,v]=road[i],[a,b]=road[i-1],dx=a-u,dy=b-v,len=Math.hypot(dx,dy);
+        if(!len)continue;
+        const key=[u,v,a,b].join("/");
+        const prev=segments.get(key),color=routes[id%3];
+        if(prev){
+          if(prev.color!==color)prev.color="#aef8ff";
+        }else segments.set(key,{u,v,a,b,dx,dy,len,offset,color});
+        offset+=len;
+      }
+    }
+    // Draw the low-intensity bloom beneath every centreline so branches stay crisp.
+    for(const [width,alpha] of [[7,.075],[4,.19],[2.05,.99],[.65,.6]]){
+      g.globalAlpha=alpha;
+      for(const {u,v,a,b,color} of segments.values()){
+        path(g,[[u,v],[a,b]]);line(g,width<1?"#fff":color,width);
+      }
+    }
+    g.globalAlpha=1;
+    for(const segment of segments.values()){
+      const {u,v,dx,dy,len,offset,color}=segment;
+      streams.push(segment);
+      for(let d=12-offset%38;d<len;d+=38){
+        if(d<0||offset+d<14)continue;
+        g.save();g.translate(u+dx*d/len,v+dy*d/len);g.rotate(Math.atan2(-dy,-dx));
+        path(g,[[-3,-3],[.85,0],[-3,3]]);line(g,"#0c2432",3.5);line(g,color,1.9);
+        g.restore();
+      }
+    }
+    const anchors=[[44,375],[146,80],[26,337]];
+    for(let i=0;i<3;i++){
+      const [px,py]=projectRoad(config.roads[i])[0],[gx,gy]=anchors[i];
+      path(g,[[px,py],[gx,gy]]);line(g,routes[i],1);
+      dot(g,px,py,3.6,ink,routes[i],1.6);
+      plate(g,gx,gy,39,19,4);fill(g,ink);line(g,routes[i],1.12);
+      type(g,names[i]+"门",gx,gy+.4,12.5,routes[i]);
+    }
+    const [cx,cy]=crystalAt;
+    path(g,[[cx,cy],[cx+34,cy-40],[cx+44,cy-40]]);line(g,"#86fff4",1);
+    g.save();g.translate(cx+52,cy-40);
+    path(g,[[0,-8],[6,0],[0,8],[-6,0]],true);fill(g,"#58dbdf");line(g,"#d5ffff",1.1);
+    path(g,[[0,-8],[2,0],[0,8],[-2,0]],true);fill(g,pale);g.restore();
+    type(g,"三拱水晶",cx+91,cy-40,12,"#9ffff2");
+    dot(g,cx,cy,3.7,"#bcfff9","#285864",1);
+    // Use the empty north-east margin for orientation and live telemetry.
+    type(g,"N",215,18,11,pale);
+    path(g,[[215,28],[221,45],[215,41],[209,45]],true);fill(g,pale);
+    path(g,[[215,28],[215,41],[209,45]],true);fill(g,"#6aa3ba");
+    type(g,"攻势",186,106,11.2,"#97b8c7");
+    path(g,[[153,116],[220,116]]);line(g,"#62889677",.8);
+    for(let i=0;i<3;i++){
+      const h=134+23*i;
+      dot(g,160,h,2.5,routes[i]);type(g,names[i],174,h,12,routes[i]);
+    }
+    g.strokeStyle="#7597aa83";g.lineWidth=1;g.beginPath();g.roundRect(.55,.55,W-1.1,H-1.1,13);g.stroke();
+    return {layer,streams,anchors,roads:config.roads,key:s.routes.join()};
+  }
+  window.defenseMapStale=now=>!mini||now-mini.painted>=115;
+  window.drawDefenseMini=function(g,x,y,boundary,native,player,yaw,config,s){
+    if(!s.routes?.length)return false;
+    if(!mini||mini.key!==s.routes.join()||mini.roads!==config.roads||mini.layer.width!==g.canvas.width)
+      mini=chart(g,x,y,boundary,native,config,s);
+    mini.painted=performance.now();
+    g.save();g.lineJoin=g.lineCap="round";
+    g.drawImage(mini.layer,0,0,W,H);
+    const clock=performance.now()*.001;
+    // Moving beacons travel toward the same objective, even across very short bends.
+    for(const {u,v,dx,dy,len,offset} of mini.streams){
+      for(let d=(39-(offset+clock*12)%39)%39;d<len;d+=39){
+        const a=u+dx*d/len,b=v+dy*d/len;
+        dot(g,a,b,3.3,"#e4ffff42");dot(g,a,b,1.5,"#ffffff");
+      }
+    }
+    const forecast=s.intel?.lanes;
+    for(let i=0;i<3;i++){
+      const count=forecast?forecast[i]+forecast[i+3]:s.routes.filter(id=>id%3===i).length;
+      type(g,count+(forecast?" 只":" 路"),206,134+23*i,12.4,pale);
+      if(i===s.lane){
+        const [a,b]=mini.anchors[i];
+        plate(g,a,b,39,19,4);fill(g,routes[i]);type(g,names[i]+"门",a,b+.4,12.5,ink);
+      }
+    }
+    for(const [,k,,p] of s.towers||[]){
+      const a=x(p[0]),b=y(-p[2]);
+      plate(g,a,b,6.3,6.3,1.6);fill(g,towerColor(k));line(g,ink,1.2);
+    }
+    for(const p of window.__campusWorld?.getRemotePlayers?.()||[]){
+      const a=x(p[0]),b=y(-p[2]);
+      if(p[6]!=="zombie"){dot(g,a,b,4.5,"#6df5b5",ink,1.4);continue}
+      const boss=p[5]?.startsWith("巢母·"),r=boss?7:4.3;
+      path(g,[[a,b-r],[a+r,b],[a,b+r],[a-r,b]],true);
+      fill(g,boss?"#ffb134":"#ff495d");line(g,boss?pale:"#490d20",1.25);
+    }
+    g.translate(x(player[0]),y(player[1]));g.rotate(-yaw);
+    const cone=g.createRadialGradient(0,0,1,0,0,35);
+    cone.addColorStop(0,"#d4fffdb3");cone.addColorStop(1,"#92eeff00");
+    path(g,[[0,0],[-24,-29],[24,-29]],true);fill(g,cone);
+    dot(g,0,0,9,"#08141cbd","#bafffa",1.05);
+    path(g,[[0,-8],[5.5,5],[0,2.3],[-5.5,5]],true);fill(g,"#f1ffff");
+    g.restore();return true;
+  };
+
   window.drawDefenseMap=function(ctx,players,x,y,config,state){
     if(!config?.roads?.length)return;
     const small=!document.getElementById("tourBox")?.classList.contains("map-expanded");

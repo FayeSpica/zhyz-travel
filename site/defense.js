@@ -118,6 +118,7 @@
     if(s.towers)art?.update(s.towers);
     else s.towers=state?.towers||[];
     state=s;
+    window.defenseIntel.update(s,config);
     if(moving){
       const current=tower(moving[0]);
       if(!current||current[2]!==moving[2]||moving[3].some((v,i)=>v!==current[3][i])){
@@ -291,6 +292,7 @@
       const remaining=Math.max(0,Math.ceil((grenadeAt-now)/1000));
       if(remaining!==lastTimer){lastTimer=remaining;paintGun()}
     }
+    window.defenseIntel.frame(kit,now);
     art.frame(now,pos,state.hp);
   }
   function report(hits){
@@ -315,6 +317,7 @@
     document.body.classList.remove("mode-defense");
     const fog=window.__campusMobKit?.scene.fog;
     if(fog)fog.color.setHex(0xdde9ef);
+    window.defenseIntel.clear();
     art?.dispose();art=state=config=pending=null;aimUntil=nextFire=travelAt=0;shop.close();
   }
   function message(e){
@@ -455,6 +458,10 @@
     cancel(){release(true);window.__defenseInteract?.clear()},
     get self(){return self},
     get active(){return active}, get unit(){return config?.unit||1}, get aiming(){return active && (window.__defenseADS?.active||holding||performance.now()<aimUntil)},press,
+    mini(ctx,x,y,outline,native,player,yaw){
+      if(!state||!config)return false;
+      return window.drawDefenseMini(ctx,x,y,outline,native,player,yaw,config,state);
+    },
     monster(type,id){
       if(!active||!config||!window.__campusMobKit)return;
       if(!art){art=window.createDefenseArt(window.__campusMobKit,config);art.update(state.towers)}

@@ -28,6 +28,8 @@ window.createDefenseCreatures=function(kit,config,grain){
       varying vec3 n,p,v;
       varying vec4 tint;
       void main(){
+        // Keep the sight line clear when a pack passes through the chase camera.
+        if(v.z<.68)discard;
         vec3 V=normalize(v),N=normalize(n);
         if(dot(N,V)<0.) N=-N;
         vec3 L=normalize(vec3(-.52,.77,.47)),H=normalize(L+V);

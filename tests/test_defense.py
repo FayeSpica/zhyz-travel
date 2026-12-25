@@ -584,6 +584,35 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         await self.advance(15)
         self.assertEqual((self.s["wave"], self.s["phase"]), (6, "fight"))
 
+    async def test_preview_travel_uses_announced_road(self):
+        self.s.update(phase="break", wave=1, wait=15)
+        self.h._send_text = AsyncMock()
+        await self.cmd("df_travel", 1)
+        move = json.loads(self.h._send_text.call_args.args[1])
+        self.assertEqual(move[0], "df_move")
+        self.assertEqual(move[1], df.sample(32 * df.UNIT, df.active_routes(2)[0])[0])
+
+    async def test_preview_matches_every_spawn(self):
+        from collections import Counter
+        for w in range(1, 102):
+            before = df.status(self.r, False)
+            intel = before["intel"]
+            self.assertEqual(intel["wave"], w)
+            self.assertEqual(set(before["routes"]), {i for i, n in enumerate(intel["lanes"]) if n})
+            self.s.update(phase="countdown", wait=5)
+            self.assertEqual(df.status(self.r)["intel"], intel)
+            df.start_wave(self.s, 1)
+            self.assertNotIn("intel", df.status(self.r))
+            while self.s["left"]:
+                df.spawn(self.r)
+            self.assertEqual(Counter(m["type"] for m in self.r.zombies), intel["counts"])
+            self.assertEqual(Counter(m["lane"] for m in self.r.zombies),
+                             {i: n for i, n in enumerate(intel["lanes"]) if n})
+            self.r.zombies.clear()
+            self.s.update(phase="break", wait=15)
+        self.s["phase"] = "lost"
+        self.assertNotIn("intel", df.status(self.r))
+
     async def test_endless_waves(self):
         # Clear each formation immediately to exercise hundreds of rounds, including
         # monster ID wrap-around, without relying on a particular weapon balance.

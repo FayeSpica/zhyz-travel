@@ -6,6 +6,7 @@ import json
 import math
 import time
 from bisect import bisect_right
+from functools import lru_cache
 
 if __package__:
     from .defense_routes import ROADS, active_routes, choose_lane
@@ -155,6 +156,8 @@ def status(room, include_towers=True):
         "nextRoutes": active_routes(route_wave + 1),
         "unlimited": s["unlimited"],
     }
+    if s["phase"] == "ready" or s["phase"] in WAIT_PHASES:
+        payload["intel"] = forecast(route_wave, s["serial"])
     if include_towers:
         payload["towers"] = [[i, t["kind"], t["level"], t["pos"]] for i, t in s["towers"].items()]
     return payload
@@ -187,27 +190,46 @@ SIZES = {"brood": 2.32, "brute": 1.44, "sprinter": 0.89, "bastion": 1.52, "manti
 CONFIG["enemySizes"] = SIZES
 
 
+CONFIG["enemyNames"] = {k: v[0] for k, v in SPECIES.items()}
+
+
+def wave_entry(w, index, serial):
+    """One schedule for both the planning display and live spawns."""
+    size = wave_size(w)
+    boss = w % BOSS_INTERVAL == 0 and index == size - 1
+    formation = OPENING if w == 1 else FORMATION
+    kind = "brood" if boss else formation[serial % len(formation)]
+    # Release the short eastern flank in the second half.
+    if boss or index < 3:
+        gate = 0
+    elif index >= size // 2 and index % 3 == 0:
+        gate = 1
+    else:
+        gate = 2 if index % 2 else 0
+    return kind, choose_lane(w, index, boss, gate)
+
+
+@lru_cache(maxsize=32)
+def forecast(wave, serial):
+    counts = {}
+    lanes = [0] * len(ROADS)
+    for i in range(wave_size(wave)):
+        kind, lane = wave_entry(wave, i, serial + i)
+        counts[kind] = counts.get(kind, 0) + 1
+        lanes[lane] += 1
+    return {"wave": wave, "counts": counts, "lanes": lanes}
+
+
 def spawn(room):
     s = room.mode_state
     w = s["wave"]
+    kind, lane = wave_entry(w, wave_size(w) - s["left"], s["serial"])
     s["serial"] += 1
     n = s["serial"]
-    # The ring is larger than an entire wave, so live movement IDs never collide.
-    boss = w % BOSS_INTERVAL == 0 and s["left"] == 1
-    formation = OPENING if w == 1 else FORMATION
-    kind = "brood" if boss else formation[(n - 1) % len(formation)]
+    boss = kind == "brood"
     name, scale, speed, damage = SPECIES[kind]
     extra = max(0, w - len(WAVES))
     hp = round((66 + min(w, len(WAVES)) * 35 + extra * 21) * scale * s["scale"])
-    # Release the short eastern flank in the second half. No extra enemies per wave.
-    index = wave_size(w) - s["left"]
-    if boss or index < 3:
-        lane = 0
-    elif index >= wave_size(w) // 2 and index % 3 == 0:
-        lane = 1
-    else:
-        lane = 2 if index % 2 else 0
-    lane = choose_lane(w, index, boss, lane)
     (x, y, z), yaw = sample(0, lane)
     room.zombies.append(
         {
@@ -628,6 +650,8 @@ class Defense:
                 stats["travel"] = now + 3
                 lead = min((z for z in room.zombies if not z.get("dead")), key=remaining, default=None)
                 lane = lead["lane"] if lead and value else 0
+                if value and (s["phase"] == "ready" or s["phase"] in WAIT_PHASES):
+                    lane = active_routes(s["wave"] + 1)[0]
                 end = ENDS[lane]
                 d = lead["d"] if lead and value else 0
                 ahead = 32 if end - d > 90 * UNIT else 18

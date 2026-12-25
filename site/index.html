@@ -649,7 +649,8 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   });
   window.__campusActionReady = window.__campusEntry.then(function(){
     return Promise.all([window.__campusActionAudio?.preload(actionRemote, actionPath),
-      window.__campusRoomId>=100000 && window.__campusActionAudio?.loadGuns()]);
+      window.__campusRoomId>=100000 && window.__campusActionAudio?.loadGuns(),
+      window.__campusRoomId>=100000 && window.__dfBrief?.preload()]);
   });
   var cover = document.getElementById("cover");
   var carMeta = document.querySelector('meta[name="car-model"]');
@@ -673,7 +674,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
   document.write('<script defer src="' + tourUrl + '"><\/script>');
 })();
 </script>
-<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-creatures.js"></script><script defer src="defense-art.js"></script><script defer src="defense-map.js"></script><script defer src="defense-ui.js"></script><script defer src="defense-store.js"></script><script defer src="defense-interact.js"></script><script defer src="defense-decals.js"></script><script defer src="defense.js"></script><script defer src="defense-menu.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
+<script defer src="health.js"></script><script defer src="firecracker.js"></script><script defer src="rocket.js"></script><script defer src="basketball.js"></script><script defer src="gas.js"></script><script defer src="status-hud.js"></script><script defer src="coin.js"></script><script defer src="car-mode.js"></script><script defer src="speed-control.js"></script><script defer src="ice-shield.js"></script><script defer src="laser-eyes.js"></script><script defer src="team.js"></script><script defer src="zombie.js"></script><script defer src="sword.js"></script><script defer src="defense-creatures.js"></script><script defer src="defense-art.js"></script><script defer src="defense-map.js"></script><script defer src="defense-intel.js"></script><script defer src="defense-ui.js"></script><script defer src="defense-store.js"></script><script defer src="defense-interact.js"></script><script defer src="defense-decals.js"></script><script defer src="defense.js"></script><script defer src="defense-menu.js"></script><script defer src="touch-props.js"></script><script defer src="memory-control.js"></script><script defer src="school-bell.js"></script><script defer src="name-prompt.js"></script><script>
 (() => {
   // 右上角半透明小地图：只显示地图；点击放大到约 80% 屏幕，点空白处或 × 缩回。
   const box = document.getElementById("tourBox");
@@ -840,7 +841,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     </header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>守护高三楼新增 5 种异种，重制 15 种塔防音效。防空导弹拦截雷翼鳐与祭司，反装甲重炮优先对付盾角犀。</span>
+      <span>守护高三楼新增 5 种异种，重制 15 种工事音效与战术小地图。开战前查看敌情，沿地面箭头提前布防。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
