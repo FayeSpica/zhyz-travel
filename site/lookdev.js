@@ -183,7 +183,13 @@
       envMapIntensity: 1.15,
     },
     {
-      pattern: /Gold|Brass|Metal|Alloy|Alumin|Silver|Frame|Rail|Steel|Stainless|Zinc|Brushed|Truss|Sword|Blade|Chrome|Pipe/i,
+      pattern: /Gold|HonourGold|Brass/i,
+      roughness: 0.36,
+      metalness: 0.28,
+      envMapIntensity: 1.5,
+    },
+    {
+      pattern: /Metal|Alloy|Alumin|Silver|Frame|Rail|Steel|Stainless|Zinc|Brushed|Truss|Sword|Blade|Chrome|Pipe/i,
       roughness: 0.26,
       metalness: 0.82,
       envMapIntensity: 1.35,
@@ -270,7 +276,6 @@
     Bronze: { pack: "metal_plate_02", role: "metal", tintStrength: 0.96, uvScale: 1.87 },
     Patina: { pack: "metal_plate_02", role: "metal", tintStrength: 0.96, uvScale: 1.87 },
     Dome: { pack: "metal_plate_02", role: "metal", tintStrength: 0.96, uvScale: 1.88 },
-    Scroll: { pack: "metal_plate_02", role: "metal", tintStrength: 0.96, uvScale: 1.87 },
 
     Trunk: { pack: "bark_brown_01", role: "bark", tintStrength: 0.94, uvScale: 12.02 },
     Bole: { pack: "bark_brown_01", role: "bark", tintStrength: 0.94, uvScale: 12.02 },
@@ -1341,10 +1346,11 @@
         float ldEndH = max(vLdWorldPos.y - ldBaseHeight, 0.0);
         float ldDH = ldEndH - ldCamH;
         float ldDensityAtCam = fogDensity * exp(-ldCamH * ldHeightFalloff);
-        float ldOpticalDepth = ldDensityAtCam * ldDist * (abs(ldDH) > 0.01
+        float ldEffDist = max(ldDist - 42.0, 0.0);
+        float ldOpticalDepth = ldDensityAtCam * ldEffDist * (abs(ldDH) > 0.01
           ? (1.0 - exp(-ldDH * ldHeightFalloff)) / (ldDH * ldHeightFalloff)
           : 1.0);
-        float ldFogAmt = clamp(1.0 - exp(-ldOpticalDepth * 1.15), 0.0, 0.72);
+        float ldFogAmt = clamp(1.0 - exp(-ldOpticalDepth * 0.72), 0.0, 0.62);
         float ldSunAlign = max(dot(ldRayDir, uLdSunDir), 0.0);
         float ldInScatter = pow(ldSunAlign, 6.0) * 0.40;
         vec3 ldFogCol = mix(fogColor, uLdSunColor * 1.08, ldInScatter);
