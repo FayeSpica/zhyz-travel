@@ -194,9 +194,9 @@
   window.__campusNet = {
     connect,
     // 游戏已经启动时复用其 live 句柄，切房时不要额外建立会在关闭时发 leave 的句柄。
-    switchRoom(id, name, color) {
+    switchRoom(id, name, color, uniform) {
       const live = [...handles].find(h => h.role === "live" && h.readyState === OPEN);
-      return !!live && live.send('["leave"]') && live.send(JSON.stringify(["join", name, color, id]));
+      return !!live && live.send('["leave"]') && live.send(JSON.stringify(["join", name, color, id, uniform]));
     },
     isOpen: () => Boolean(socket && socket.readyState === WebSocket.OPEN),
   };

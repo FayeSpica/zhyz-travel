@@ -485,7 +485,7 @@ body.touchMode.walking #tourBox .tourLegend{display:flex}
  body.touchMode #campusLive #liveCard{padding:9px 12px}
  body.touchMode #campusLive .tabs{margin-bottom:6px;padding-bottom:5px}
  body.touchMode #campusLive label{margin:5px 0}
- body.touchMode #campusLive #dyes button{display:flex;flex-direction:column;padding:4px 0;gap:1px;align-items:center}
+ body.touchMode #campusLive #dyes button[data-color]{display:flex;flex-direction:column;padding:4px 0;gap:1px;align-items:center}
  body.touchMode #campusLive #dyes i{width:21px;height:21px}
  body.touchMode #campusLive .bottom{margin-top:7px;padding-top:6px}
  body.touchMode #campusLive .hint{margin:4px 0}
@@ -595,6 +595,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <strong>和平三角洲 - 珠海一中<span class="cover-fan-badge">私服</span></strong><progress id="progress" max="100" value="0"></progress>
 <div role="status" id="loadState">请选择模式后进入游戏</div><button id="retry" hidden>重新加载</button></div></div>
 <script defer src="campus-net.js"></script>
+<script defer src="appearance.js"></script>
 <script defer src="defense-cast.js"></script><script defer src="defense-brief.js"></script><script defer src="defense-lobby.js"></script>
 <script defer src="touch-camera.js"></script>
 <script defer src="keybindings.js"></script>

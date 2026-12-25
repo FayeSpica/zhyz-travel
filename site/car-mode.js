@@ -289,7 +289,7 @@
       button.title = isCar ? "切换为约 1 米长的汽车模型" : "切换回原人物模型";
     }
     // 汽车模式下人物服装不适用：蓝精灵 / 红蓝校服按钮置灰禁用。
-    for (const dye of document.querySelectorAll("#dyes button[data-kit]")) {
+    for (const dye of document.querySelectorAll("#dyes button[data-kit], #dyes button[data-shuffle]")) {
       const disable = busy || carOn;
       if (dye.disabled !== disable) dye.disabled = disable;
       dye.setAttribute("aria-disabled", String(disable));

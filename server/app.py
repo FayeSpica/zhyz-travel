@@ -756,6 +756,7 @@ class Player:
     mode_stats: dict[str, Any] = field(default_factory=dict)
     last_room_create: float = -5.0
     guest: str = field(default_factory=lambda: secrets.token_hex(24), repr=False)
+    uniform: str = ""
 
     def position(self) -> list[float] | None:
         if self.x is None or self.y is None or self.z is None:
@@ -1415,10 +1416,13 @@ class CampusHub:
             number += 1
 
     @staticmethod
-    def _valid_color(value: Any) -> int:
-        if isinstance(value, int) and 0 <= value < COLOR_COUNT:
-            return value
-        return 0
+    def _valid_appearance(color: Any, uniform: Any) -> tuple[int, str]:
+        # Legacy clients used palette entries 8/9 for two yellow uniform presets.
+        if type(color) is not int or not 0 <= color < COLOR_COUNT:
+            color = 0
+        if color in (8, 9):
+            return 0, "polo" if color == 8 else "track"
+        return color, uniform if uniform in ("polo", "track") else ""
 
     async def schedule_loop(self) -> None:
         """课表铃声：每 10s 检查是否跨越时段边界，跨越时全服广播 bell 事件。"""
@@ -3327,7 +3331,7 @@ class CampusHub:
             for player in players:
                 team = self._team_of(player)
                 entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else "",
-                                "player", player.weapon])
+                                "player", player.weapon, player.uniform])
             entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in room.npcs)
             # 姜诗等模式实体：第 6 字段 kind="zombie"，客户端在线名单中跳过、渲染为专属模型
             entries.extend(
@@ -3678,7 +3682,9 @@ class CampusHub:
 
         if command == "join":
             requested = data[1] if len(data) > 1 else ""
-            color = self._valid_color(data[2] if len(data) > 2 else 0)
+            color, uniform = self._valid_appearance(
+                data[2] if len(data) > 2 else 0, data[4] if len(data) > 4 else ""
+            )
             room_id = ROOM_DEFAULT_ID
             if len(data) > 3:
                 try:
@@ -3703,7 +3709,7 @@ class CampusHub:
                     self.clients[player.ws] = player
                 mode = self._mode_of_room(room)
                 player.name = self._unique_name(requested, player)
-                player.color = color
+                player.color, player.uniform = color, uniform
                 player.room_id = room_id
                 player.hp = 100
                 player.weapon = "empty" if mode.id == "defense" else "sword"
@@ -4148,7 +4154,9 @@ class CampusHub:
                 if len(data) > 1 and self._valid_name(data[1]):
                     player.name = self._unique_name(data[1], player)
                 if len(data) > 2:
-                    player.color = self._valid_color(data[2])
+                    player.color, player.uniform = self._valid_appearance(
+                        data[2], data[3] if len(data) > 3 else ""
+                    )
                 if self._coin_sync_name_locked(player):
                     await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
                 await self.broadcast_roster(player.room_id)
@@ -5172,6 +5180,7 @@ class CampusHub:
                             "id": player.id,
                             "name": player.name,
                             "color": player.color,
+                            "uniform": player.uniform,
                             "room": player.room_id,
                             "position": player.position(),
                         }

@@ -1,97 +1,55 @@
-// Keep these IDs in the order of the campus avatar palette (Ht) and the live
-// roster. The uniforms use the lemon base underneath their polo / tracksuit.
 (() => {
   "use strict";
-  const looks = [
-    ["柠檬黄", "#ffcf26"], ["蜜橘", "#ff813b"], ["樱花粉", "#ff7da8"],
-    ["香芋紫", "#ac8bff"], ["晴空蓝", "#54baff"], ["薄荷青", "#28d7b0"],
-    ["青苹果", "#9bdd43"], ["奶白", "#fff4db"], ["蓝精灵", "#517fcc"],
-    ["红蓝校服", "#de2248"]
-  ];
-  const key = "zhyz.look.v2";
-  let choice = 0;
-
-  function savedLook() {
-    try {
-      const data = JSON.parse(localStorage.getItem(key));
-      if (data && typeof data === "object" && !Array.isArray(data)) return data;
-    } catch {}
-    return {};
-  }
-
-  function current() {
-    const active = document.querySelector("#dyes [aria-pressed=true]");
-    if (active) {
-      const i = Array.prototype.indexOf.call(active.parentElement.children, active);
-      if (looks[i]) return i;
-    }
-    const {color} = savedLook();
-    return Number.isInteger(color) && looks[color] ? color : 0;
-  }
-
-  function apply() {
-    // The live menu owns the actor tint, nickname and debounced look broadcast.
-    // Before campus-enter it doesn't exist yet. Preserve the rest of the profile.
-    const dye = document.getElementById("dyes")?.children[choice];
-    if (dye && dye.getAttribute("aria-pressed") !== "true") dye.click();
-    if (!dye) {
-      const data = savedLook();
-      data.color = choice;
-      try { localStorage.setItem(key, JSON.stringify(data)); } catch {}
-    }
-    return choice;
-  }
+  const {skins, kits, picker, profile, apply} = window.__campusAppearance;
+  let preview;
 
   const styles = `
-    .dfCast {display:grid;grid-template-columns:26% 1fr;gap:14px;width:100%;min-width:0;
-      height:clamp(152px,44vh,288px);max-height:100%;font-family:"PingFang SC","Microsoft YaHei UI",sans-serif}
+    .dfCast {display:grid;grid-template-columns:29% 1fr;gap:20px;min-width:0;height:clamp(224px,43vh,300px);
+      color:#e7f2fa;font:600 14px/1.4 "PingFang SC","Microsoft YaHei UI",sans-serif}
     .dfCast * {box-sizing:border-box}
-    .dfCastGrid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:8px}
-    .dfCastGrid,.dfCastModel,.dfCast button.dfCastPick {min-width:0;min-height:0}
-    .dfCastModel,.dfCast button.dfCastPick {position:relative;overflow:hidden;border:1px solid #a2cfed35;
-      border-radius:10px;color:#d3e2ef;background:linear-gradient(145deg,#1b3045,#0d1b29)}
+    .dfCastModel,.dfCastGrid button {position:relative;overflow:hidden;border:1px solid #a2cfed35;
+      border-radius:9px;color:#d3e2ef;background:linear-gradient(145deg,#1b3045,#0d1b29);min-width:0;min-height:0}
     .dfCastModel {display:grid;grid-template-rows:minmax(0,1fr) auto;isolation:isolate;align-items:center;
       background:linear-gradient(#72a6c109 1px,transparent 1px) center / 18px 18px,
       linear-gradient(90deg,#72a6c109 1px,transparent 1px) center / 18px 18px,#0e1d2b}
-    .dfCastModel::before,.dfCastPick::before {content:"";position:absolute;inset:0;pointer-events:none;
+    .dfCastModel::before,.dfCastGrid [data-kit]::before {content:"";position:absolute;inset:0;pointer-events:none;
       background:radial-gradient(ellipse 66% 62% at 50% 48%,var(--skin),transparent);opacity:.18}
-    .dfCastModel::before {opacity:.27}
-    .dfCastModel svg,.dfCastPick svg {display:block;position:relative;width:100%;height:100%;min-height:0;min-width:0;pointer-events:none}
+    .dfCastModel::before {opacity:.3}
+    .dfCastModel svg,.dfCastGrid [data-kit] svg {display:block;position:relative;width:100%;height:100%;min-height:0;min-width:0;pointer-events:none}
     .dfCastModel svg {padding:6px 0 0}
-    .dfCastModel strong {display:block;text-align:center;color:#eefaff;font-size:16px;line-height:1.5;
-      padding:0 2px 12px;letter-spacing:1px}
-    .dfCastModel strong::before {content:"";background:var(--skin);display:inline-block;width:8px;height:8px;
-      border-radius:50%;margin-right:8px;vertical-align:2px}
-    .dfCast button.dfCastPick {display:grid;grid-template-rows:minmax(0,1fr) auto;padding:5px 0 0;cursor:pointer;
-      font:600 13px/1.5 "PingFang SC","Microsoft YaHei UI",sans-serif;white-space:nowrap;outline-offset:2px}
-    .dfCastPick span {display:block;position:relative;background:#091620a8;border-top:1px solid #aac7e122;padding:5px 0}
-    .dfCast button.dfCastPick:hover {border-color:#a2dfea;color:white}
-    .dfCast button.dfCastPick:focus-visible {outline:2px solid white}
-    .dfCast button.dfCastPick[aria-pressed=true] {border-color:#77fae7;color:#95ffed;
+    .dfCastModel strong {text-align:center;color:#eefaff;font-size:15px;padding:0 2px 13px}
+    .dfCastGrid {display:grid;grid-template-rows:auto 1fr auto 1.4fr;gap:8px;min-width:0;min-height:0}
+    .dfCastGrid .lookHead {display:flex;align-items:center;justify-content:space-between}
+    .dfCastGrid .lookSwatches,.dfCastGrid .lookKits {display:grid;gap:8px;grid-template-columns:repeat(4,minmax(0,1fr));min-height:0}
+    .dfCastGrid .lookKits {grid-template-columns:repeat(3,minmax(0,1fr))}
+    .dfCastGrid button {display:flex;align-items:center;justify-content:center;gap:8px;font:inherit;cursor:pointer;white-space:nowrap;padding:0}
+    .dfCastGrid button[data-shuffle] {color:#95ffed;font-size:13px;border-color:#77fae763;background:#17524f66;padding:5px 12px}
+    .dfCastGrid [data-color] i {width:18px;height:18px;border-radius:50%;box-shadow:inset 0 1px 3px #fff8,inset 0 -2px 4px #18263d50}
+    .dfCastGrid button[data-kit] {display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-columns:1fr;gap:0;padding-top:4px}
+    .dfCastGrid [data-kit] span {position:relative;background:#091620a8;border-top:1px solid #aac7e122;padding:4px 0}
+    .dfCastGrid button:hover {border-color:#a2dfea;color:white}
+    .dfCastGrid button:focus-visible {outline:2px solid white;outline-offset:2px}
+    .dfCastGrid button[aria-pressed=true] {border-color:#77fae7;color:#95ffed;
       box-shadow:inset 0 0 0 1px #77fae7,inset 0 0 24px #3ae8ca29;background:#143544}
-    .dfCastPick[aria-pressed=true] span {background:#17524f;border-color:#82f8e45e}
-    .dfCastPick[aria-pressed=true]::after {content:"✓";position:absolute;top:0;right:0;
+    .dfCastGrid [aria-pressed=true] span {background:#17524f;border-color:#82f8e45e}
+    .dfCastGrid [data-kit][aria-pressed=true]::after {content:"✓";position:absolute;top:0;right:0;
       width:19px;height:19px;background:#77fae7;color:#04252c;font:900 14px/18px system-ui;border-bottom-left-radius:7px}
-    @media(max-width:740px),(max-height:550px){
-      .dfCast {gap:7px;grid-template-columns:23% 1fr}
-      .dfCastGrid {gap:5px}
-      .dfCast button.dfCastPick {font-size:12px;padding-top:2px}
-      .dfCastPick span {padding:2px 0}
-      .dfCastModel strong {font-size:13px;padding-bottom:5px}
-      .dfCastPick[aria-pressed=true]::after {width:15px;height:15px;font-size:12px;line-height:15px}
+    @media(max-width:740px),(max-height:580px){
+      .dfCast,.dfCastGrid,.dfCastGrid .lookSwatches,.dfCastGrid .lookKits,.dfCastGrid button {gap:5px;font-size:12px}
+      .dfCastGrid [data-kit] span {padding:2px 0}
+      .dfCastModel strong {font-size:12px;padding-bottom:5px}
+      .dfCastGrid [data-color] i {width:13px;height:13px}
     }
-    @media(max-width:520px){
-      .dfCast {display:block}
+    @media(max-width:560px){
+      .dfCast {grid-template-columns:1fr}
       .dfCastModel {display:none}
-      .dfCastGrid {height:100%;gap:3px}
-      .dfCast button.dfCastPick {font-size:11px}
     }`;
 
   // A small vector portrait instead of starting the world renderer. The pear,
   // ivory belly, paired emerald eyes and uniform stripes follow the campus rig.
-  function portrait(i, armed = false) {
-    const kit = i >= 8, polo = i === 8;
-    const color = looks[kit ? 0 : i][1], id = "dfFace" + (armed ? "Live" : i);
+  function portrait(i, kit, armed = false) {
+    const polo = kit === "polo";
+    const color = skins[i][1], id = "dfFace" + (armed ? "Live" : kit);
     const shine = "url(#" + id + "Light)", iris = "url(#" + id + "Iris)";
     const pant = kit ? polo ? "#517fcc" : "#18264c" : color;
     const mirror = draw => [-1,1].map(s => `<g transform="translate(90 0) scale(${s} 1)">${draw(s)}</g>`).join("");
@@ -146,7 +104,7 @@
       <path fill="none" stroke="#d98f25" stroke-width="1.7" d="M81 30Q90 32 99 30"/>
       <path fill="none" stroke="#46220b" stroke-width="1" stroke-linecap="round" d="M81 29.6Q90 31.4 99 29.6"/>
       ${mirror(s=>`<g transform="rotate(${armed ? s<0?20:10 : 0} 28 76)">
-        <path d="${arm}" fill="${i===9?'#f4f6ff':color}"/>
+        <path d="${arm}" fill="${kit==='track'?'#f4f6ff':color}"/>
         ${kit ? `<path d="M24 65C37 63 50 84 51 94L36 101L24 86Q16 72 24 65" fill="#f4f6ff"/>
           <path d="M${polo?'32 67Q45 78 48 94':'32 73L45 76'}" fill="none" stroke="${polo?'#517fcc':'#df1037'}" stroke-width="5"/>
           <path d="M${polo?'29 68Q42 80 45 95':'32 78L47 81'}" fill="none" stroke="#18264c" stroke-width="${polo?1.8:5}"/>` : ""}
@@ -166,25 +124,26 @@
   }
 
   function mount(host) {
-    choice = current();
     host.innerHTML = `<style>${styles}</style>
       <div class="dfCast">
         <div class="dfCastModel" aria-live="polite"></div>
-        <div class="dfCastGrid" role="group" aria-label="奶蛙颜色与校服">
-          ${looks.map(([name, color], i)=>`<button class="dfCastPick" type="button" style="--skin:${color}">
-            ${portrait(i)}<span>${name}</span></button>`).join("")}
-        </div>
+        <div class="dfCastGrid"></div>
       </div>`;
     const model = host.querySelector(".dfCastModel");
-    const buttons = host.querySelectorAll(".dfCastPick");
-    function choose(index) {
-      choice = index;
-      buttons.forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
-      model.style.setProperty("--skin", looks[index][1]);
-      model.innerHTML = portrait(index, true) + "<strong>" + looks[index][0] + "</strong>";
+    const grid = host.querySelector(".dfCastGrid");
+    function render({color, uniform}) {
+      const [name, hex] = skins[color];
+      const kitName = kits.find(([id]) => id === uniform)[1];
+      model.style.setProperty("--skin", hex);
+      model.innerHTML = portrait(color, uniform, true) + `<strong>${name} · ${kitName}</strong>`;
+      if (grid.dataset.skin === hex) return;
+      grid.dataset.skin = hex;
+      for (const button of grid.querySelectorAll("[data-kit]")) {
+        button.firstElementChild.outerHTML = portrait(color, button.dataset.kit);
+      }
     }
-    buttons.forEach((button, i) => button.onclick = () => choose(i));
-    choose(choice);
+    preview = picker(grid, profile(), render);
+    render(preview.value());
   }
-  window.__defenseCast = {mount, apply};
+  window.__defenseCast = {mount, apply: () => apply(preview.value())};
 })();

@@ -152,10 +152,10 @@
       return;
     }
     if (current?.[1] === id) return;
-    let look = {};
-    try { look = JSON.parse(localStorage.getItem("zhyz.look.v2")) || {}; } catch {}
+    const look = window.__campusAppearance.profile();
+    const {color, uniform} = window.__campusAppearance.normalize(look);
     const nick = $("liveName")?.textContent.trim() || look.name || "";
-    if (!window.__campusNet.switchRoom(id, nick, Number(look.color) || 0)) setOnline();
+    if (!window.__campusNet.switchRoom(id, nick, color, uniform)) setOnline();
   }
   function done() {
     clearTimeout(pending);

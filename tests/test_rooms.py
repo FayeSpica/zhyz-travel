@@ -87,6 +87,34 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info[6:], replies[events.index("room_members")][2:4])
         return replies[events.index("df_init")][2]
 
+    async def test_appearance_reaches_teammates(self):
+        actor, peer = await self.connect(), await self.connect()
+        rid = await self.create(actor, public=True)
+        await actor.send_json(["join", "换装", 5, rid, "polo"])
+        await self.read_until(actor, "gas_state")
+        await peer.send_json(["room_join", rid])
+        await self.read_until(peer, "room_hint")
+        await peer.send_json(["join", "队友", 1, rid])
+
+        async def expect(color, uniform):
+            entries = (await self.read_until(peer, "list"))[-1][1]
+            entry = next(row for row in entries if row[1] == "换装")
+            self.assertEqual((entry[2], *entry[5:]), (color, "player", "empty", uniform))
+
+        await expect(5, "polo")
+        for args, expected in (
+            ([5, "track"], (5, "track")),
+            ([2, "track"], (2, "track")),
+            ([2, ""], (2, "")),
+            ([8], (0, "polo")),
+            ([9], (0, "track")),
+            ([7], (7, "")),
+            ([99, ["bad"]], (0, "")),
+            ([True, "polo"], (0, "polo")),
+        ):
+            await actor.send_json(["look", "换装", *args])
+            await expect(*expected)
+
     async def test_defense_only(self):
         self.assertEqual(set(await self.rooms()), {0, 1})
         ws = await self.connect()
