@@ -56,6 +56,30 @@
   #defenseLimitForm label{margin:0}
   #defenseMaxRooms{width:96px}
   @media(max-width:500px){.modeTabs{gap:4px}.modeTab{flex:1;padding:8px 4px;font-size:12px;white-space:nowrap}}
+  #onlineHistory{padding:14px;background:#0b222b;border:1px solid #264752;border-radius:12px;margin-bottom:20px;font-variant-numeric:tabular-nums}
+  #onlineHistory h2{font-size:16px;margin:0 auto 0 0}
+  #historyStamp{color:#a5c7cc;font-size:12px}
+  #onlineHistory header,#historyDates:not([hidden]){display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  #historyDates{margin:12px 0}
+  #historyRange,#historyDates input{color-scheme:dark;padding:6px 8px;background:#143640;color:#d3f4f1;border:1px solid #34555e;border-radius:7px;font:inherit}
+  #historyDates label{margin:0;display:flex;align-items:center;gap:6px}
+  #historyDates input{min-width:0}
+  #historyLegend{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:14px 0 4px}
+  #historyLegend button{font-size:12px;display:flex;align-items:center;gap:5px;padding:7px 8px;background:#112e38;color:#cde1e3;white-space:nowrap}
+  #historyLegend b{margin-left:auto;color:var(--tone);font-size:16px}
+  #historyLegend i{width:8px;height:8px;background:var(--tone);border-radius:50%}
+  #historyLegend button[aria-pressed="false"]{opacity:.42}
+  #historyLegend button:hover{background:#224550}
+  #historyChart{display:block;width:100%;height:202px;touch-action:pan-y;cursor:crosshair;fill:#95b6bf;font:11px system-ui}
+  #historyNote{font-size:11px;color:#98b5bc;margin:2px 0 0}
+  @media(max-width:620px){
+    body{padding:8px}.card.wide{padding:14px}
+    #historyStamp{order:3;width:100%}
+    #historyLegend{grid-template-columns:1fr 1fr}
+    #onlineHistory{padding:10px}
+    #historyDates label{width:100%}
+    #historyDates input{flex:1}
+  }
 </style>
 </head>
 <body>
@@ -96,9 +120,27 @@
     <button class="ghost" id="logoutBtn" type="button">退出登录</button>
   </div>
 
+  <section id="onlineHistory" aria-label="在线人数趋势">
+    <header>
+      <h2>在线人数趋势</h2><span id="historyStamp"></span>
+      <select id="historyRange" aria-label="趋势时间范围">
+        <option value="1h">近 1 小时</option><option value="6h">近 6 小时</option>
+        <option value="24h">近 24 小时</option><option value="7d">近 7 天</option>
+        <option value="30d">近 30 天</option><option value="custom">自定义</option>
+      </select>
+    </header>
+    <form id="historyDates" hidden>
+      <label>从<input id="historyFrom" type="datetime-local" required></label>
+      <label>至<input id="historyTo" type="datetime-local" required></label>
+      <button type="submit">查询</button>
+    </form>
+    <div id="historyLegend" aria-label="显示或隐藏曲线"></div>
+    <svg id="historyChart" tabindex="0" role="img" aria-label="在线人数折线图，移动指针或使用左右方向键查看各时刻人数"></svg>
+    <p id="historyNote" role="status">正在加载在线趋势…</p>
+  </section>
   <div class="modeTabs" role="tablist">
     <button class="modeTab active" type="button" data-tab="free" role="tab">常规模式</button>
-    <button class="modeTab" type="button" data-tab="jiangshi" role="tab">姜诗模式</button>
+    <button class="modeTab" type="button" data-tab="jiangshi" role="tab">僵尸模式</button>
     <button class="modeTab" type="button" data-tab="defense" role="tab">守护高三楼</button>
   </div>
 
@@ -184,7 +226,7 @@
 
   <div id="tabJiangshi" class="tab-pane hidden">
     <div class="section">
-      <h2>姜诗数量与节奏</h2>
+      <h2>僵尸数量与节奏</h2>
       <div class="row" style="margin-top:0;flex-wrap:wrap">
         <label style="margin:0;color:#9fc3c8">最少数量 <input id="zp_minAlive" type="number" min="0" max="100" step="1" style="width:64px"></label>
         <label style="margin:0;color:#9fc3c8">最多同时 <input id="zp_maxAlive" type="number" min="1" max="100" step="1" style="width:64px"></label>
@@ -196,7 +238,7 @@
     </div>
 
     <div class="section">
-      <h2>姜诗属性</h2>
+      <h2>僵尸属性</h2>
       <div class="row" style="margin-top:0;flex-wrap:wrap">
         <label style="margin:0;color:#9fc3c8">血量 <input id="zp_hp" type="number" min="10" max="2000" step="1" style="width:74px"></label>
         <label style="margin:0;color:#9fc3c8">巡逻速度 <input id="zp_walkSpeed" type="number" min="0.5" max="6" step="0.1" style="width:64px"></label>
@@ -223,18 +265,19 @@
         <button class="ghost" id="zombieWeightHelpBtn" type="button">类型说明</button>
         <span id="zombieWeightMsg" class="msg"></span>
       </div>
-      <div class="hint">权重按比例随机抽取类型，对之后新刷新/重生的姜诗生效</div>
+      <div class="hint">权重按比例随机抽取类型，对之后新刷新/重生的僵尸生效</div>
       <div id="zombieWeightHelp" class="weight-help hidden">
         <div><b>小姜诗</b>：均衡型，只会普通追击与扑击；经典藏青官服 + 红顶珠官帽 + 小辫子，补子「姜」</div>
         <div><b>跳跳姜诗</b>：<b>蓄力大跳</b>——追击时短暂下蹲蓄力，随后高高跃起扑向玩家（约 6.5 米跳距，3.5 秒冷却）；血量 0.7 倍、速度 1.15 倍；矮小体型、歪戴小帽 + 两条红色飘带，补子「跳」</div>
         <div><b>胖姜诗</b>：<b>震地重击</b>——每 1.6 秒举锤砸地，波及身边约 3 米内所有玩家；血量 2.2 倍、伤害 1.5 倍、速度 0.7 倍、击败奖励 2 倍；大肚子 + 粗黑眉 + 大官帽绿顶珠 + 手持木槌，补子「胖」</div>
         <div><b>疾风姜诗</b>：<b>疾风冲刺</b>——定时沿直线高速冲刺（约 2.2 倍冲刺速度，4.5 秒冷却）；血量 0.55 倍、基础速度 1.25 倍、伤害 0.8 倍、击败奖励 1.5 倍；瘦高体型 + 青色官服 + 长青色飘带 + 腰间小葫芦 + 细长眼，补子「风」</div>
-        <div style="margin-top:6px;color:#7fa5aa">不同姜诗的名字会带上类型前缀（如「胖姜诗·003」），每种类型有独立的模型外观、特殊能力与体型。</div>
+        <div style="margin-top:6px;color:#7fa5aa">不同僵尸的名字会带上类型前缀（如「胖姜诗·003」），每种类型有独立的模型外观、特殊能力与体型。</div>
       </div>
     </div>
   </div>
 </div>
 
+<script src="/admin/online.js"></script>
 <script>
 (function () {
   "use strict";
@@ -300,7 +343,9 @@
     $("w_" + k).addEventListener("input", updateWeightPercents);
   }
 
+  const historyChart = window.createOnlineChart?.(api, showView);
   function showView(name) {
+    if (name !== "panel") historyChart?.stop();
     for (const k of Object.keys(views)) views[k].classList.toggle("hidden", k !== name);
   }
   function setMsg(el, text, ok) {
@@ -337,6 +382,8 @@
 
   function showPanel(status) {
     showView("panel");
+    if (historyChart) historyChart.load();
+    else $("historyNote").textContent = "趋势组件加载失败，请刷新页面。";
     $("whoami").textContent = "已登录：" + (status.username || "zhongpao");
     const input = $("npcCount");
     input.max = String(npcMax);
@@ -565,7 +612,7 @@
     const { data } = await api("POST", "/api/admin/zombie-config", { config: cfg });
     if (data.ok) {
       window.__zombieCfg = data.zombieConfig;
-      setMsg($("zombieMsg"), "已保存姜诗模式参数", true);
+      setMsg($("zombieMsg"), "已保存僵尸模式参数", true);
       for (const k of ZOMBIE_NUM_KEYS) {
         const el = $("zp_" + k);
         if (el) el.value = String(window.__zombieCfg[k]);

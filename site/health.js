@@ -179,7 +179,7 @@
         const zombie = rp[6] === "zombie";
         const mob = zombie && world.getRemoteGroup(id);
         if (zombie && (!mob?.visible || info.hp <= 0)) continue;
-        // 姜诗有独立倒地动作，人物才需要平躺。
+        // 僵尸有独立倒地动作，人物才需要平躺。
         if (!zombie) {
           const grp = world.getRemoteGroup?.(id);
           if (grp?.rotation) {

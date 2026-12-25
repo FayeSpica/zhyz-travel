@@ -41,9 +41,9 @@ from pathlib import Path
 from typing import Any
 
 if __package__:
-    from . import stairs, defense
+    from . import stairs, defense, online_history
 else:
-    import stairs, defense
+    import stairs, defense, online_history
 
 from aiohttp import WSMsgType, web
 
@@ -57,7 +57,7 @@ ADMIN_FILE = Path(__file__).resolve().with_name("admin.json")
 NPC_POINTS_FILE = Path(__file__).resolve().with_name("npc_points.json")
 CHAT_HISTORY_FILE = Path(__file__).resolve().with_name("chat_history.jsonl")
 TEAMS_FILE = Path(__file__).resolve().with_name("teams.json")
-ROOM_STATE_FILE = Path(__file__).resolve().with_name("room_state.json")  # 房间世界状态持久化（姜诗模式僵尸/击杀榜，不入库）
+ROOM_STATE_FILE = Path(__file__).resolve().with_name("room_state.json")  # 房间世界状态持久化（僵尸模式僵尸/击杀榜，不入库）
 TEAM_MAX_DEFAULT = 4
 TEAM_MAX_LIMIT = 40
 TEAM_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_\u4e00-\u9fff]{1,10}$")
@@ -70,7 +70,7 @@ CHAT_HISTORY_TEXT_MAX = 240
 ADMIN_USERNAME = "zhongpao"
 ADMIN_INITIAL_PASSWORD = "123456"
 ADMIN_SESSION_TTL_S = 86400
-JIANGSHI_MAX_PLAYERS = 10  # 姜诗模式房间最多 10 名玩家
+JIANGSHI_MAX_PLAYERS = 10  # 僵尸模式房间最多 10 名玩家
 NPC_ID_BASE = 60000
 NPC_MAX = 200
 
@@ -162,7 +162,7 @@ BLAST_MAX_PUSH_M = 3.0
 BLAST_PUSH_DURATION_S = 0.45
 BLAST_KNOCKBACK_COOLDOWN_S = 1.0
 BASKETBALL_COOLDOWN_S = 1.0
-# 近战挥剑：扇形范围（前方半角 60°、距离 3 米），对姜诗 40 伤害，对其他玩家 20 伤害
+# 近战挥剑：扇形范围（前方半角 60°、距离 3 米），对僵尸 40 伤害，对其他玩家 20 伤害
 SWORD_COOLDOWN_S = 0.45
 JIANGSHI_SWORD_COOLDOWN_S = 0.40
 SWORD_RANGE_M = 3.0
@@ -355,7 +355,7 @@ def _defense_guest(request: web.Request, response: web.StreamResponse | None = N
 def _valid_room_limit(value: Any) -> bool:
     return type(value) is int and 1 <= value <= DEFENSE_ROOM_LIMIT
 
-# ── 姜诗模式（清代小僵尸）──
+# ── 僵尸模式（清代小僵尸）──
 ZOMBIE_ID_BASE = 64000
 ZOMBIE_NAME_PREFIX = "姜诗"
 ZOMBIE_TYPES: dict[str, dict[str, Any]] = {
@@ -435,7 +435,7 @@ def _pick_zombie_type(weights: dict[str, Any] | None) -> str:
 
 
 def _normalize_zombie_config(raw: Any) -> dict[str, Any] | None:
-    """校验姜诗模式配置：缺失字段取默认值，返回完整配置；非法返回 None。"""
+    """校验僵尸模式配置：缺失字段取默认值，返回完整配置；非法返回 None。"""
     if not isinstance(raw, dict):
         return None
     out: dict[str, Any] = {}
@@ -836,7 +836,7 @@ class Room:
 
 
 class GameMode:
-    """玩法模式接口：自由漫游 / 姜诗模式各实现一份，后续新模式插拔即可。"""
+    """玩法模式接口：自由漫游 / 僵尸模式各实现一份，后续新模式插拔即可。"""
 
     id = ""
     name = ""
@@ -871,7 +871,7 @@ class FreeMode(GameMode):
 
 class JiangshiMode(GameMode):
     id = "jiangshi"
-    name = "姜诗模式"
+    name = "僵尸模式"
     allow_coins = False
     allow_npcs = False
 
@@ -904,6 +904,8 @@ class DefenseMode(defense.Defense, GameMode):
 
 
 class CampusHub:
+    restart_at: float | None = None
+
     def __init__(self) -> None:
         self.clients: dict[web.WebSocketResponse, Player] = {}
         self.fun_listeners: set[web.WebSocketResponse] = set()
@@ -938,13 +940,13 @@ class CampusHub:
 
     def _init_rooms(self) -> None:
         self.rooms[ROOM_DEFAULT_ID] = Room(ROOM_DEFAULT_ID, "自由漫游", "free")
-        room = Room(ROOM_JIANGSHI_ID, "姜诗模式", "jiangshi")
+        room = Room(ROOM_JIANGSHI_ID, "僵尸模式", "jiangshi")
         room.max_players = JIANGSHI_MAX_PLAYERS
         self.rooms[ROOM_JIANGSHI_ID] = room
         self._load_room_state()
         log("rooms initialized: %s, zombies restored: %s", [(r.id, r.name, r.mode_id) for r in self.rooms.values()], len(room.zombies))
 
-    # ── 房间世界状态持久化（当前只保存姜诗模式：僵尸实体、击杀榜、编号计数）──
+    # ── 房间世界状态持久化（当前只保存僵尸模式：僵尸实体、击杀榜、编号计数）──
     _ZOMBIE_FIELD_DEFAULTS: dict[str, Any] = {
         "type": "normal", "color": 0, "yaw": 0.0, "air": 0, "hp": 80, "max_hp": 80,
         "dead": False, "hidden": False, "dead_at": 0.0, "respawn_at": 0.0,
@@ -1667,6 +1669,49 @@ class CampusHub:
         resp.del_cookie(self.admin_cookie, path="/")
         return resp
 
+    def _online_counts(self):
+        counts = {"free": 0, "jiangshi": 0, "defense": 0}
+        for player in self._joined_players(self):
+            room = self.rooms.get(player.room_id)
+            if room and not player.ws.closed:
+                counts[room.mode_id] += 1
+        return counts["free"], counts["jiangshi"], counts["defense"]
+
+    async def online_history_loop(self):
+        while True:
+            try:
+                await asyncio.to_thread(online_history.record, int(time.time()), self._online_counts())
+            except Exception as exc:
+                log("online history sample failed: %r", exc)
+            await asyncio.sleep(online_history.PERIOD)
+
+    async def api_admin_online_history(self, request: web.Request) -> web.Response:
+        _, err = self._admin_guard(request)
+        if err is not None:
+            return err
+        now = int(time.time())
+        option = request.query.get("range", "1h")
+        if option == "custom":
+            try:
+                start = int(request.query["start"])
+                end = min(now, int(request.query["end"]))
+            except (ValueError, KeyError):
+                raise web.HTTPBadRequest()
+            if not now - online_history.RETENTION <= start < end:
+                raise web.HTTPBadRequest()
+        elif option in online_history.RANGES:
+            start, end = now - online_history.RANGES[option], now
+        else:
+            raise web.HTTPBadRequest()
+        data = await asyncio.to_thread(online_history.query, start, end)
+        if option != "custom":
+            point = (now, *self._online_counts())
+            if data["points"] and data["points"][-1][0] == now:
+                data["points"][-1] = point
+            else:
+                data["points"].append(point)
+        return web.json_response(data, headers={"Cache-Control": "no-store"})
+
     async def api_admin_players(self, request: web.Request) -> web.Response:
         sess, err = self._admin_guard(request)
         if err:
@@ -1844,7 +1889,7 @@ class CampusHub:
         log("admin zombie config: %s", cfg)
         return web.json_response({"ok": True, "zombieConfig": cfg})
 
-    # ────────── 姜诗模式（清代小僵尸）服务端逻辑 ──────────
+    # ────────── 僵尸模式（清代小僵尸）服务端逻辑 ──────────
 
     def _jiangshi_leaderboard_locked(self, room: Room) -> list[list[Any]]:
         kills: dict[str, int] = room.mode_state.get("kills") or {}
@@ -2425,7 +2470,7 @@ class CampusHub:
                         wy = nearest_walkable_point(nx, nz)[1]
                         z["y"] += (wy - z["y"]) * min(1.0, dt * 6.0)
 
-        # 蹦跳节奏：追击时跳得快，空闲时慢慢蹦；不同姜诗类型跳跃幅度不同
+        # 蹦跳节奏：追击时跳得快，空闲时慢慢蹦；不同僵尸类型跳跃幅度不同
         for z in room.zombies:
             if z.get("dead") or z.get("leap_phase"):
                 continue
@@ -2959,7 +3004,7 @@ class CampusHub:
                 break
 
     async def mode_loop(self) -> None:
-        """姜诗与各守晶房间独立模拟，约 10Hz。"""
+        """僵尸与各守晶房间独立模拟，约 10Hz。"""
         last = time.monotonic()
         next_gc = last
         while True:
@@ -3334,7 +3379,7 @@ class CampusHub:
                 entries.append([player.id, player.name, player.color, 1 if player.car_mode else 0, team["name"] if team else "",
                                 "player", player.weapon, player.uniform])
             entries.extend([n["id"], n["name"], n["color"], 0, ""] for n in room.npcs)
-            # 姜诗等模式实体：第 6 字段 kind="zombie"，客户端在线名单中跳过、渲染为专属模型
+            # 僵尸等模式实体：第 6 字段 kind="zombie"，客户端在线名单中跳过、渲染为专属模型
             entries.extend(
                 [z["id"], z["name"], z.get("color", 0), 0, "", "zombie", z.get("type", "normal"),
                  z["hp"], z["max_hp"]]
@@ -3635,7 +3680,7 @@ class CampusHub:
             return
         command = data[0]
 
-        # 姜诗模式只保留 鞭炮(throw) / 未名气体(gas) / 挥剑(sword)：水枪/篮球/火箭/冰盾/激光直接拒绝
+        # 僵尸模式只保留 鞭炮(throw) / 未名气体(gas) / 挥剑(sword)：水枪/篮球/火箭/冰盾/激光直接拒绝
         if command in ("spray", "basketball", "rocket", "shield", "laser"):
             room_early = self._room_of(player)
             if player.joined and room_early.mode_id in ("jiangshi", "defense"):
@@ -3731,6 +3776,8 @@ class CampusHub:
                     self._update_owner(room, self._room_players(room.id))
                     info.extend([room.name, room.visibility, room.owner_id])
                 await self._send_text(player.ws, compact_json(info))
+                if self.restart_at is not None and mode.id == DefenseMode.id:
+                    await self._send_defense_restart(player)
                 if self._coin_sync_name_locked(player):
                     await self.broadcast_fun(["coin_board", self._coin_leaderboard()], room_id=None)
                 if mode.allow_coins and player.coin_player_id:
@@ -3984,7 +4031,7 @@ class CampusHub:
         if command == "sword":
             async with self.lock:
                 now = time.monotonic()
-                # 姜诗连击允许少量网络抖动，提前量计入下次冷却，不能累计加速。
+                # 僵尸连击允许少量网络抖动，提前量计入下次冷却，不能累计加速。
                 jiangshi = room_ctx.mode_id == "jiangshi"
                 interval = JIANGSHI_SWORD_COOLDOWN_S if jiangshi else SWORD_COOLDOWN_S
                 ready = max(player.last_sword + interval, player.sword_ready)
@@ -4551,12 +4598,12 @@ class CampusHub:
 
     async def _apply_sword_hits_locked(self, player: Player, pos: list[float], fx: float, fz: float,
                                        strike: int = 0, *, heavy: bool = False) -> None:
-        """挥剑命中判定：同房间前方扇形的姜诗 / NPC / 其他玩家。"""
+        """挥剑命中判定：同房间前方扇形的僵尸 / NPC / 其他玩家。"""
         rid = player.room_id
         room = self.rooms.get(rid) or self._room0
         hit_count = 0
         contacts = []
-        # 姜诗（姜诗模式）
+        # 僵尸（僵尸模式）
         for z in list(room.zombies):
             if z.get("dead") or z.get("hidden"):
                 continue
@@ -4729,15 +4776,31 @@ class CampusHub:
         self.blast_tasks.add(task)
         task.add_done_callback(self.blast_tasks.discard)
 
-    async def announce_restart(self, grace_ms: int = 120, announce_lead_ms: int = 1200) -> None:
-        """优雅重启：先在全员聊天频道发布更新公告，再通知客户端重连并以 1012 关闭 WebSocket。"""
-        notice = compact_json(["system_say", "即将更新，短时断连，请刷新或重启页面。"])
-        self._record_chat("system", "", "即将更新，短时断连，请刷新或重启页面。")
-        for player in list(self._joined_players(self)):
-            if not player.ws.closed:
-                await self._send_text(player.ws, notice)
-        if announce_lead_ms > 0:
-            await asyncio.sleep(announce_lead_ms / 1000.0)
+    async def _send_defense_restart(self, player: Player) -> None:
+        remaining = max(0, math.ceil((self.restart_at - time.monotonic()) * 1000))
+        await self._send_text(player.ws, compact_json(["df_restart", remaining]))
+
+    async def announce_restart(self, grace_ms: int = 120, announce_lead_ms: int | None = None,
+                               *, site: web.TCPSite | None = None) -> None:
+        """Keep the service available during the warning, then drain sockets with 1012."""
+        players = self._joined_players(self)
+        defenders = [p for p in players if self.rooms[p.room_id].mode_id == DefenseMode.id]
+        if announce_lead_ms is None:
+            announce_lead_ms = 10000 if defenders else 1200
+        self.restart_at = time.monotonic() + announce_lead_ms / 1000
+        if defenders:
+            await asyncio.gather(*(self._send_defense_restart(player) for player in defenders))
+        await asyncio.sleep(max(0, self.restart_at - time.monotonic() - 1.2))
+        # Ordinary rooms keep their existing short service message.
+        others = [p for p in self._joined_players(self) if self.rooms[p.room_id].mode_id != DefenseMode.id]
+        if others:
+            text = "即将更新，短时断连，请刷新或重启页面。"
+            self._record_chat("system", "", text)
+            notice = compact_json(["system_say", text])
+            await asyncio.gather(*(self._send_text(p.ws, notice) for p in others))
+        await asyncio.sleep(max(0, self.restart_at - time.monotonic()))
+        if site is not None:
+            await site.stop()
         payload = compact_json(["restart", grace_ms])
         targets = set(self.clients.keys()) | set(self.fun_listeners)
         for ws in list(targets):
@@ -5113,7 +5176,7 @@ class CampusHub:
             "name": room.name,
             "modeId": mode.id,
             "modeName": mode.name,
-            # 在线数量 = 玩家 + 存活 NPC（不含僵尸/姜诗）
+            # 在线数量 = 玩家 + 存活 NPC（不含僵尸）
             "online": len(self._joined_players(self, room.id)) + sum(1 for n in room.npcs if not n.get("dead")),
             "max": room.max_players,
             "loading": len(room.reservations),
@@ -5226,7 +5289,7 @@ def _server_env() -> str:
 DEFENSE_MODULES = (
     "audio", "dial", "cast", "brief", "creatures", "view", "art", "map", "rifts",
     "intel", "recoil", "ui", "store", "platforms", "interact", "decals",
-    "defense", "menu",
+    "defense", "menu", "restart",
 )
 
 
@@ -5373,6 +5436,7 @@ def make_app() -> web.Application:
     app.router.add_post("/api/admin/login", hub.api_admin_login)
     app.router.add_post("/api/admin/change-password", hub.api_admin_change_password)
     app.router.add_post("/api/admin/logout", hub.api_admin_logout)
+    app.router.add_get("/api/admin/online-history", hub.api_admin_online_history)
     app.router.add_get("/api/admin/players", hub.api_admin_players)
     app.router.add_get("/api/admin/chat", hub.api_admin_chat)
     app.router.add_post("/api/admin/kick", hub.api_admin_kick)
@@ -5396,9 +5460,10 @@ def make_app() -> web.Application:
         application["npc_loop"] = asyncio.create_task(hub.npc_loop())
         application["team_loop"] = asyncio.create_task(hub._team_loop())
         application["mode_loop"] = asyncio.create_task(hub.mode_loop())
+        application["online_history"] = asyncio.create_task(hub.online_history_loop())
 
     async def stop_background_tasks(application: web.Application) -> None:
-        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop", "team_loop", "mode_loop"):
+        for key in ("spray_watchdog", "coin_loop", "gas_loop", "schedule_loop", "npc_loop", "team_loop", "mode_loop", "online_history"):
             task = application.get(key)
             if task is not None:
                 task.cancel()
@@ -5433,11 +5498,7 @@ async def serve(host: str, port: int) -> None:
         restarting = True
         log("graceful restart requested; notifying clients")
         try:
-            await site.stop()
-        except Exception:
-            pass
-        try:
-            await hub.announce_restart(120)
+            await hub.announce_restart(120, site=site)
         except Exception as exc:
             log("announce_restart error: %r", exc)
         stop_event.set()

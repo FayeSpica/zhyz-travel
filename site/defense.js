@@ -529,7 +529,7 @@
       }
       if(b!=="defense"){
         const legend=document.querySelector("#mapLegend .mob-key");
-        if(legend)legend.lastChild.textContent="姜诗";
+        if(legend)legend.lastChild.textContent="僵尸";
         return;
       }
       active=true;window.__campusActionAudio?.loadGuns();keys();
@@ -540,6 +540,8 @@
       raf=requestAnimationFrame(frame);
     }
     if(!active)return;
+    if(cmd==="df_restart")window.__defenseRestart.show(a);
+    if(cmd==="restart")window.__defenseRestart.show(0);
     if(cmd==="df_attacks")attacks(a);
     if(cmd==="df_supply"){
       const used=!!reward;

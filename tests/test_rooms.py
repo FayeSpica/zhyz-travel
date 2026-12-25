@@ -33,6 +33,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         server.router.add_get("/campus/ws", hub.handle_ws)
         server.router.add_get("/api/rooms", hub.api_rooms)
         server.router.add_get("/api/admin/status", hub.api_admin_status)
+        server.router.add_get("/api/admin/online-history", hub.api_admin_online_history)
         server.router.add_post("/api/admin/defense-max-rooms", hub.api_admin_defense_max_rooms)
         self.client = TestClient(TestServer(server))
         await self.client.start_server()
@@ -382,6 +383,62 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.hub._room_players(rid)), 6)
         await host.send_json(["room_visibility", False])
         self.assertEqual((await self.read_until(host, "room_members"))[-1][2], "private")
+
+    async def test_restart_warns_defense_outside_chat(self):
+        defense, free = await self.connect(), await self.connect()
+        await self.join(defense, await self.create(defense))
+        await free.send_json(["join", "漫游", 1, 0])
+        await self.read_until(free, "gas_state")
+        with patch.object(self.hub, "_record_chat"):
+            task = asyncio.create_task(self.hub.announce_restart(grace_ms=10, announce_lead_ms=100))
+            messages = await self.read_until(defense, "restart")
+            others = await self.read_until(free, "restart")
+            await asyncio.gather(defense.close(), free.close())
+            await task
+        self.assertFalse(any(event[0] == "system_say" for event in messages))
+        lead = [event[1] for event in messages if event[0] == "df_restart"]
+        self.assertEqual(len(lead), 1)
+        self.assertTrue(0 < lead[0] <= 101)
+        self.assertTrue(any(event[0] == "system_say" for event in others))
+        self.assertFalse(any(event[0] == "df_restart" for event in others))
+
+    async def test_online_history_player_counts_across_rooms(self):
+        url = "/api/admin/online-history"
+        async with self.client.get(url) as response:
+            self.assertEqual(response.status, 401)
+        for rid in [0, 1]:
+            ws = await self.connect()
+            await ws.send_json(["join", "同学", 1, rid])
+            payload = (await self.read_until(ws, "room_info"))[-1]
+            if rid:
+                self.assertEqual(payload[3], "僵尸模式")
+        for name in ["东", "西"]:
+            ws = await self.connect()
+            await self.join(ws, await self.create(ws, name))
+        await self.connect()  # An open lobby socket is not a player.
+        self.assertEqual(self.hub._online_counts(), (1, 1, 2))
+        history = app.online_history
+        with tempfile.TemporaryDirectory() as tmp, patch.object(history, "FILE", Path(tmp) / "stats.sqlite3"), \
+                patch.object(self.hub, "_admin_session", return_value={"username": "test"}):
+            now = int(time.time())
+            t = (now // 7200 - 2) * 7200
+            history.record(now - history.RETENTION - 10, (9, 9, 9))
+            history.record(t, (3, 1, 0))
+            history.record(t + 30, (0, 2, 7))
+            history.record(t + 60, (1, 0, 1))
+            history.record(now, (1, 1, 2))
+            expired = now - history.RETENTION - 10
+            self.assertEqual(history.query(expired, expired + 10)["points"], [])
+            async with self.client.get(url + "?range=30d") as response:
+                self.assertEqual(response.status, 200)
+                body = await response.json()
+                self.assertEqual(body["points"][0], [t + 30, 0, 2, 7])
+                self.assertEqual(body["points"][-1][1:], [1, 1, 2])
+            async with self.client.get(f"{url}?range=custom&start={t}&end={t+40}") as response:
+                self.assertEqual(len((await response.json())["points"]), 2)
+            for query in ("?range=custom&start=0&end=1", "?range=bad", "?range=custom"):
+                async with self.client.get(url+query) as response:
+                    self.assertEqual(response.status, 400)
 
     async def test_admin_room_cap_persists_without_evicting(self):
         endpoint = "/api/admin/defense-max-rooms"

@@ -1,7 +1,7 @@
 /* 电脑横屏步行。优先原生指针锁，浏览器拒绝时只跟随画布内的鼠标移动。 */
 // Run before the walking controls. Their normal Escape handler exits the 3D view.
 window.addEventListener("keydown", e => {
-  if (window.__defense?.active) window.__defenseMenu?.keydown(e);
+  window.__gameMenu?.keydown(e);
 }, true);
 
 window.__initDesktopLook = function (canvas, look, resetDrag) {
@@ -136,7 +136,7 @@ window.__initDesktopLook = function (canvas, look, resetDrag) {
     if (document.pointerLockElement === canvas && (!pending || !available())) { release(); return; }
     pending = false;
     if (!locked()) {
-      if (lost && window.__defense?.active) window.__defenseMenu?.unlocked();
+      if (lost) window.__gameMenu?.unlocked();
       window.__defenseADS?.release();
       window.__campusHands?.cancel("mouse");
       dial.classList.remove("open");

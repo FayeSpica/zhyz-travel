@@ -1,4 +1,4 @@
-/* 姜诗模式（清代小僵尸）客户端：Q 版 3D 小姜诗模型 + 蹦跳动画 + 模式 HUD。
+/* 僵尸模式（清代小僵尸）客户端：Q 版 3D 小姜诗模型 + 蹦跳动画 + 模式 HUD。
  * 主程序 tour-*.js 在渲染远程实体时通过 window.__campusMobActor(id, entry) 创建外观，
  * 位置/朝向由主程序按二进制移动包驱动，伤害与血条由 health.js 处理。 */
 (function () {
@@ -428,8 +428,8 @@
     return { group: mob.group, actor: stub };
   };
 
-  // 只在出剑时遍历已渲染的姜诗。先按距离与夹角筛选，再对更优候选做视线检测。
-  const assistRange = 3 + 0.45; // 与服务端剑长 + 姜诗碰撞半径一致
+  // 只在出剑时遍历已渲染的僵尸。先按距离与夹角筛选，再对更优候选做视线检测。
+  const assistRange = 3 + 0.45; // 与服务端剑长 + 僵尸碰撞半径一致
   const frontLimit = Math.cos(78 * Math.PI / 180);
   window.__campusSwordTarget = function (root, previousId, yaw = root.rotation.y) {
     const world = window.__campusWorld;
@@ -882,7 +882,7 @@
   #jiangshi .js-tab-empty{font-size:12px;color:#7a9a9f}
   #jsTabBtn{display:inline-flex;align-items:center}
   #jsTabBtn[hidden]{display:none!important}
-  /* 姜诗模式只保留 鞭炮、未名气体、挥剑：其余道具按钮隐藏（手机 dock / 桌面栏 / 工具菜单） */
+  /* 僵尸模式只保留 鞭炮、未名气体、挥剑：其余道具按钮隐藏（手机 dock / 桌面栏 / 工具菜单） */
   body.mode-jiangshi :is(#firecracker-water-touch,#firecracker-water-live,#firecracker-water-tools,
     #rocket-touch,#rocket-live,#rocket-tools,
     #basketball-touch,#basketball-live,#basketball-tools,
@@ -911,7 +911,7 @@
     const el = document.createElement("button");
     el.id = "jsHud";
     el.type = "button";
-    el.title = "查看姜诗击败榜";
+    el.title = "查看僵尸击败榜";
     el.setAttribute("aria-controls", "jiangshi");
     el.innerHTML =
       '<span>剩余 <b id="jsAlive">0</b></span><span>我击败 <b id="jsMyKills">0</b></span>' +
@@ -971,12 +971,12 @@
           "</span><span>" + (Number(row[1]) || 0) + " 击败</span></div>"
         ).join("");
       } else {
-        tabBoard.innerHTML = '<div class="js-tab-empty">暂无击败记录，快去击败姜诗吧</div>';
+        tabBoard.innerHTML = '<div class="js-tab-empty">暂无击败记录，快去击败僵尸吧</div>';
       }
     }
   }
 
-  // ────────── 「我的奶娃」面板里的「姜诗」子项（竖屏下统计信息收纳于此） ──────────
+  // ────────── 「我的奶娃」面板里的「僵尸」子项（竖屏下统计信息收纳于此） ──────────
   function syncTabVisibility() {
     const btn = document.getElementById("jsTabBtn");
     if (!btn) return;
@@ -1010,7 +1010,7 @@
     btn.type = "button";
     btn.id = "jsTabBtn";
     btn.dataset.tab = "jiangshi";
-    btn.textContent = "姜诗";
+    btn.textContent = "僵尸";
     btn.hidden = true;
     const close = tabs.querySelector("#closeLive");
     if (close) tabs.insertBefore(btn, close);
@@ -1019,9 +1019,9 @@
     pane.id = "jiangshi";
     pane.hidden = true;
     pane.innerHTML =
-      '<div class="js-tab-title">🧟 姜诗模式</div>' +
-      '<div class="js-tab-line"><span>剩余姜诗 <b id="jsTabAlive">0</b></span><span>我击败 <b id="jsTabMyKills">0</b></span></div>' +
-      '<div class="js-tab-tip">鞭炮 / 未名气体 / 挥剑可击败姜诗得积分；随机金币在姜诗模式中不刷新。</div>' +
+      '<div class="js-tab-title">🧟 僵尸模式</div>' +
+      '<div class="js-tab-line"><span>剩余僵尸 <b id="jsTabAlive">0</b></span><span>我击败 <b id="jsTabMyKills">0</b></span></div>' +
+      '<div class="js-tab-tip">鞭炮 / 未名气体 / 挥剑可击败僵尸得积分；随机金币在僵尸模式中不刷新。</div>' +
       '<div class="js-tab-board" id="jsTabBoard"></div>';
     card.appendChild(pane);
     btn.addEventListener("click", () => {

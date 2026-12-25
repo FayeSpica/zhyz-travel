@@ -330,7 +330,7 @@ body.touchMode{
 #touchLook.observing{background:#075e5ce6;border-color:#b6ffea;box-shadow:0 0 0 4px #54e9cf57}
 body:not(.walking) #touchLook,body:is(.fc-aiming,.bb-aiming) #touchLook,
 body:has(#touchMenu:not([hidden]),#liveCard:not([hidden]),#tourBox.map-expanded) #touchLook{display:none}
-/* 自由漫游的道具比姜诗模式多，窄屏用两排，留出观察和跳跃区域。 */
+/* 自由漫游的道具比僵尸模式多，窄屏用两排，留出观察和跳跃区域。 */
 body.touchMode.walking:not(.mode-jiangshi) #tourBox.map-only:not(.map-expanded):not([hidden]){
  display:block;top:var(--panelTop)!important
 }
@@ -599,6 +599,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 <script defer src="mode-lobby.js"></script>
 <script defer src="touch-camera.js"></script>
 <script defer src="keybindings.js"></script>
+<script defer src="game-menu.js"></script>
 <script defer src="desktop-controls.js"></script>
 <script defer src="render-quality.js"></script>
 <script src="/deploy-config.js"></script>
@@ -707,7 +708,7 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     '<span><i class="lg-self">▲</i>当前位置</span>' +
     '<span><i class="lg-other"></i>其他玩家</span>' +
     '<span class="coin-key"><i class="lg-coin"></i>金币</span>' +
-    '<span class="mob-key"><img id="mobMarker" alt="" src="mob-marker.svg">姜诗</span>';
+    '<span class="mob-key"><img id="mobMarker" alt="" src="mob-marker.svg">僵尸</span>';
   box.appendChild(mapLegend);
 
   let expanded = false;
@@ -865,15 +866,15 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     </header>
     <section class="mode-news" aria-label="本次更新">
       <b>本次更新</b>
-      <span>守护高三楼首波增至 18 只。留意紫色虚空门，备战时按 Shift + F 侦察增援路线。</span>
+      <span>所有模式连按两次 Esc 可返回主页。守护高三楼新增重启倒计时，备战时按 Shift + F 侦察虚空门。</span>
     </section>
     <button class="mode-opt selected" type="button" data-room="0">
       <span class="mode-opt-head"><b>自由漫游</b><span class="mode-online" data-online="0"></span></span>
       <span class="mode-desc">经典校园漫游：鞭炮、水枪、篮球、火箭、金币、散步 NPC、组队与基地回血</span>
     </button>
     <button class="mode-opt" type="button" data-room="1">
-      <span class="mode-opt-head"><b>姜诗模式</b><em class="mode-beta-tag">试玩版</em><span class="mode-online" data-online="1"></span></span>
-      <span class="mode-desc">挥剑抵挡追来的小姜诗，击败它们赢取积分。支持组队。</span>
+      <span class="mode-opt-head"><b>僵尸模式</b><em class="mode-beta-tag">试玩版</em><span class="mode-online" data-online="1"></span></span>
+      <span class="mode-desc">挥剑抵挡追来的僵尸，击败它们赢取积分。支持组队。</span>
     </button>
     <button class="mode-opt" type="button" data-room="2">
       <span class="mode-opt-head"><b>守护高三楼</b><em class="mode-new-tag mode-hot">火热 · 推荐</em><span class="mode-online" data-online="2"></span></span>

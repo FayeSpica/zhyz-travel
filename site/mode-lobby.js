@@ -275,6 +275,7 @@
       return;
     }
     if (kind === "room_info") {
+      window.__defenseRestart?.clear();
       current = data;
       connection?.close();connection = null;
       roomControls(data);
@@ -283,7 +284,14 @@
       current = null;
       window.__dfBrief.ready();
       selected = 2;
-      open(true, errors[value]);
+      const restart = window.__defenseRestart?.visible;
+      if (restart) {
+        window.__defenseRestart.clear();
+        window.__gameMenu.reset();
+        $("dfShop")?.close();
+        window.__campusDesktop?.release();
+      }
+      open(true, restart && value === "bad_room" ? "服务器已重启，本局已结束。请重新创建或加入房间。" : errors[value]);
     } else if (pending && kind === "room_error") {
       done();say(errors[value] || "暂时无法进入，请重试。", true);refresh();
     } else if (pending && (kind === "room_created" || kind === "room_hint")) {
