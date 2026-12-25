@@ -61,40 +61,41 @@
     body:has(#dfLink:not([hidden])) #df{visibility:hidden}
   `;
   document.head.append(css);
-  // Locally voiced dispatches share one decoded buffer. Route keys follow the
+  // Pre-recorded dispatches share one decoded buffer. Route keys follow the
   // ordered server plan, including which approach carries the boss.
   const regions={
-    "brief": [0.0, 20.4215],
-    "012": [20.5715, 4.35633],
-    "315": [25.07783, 4.48371],
-    "0423": [29.71154, 3.70388],
-    "3452": [33.56542, 3.69196],
-    "012345": [37.40738, 3.74917],
-    "342": [41.30654, 3.96837],
-    "0154": [45.42492, 4.33779],
-    "3450": [49.91271, 3.7595],
-    "01245": [53.82221, 3.41562],
-    "345012": [57.38783, 3.81567],
-    "count1": [61.3535, 0.51779],
-    "count2": [62.02129, 0.46663],
-    "count3": [62.63792, 0.51946],
-    "count4": [63.30738, 0.49475],
-    "count5": [63.95213, 0.51221],
-    "count6": [64.61433, 0.53183],
-    "count7": [65.29617, 0.54854],
-    "count8": [65.99471, 0.52908],
-    "count9": [66.67379, 0.47275],
-    "count10": [67.29654, 0.53404]
+    "brief": [0.0, 24.05079],
+    "012": [24.20079, 4.18375],
+    "315": [28.53454, 4.28117],
+    "0423": [32.96571, 4.01896],
+    "3452": [37.13467, 3.89192],
+    "012345": [41.17658, 3.87254],
+    "342": [45.19913, 3.90704],
+    "0154": [49.25617, 4.02025],
+    "3450": [53.42642, 4.11104],
+    "01245": [57.68746, 2.97342],
+    "345012": [60.81088, 3.91662],
+    "count1": [64.8775, 0.37354],
+    "count2": [65.40104, 0.41875],
+    "count3": [65.96979, 0.49112],
+    "count4": [66.61092, 0.41925],
+    "count5": [67.18017, 0.44283],
+    "count6": [67.773, 0.38375],
+    "count7": [68.30675, 0.56683],
+    "count8": [69.02358, 0.39796],
+    "count9": [69.57154, 0.48638],
+    "count10": [70.20792, 0.69508]
   };
+  const radioDuration=Math.max(...Object.values(regions).map(([start,length])=>start+length));
   let decoded,loading,source,ticket=0;
   function preload(){
     if(decoded)return Promise.resolve(decoded);
     if(loading)return loading;
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
-    loading=fetch("/audio/dispatch-d100b4e735128c8b.m4a",{cache:"force-cache",signal:controller.signal})
+    loading=fetch("/audio/dispatch-c60579e60bd16928.m4a",{cache:"force-cache",signal:controller.signal})
       .then(res=>{if(!res.ok)throw Error("radio "+res.status);return res.arrayBuffer()})
       .then(bytes=>new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(1,1,24000).decodeAudioData(bytes))
-      .then(clip=>{if(clip.duration<67.83)throw Error("radio incomplete");return decoded=clip})
+      .then(clip=>{if(clip.duration<radioDuration)throw Error("radio incomplete");return decoded=clip})
       .catch(error=>{loading=null;console.warn("校园广播加载失败",error.message)})
       .finally(()=>clearTimeout(timer));
     return loading;

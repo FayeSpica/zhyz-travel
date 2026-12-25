@@ -1,6 +1,10 @@
 """Static navigation and wave routing contracts for the defense map."""
 
+import hashlib
+import json
 import math
+from pathlib import Path
+import re
 import unittest
 
 from server import app
@@ -8,6 +12,26 @@ from server.defense_routes import ROADS, active_routes, choose_lane
 
 
 class RouteTests(unittest.TestCase):
+    def test_radio_covers_wave_plans_and_countdown(self):
+        site = Path(__file__).resolve().parents[1] / "site"
+        script = (site / "defense-brief.js").read_text(encoding="utf-8")
+        cues = json.loads(re.search(r"const regions\s*=\s*(\{.*?\});", script, re.S)[1])
+        filename = re.search(r"/audio/(dispatch-([0-9a-f]{16})\.m4a)", script)
+        audio = (site / "audio" / filename[1]).read_bytes()
+        self.assertEqual(hashlib.sha256(audio).hexdigest()[:16], filename[2])
+
+        plans = {"".join(map(str, active_routes(wave))) for wave in range(1, 102)}
+        digits = {f"count{n}" for n in range(1, 11)}
+        self.assertEqual(set(cues), plans | digits | {"brief"})
+        end = 0
+        for key, (offset, duration) in sorted(cues.items(), key=lambda item: item[1][0]):
+            self.assertGreaterEqual(offset, end, key)
+            self.assertGreater(duration, 0, key)
+            if key != "brief":
+                # Leave headroom before the next second or the ten-second countdown.
+                self.assertLess(duration, 0.85 if key in digits else 4.55, key)
+            end = offset + duration
+
     def test_nav_clearance(self):
         self.assertIsNotNone(app._NAV_GRID)
         self.assertEqual(len(ROADS), 6)

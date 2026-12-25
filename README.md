@@ -126,7 +126,7 @@ python3 -m venv .venv
 
 守护高三楼的 15 种工事音效由现有动作与枪械录音重新剪辑、均衡和混音而成。进房时预载单声道音效文件 `site/audio/turrets-8b56f71667e17bcd.wav`，每次开火只使用一个音源。播放器按镜头方向调整左右声像，优先保留近处工事与玩家自己的枪声。
 
-守护高三楼的开场简报、十组进攻路线和倒计时使用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 的 vits-icefall-zh-aishell3 中文模型在本机合成，经过无线电频段处理和混音。客户端只加载压缩录音，跳过倒计时或进入战斗时取消未播完的提示。
+守护高三楼的开场简报、十组进攻路线和倒计时使用[阿里云百炼](https://help.aliyun.com/zh/model-studio/token-plan-speech-synthesis)的 `qwen-audio-3.0-tts-plus` 模型和 `longanlufeng` 音色预先合成，再做无线电频段处理和混音。客户端只加载压缩录音，跳过倒计时或进入战斗时取消未播完的提示。
 
 ## 武侠近战与二段跳
 
