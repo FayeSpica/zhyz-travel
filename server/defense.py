@@ -160,6 +160,33 @@ def status(room, include_towers=True):
     return payload
 
 
+# HP multiplier, pace and damage at the crystal. Rotate the starting point with
+# the room serial so that fast/heavy enemies don't always take the same turn.
+SPECIES = {
+    "stalker": ("伏行异种", 0.84, 1.12, 8),
+    "scout": ("浮空哨兵", 0.74, 1.18, 9),
+    "herald": ("唤群者", 1.15, 0.92, 12),
+    "brood": ("巢母", 7, 0.8, 50),
+    "infected": ("感染者", 1, 1, 10),
+    "sprinter": ("疾行尸", 0.72, 1.38, 8),
+    "leaper": ("跃行异种", 0.93, 1.15, 10),
+    "brute": ("重装感染者", 2.35, 0.8, 22),
+    "mantis": ("断刃螳", 1.07, 1.02, 11),
+    "manta": ("雷翼鳐", 0.89, 1.24, 9),
+    "bastion": ("盾角犀", 2.1, 0.76, 20),
+    "hound": ("脊猎犬", 0.77, 1.21, 8),
+    "oracle": ("垂星祭司", 1.34, 0.88, 13),
+}
+OPENING = ("stalker", "scout", "infected", "sprinter", "herald", "brute", "mantis", "leaper", "manta")
+FORMATION = ("hound", "leaper", "herald", "scout", "brute", "infected", "mantis", "stalker",
+             "sprinter", "bastion", "oracle", "manta", "hound")
+AIR = frozenset(("scout", "manta", "oracle"))
+ARMORED = frozenset(("brute", "brood", "bastion"))
+# Shared with rendering so each silhouette scales with its hit volume.
+SIZES = {"brood": 2.32, "brute": 1.44, "sprinter": 0.89, "bastion": 1.52, "mantis": 1.08, "hound": 1.06}
+CONFIG["enemySizes"] = SIZES
+
+
 def spawn(room):
     s = room.mode_state
     w = s["wave"]
@@ -167,18 +194,9 @@ def spawn(room):
     n = s["serial"]
     # The ring is larger than an entire wave, so live movement IDs never collide.
     boss = w % BOSS_INTERVAL == 0 and s["left"] == 1
-    formation = ("stalker", "scout", "infected", "sprinter", "herald", "brute", "stalker", "leaper", "scout")
+    formation = OPENING if w == 1 else FORMATION
     kind = "brood" if boss else formation[(n - 1) % len(formation)]
-    name, scale, speed, damage = {
-        "stalker": ("伏行异种", 0.84, 1.12, 8),
-        "scout": ("浮空哨兵", 0.74, 1.18, 9),
-        "herald": ("唤群者", 1.15, 0.92, 12),
-        "brood": ("巢母", 7, 0.8, 50),
-        "infected": ("感染者", 1, 1, 10),
-        "sprinter": ("疾行尸", 0.72, 1.38, 8),
-        "leaper": ("跃行异种", 0.93, 1.15, 10),
-        "brute": ("重装感染者", 2.35, 0.8, 22),
-    }[kind]
+    name, scale, speed, damage = SPECIES[kind]
     extra = max(0, w - len(WAVES))
     hp = round((66 + min(w, len(WAVES)) * 35 + extra * 21) * scale * s["scale"])
     # Release the short eastern flank in the second half. No extra enemies per wave.
@@ -221,7 +239,7 @@ def damage_mob(s, z, damage):
     if not z["hp"]:
         z["dead"] = True
         s["kills"] += 1
-        s["cash"] += 8 if z["type"] == "brute" else 4
+        s["cash"] += 8 if z["type"] in ARMORED else 4
     return actual
 
 
@@ -236,8 +254,8 @@ async def hit(hub, room, z, damage):
 def ray_hit(z, origin, direction, limit, scatter):
     """Intersect the fixed sight line with the monster silhouette, expanded only for buckshot."""
     kind = z["type"]
-    low = kind in ("stalker", "leaper", "brood", "scout", "herald")
-    scale = UNIT * {"brood": 2.32, "brute": 1.44, "sprinter": 0.89}.get(kind, 1)
+    low = kind in ("stalker", "leaper", "brood", "scout", "manta", "bastion", "hound")
+    scale = UNIT * SIZES.get(kind, 1)
     x, y, depth_z = position(z)
     delta = (x - origin[0], y + (0.64 if low else 0.89) * scale - origin[1], depth_z - origin[2])
     depth = sum(a * b for a, b in zip(delta, direction))
@@ -246,6 +264,10 @@ def ray_hit(z, origin, direction, limit, scatter):
     spread = 0.115 * depth if scatter else 0
     width = (0.53 if low else 0.42) * scale + spread
     height = (0.59 if low else 0.93) * scale + spread
+    if kind == "manta":
+        width, height = 0.83 * scale + spread, 0.38 * scale + spread
+    elif kind in ("hound", "bastion"):
+        width = (0.61 if kind == "hound" else 0.72) * scale + spread
     radii = (width, height, width)
     a = b = 0
     c = -1
@@ -429,7 +451,7 @@ def tower_targets(k, level, candidates):
     if k == 4:
         return [max(candidates, key=lambda z: z["hp"])]
     if k == 12:
-        return [next((z for z in candidates if z["type"] in ("brute", "brood")), first)]
+        return [next((z for z in candidates if z["type"] in ARMORED), first)]
     if k in (2, 7, 11):
         radius = {2: 6, 7: 9, 11: 7}[k] * UNIT
         return [z for z in candidates if math.dist(position(z), position(first)) <= radius]
@@ -471,7 +493,7 @@ async def fire_towers(hub, room, s):
         _, reach, delay, power = TOWERS[k]
         candidates = []
         for m in alive:
-            if m.get("dead") or k == 3 and m["type"] != "scout" or k == 14 and m["type"] == "scout":
+            if m.get("dead") or k == 3 and m["type"] not in AIR or k == 14 and m["type"] in AIR:
                 continue
             dist = math.dist(pos, position(m))
             if dist <= reach * UNIT and (k != 7 or dist >= 9 * UNIT):
@@ -491,7 +513,7 @@ async def fire_towers(hub, room, s):
             damage *= 1 + 0.15 * t.get("streak", 0)
             t["streak"] = min(6, t.get("streak", 0) + 1)
         for m in targets:
-            if k == 1 and m["type"] != "scout":
+            if k == 1 and m["type"] not in AIR:
                 m["slow"] = now + 1.3
             if k == 5 and m is not target:
                 dx, dz = end[0] - pos[0], end[2] - pos[2]
@@ -504,7 +526,7 @@ async def fire_towers(hub, room, s):
                 if now >= m.get("poison", 0):
                     m.update(poisonTick=now + 0.5, venom=0)
                 m.update(poison=now + 2.2, venom=max(m["venom"], round(damage)))
-            bonus = 2.5 if k == 12 and m["type"] in ("brute", "brood") else 1
+            bonus = 2.5 if k == 12 and m["type"] in ARMORED else 1
             damage_mob(s, m, round(damage * bonus))
             changed[m["id"]] = m
         points = [position(m) for m in targets[1:]] if k in (6, 13) else []
@@ -771,7 +793,15 @@ class Defense:
                 if z.get("jam", 0) > clock:
                     slow = 0
                 slow = max(0.8, slow) if z["boss"] else slow
-                z["velocity"] = base * UNIT * z["speed"] * slow * (1.22 if boost else 1)
+                pace = z["speed"]
+                if z["type"] == "mantis" and left < 30:
+                    pace *= 1.38
+                elif z["type"] == "hound":
+                    # Short bounds, out of phase across a pack. Never bypass a stun.
+                    pace *= 1.42 if (clock + z["id"] * 0.31) % 2 < 0.55 else 0.9
+                elif z["type"] == "oracle" and z["hp"] < z["max_hp"] / 2:
+                    pace *= 1.35
+                z["velocity"] = base * UNIT * pace * slow * (1.22 if boost else 1)
                 z["d"] += dt * z["velocity"]
                 if remaining(z) <= UNIT:
                     s["hp"] = max(0, s["hp"] - z["damage"])
@@ -783,6 +813,10 @@ class Defense:
                     z["y"] += 0.55 * abs(math.sin(clock * 4))
                 elif z["type"] == "scout":
                     z["y"] += 1.03 + 0.22 * math.sin(clock * 3)
+                elif z["type"] == "manta":
+                    z["y"] += 1.48 + 0.42 * math.sin(clock * 2 + z["id"])
+                elif z["type"] == "oracle":
+                    z["y"] += 0.76 + 0.16 * math.sin(clock * 2)
                 elif z["type"] == "stalker":
                     z["y"] += 0.079 * abs(math.sin(clock * 6 + z["id"]))
             await fire_towers(hub, room, s)

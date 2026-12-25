@@ -496,7 +496,7 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(9):
             df.spawn(self.r)
         mob = {m["type"]: m for m in self.r.zombies}
-        self.assertEqual(len(mob), 7)
+        self.assertEqual(set(mob), {"stalker", "scout", "infected", "sprinter", "herald", "brute", "leaper", "mantis", "manta"})
         mob["infected"]["lane"] = mob["herald"]["lane"]
         await self.m.tick(self.h, self.r, 1, 0.1)
         self.assertGreater(mob["scout"]["y"], 0.75)
@@ -516,6 +516,34 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         boss = self.r.zombies[-1]
         self.assertEqual(boss["type"], "brood")
         self.assertGreater(boss["hp"], 1000)
+
+    async def test_mixed_formation_and_charge(self):
+        await self.start_fight()
+        self.s.update(wave=2, left=df.wave_size(2), serial=df.wave_size(1))
+        while self.s["left"]:
+            df.spawn(self.r)
+        mob = {z["type"]: z for z in self.r.zombies}
+        self.assertEqual(set(mob), set(df.SPECIES) - {"brood"})
+        self.assertEqual(len(mob), 12)
+        for kind, z in mob.items():
+            x, y, depth = df.position(z)
+            self.assertIsNotNone(df.ray_hit(z, [x, y + df.UNIT * .8, depth - 8], [0, 0, 1], 20, False), kind)
+            self.assertIsNone(df.ray_hit(z, [x + 5, y, depth - 8], [0, 0, 1], 20, False), kind)
+        self.r.zombies[:] = [mob[k] for k in ("oracle", "mantis", "hound", "manta")]
+        mantis = mob["mantis"]
+        mantis["d"] = df.ENDS[mantis["lane"]] - 31 * df.UNIT
+        await self.advance(0.1)
+        normal = mantis["velocity"], mob["oracle"]["velocity"]
+        mantis["d"] += 3 * df.UNIT
+        mob["oracle"]["hp"] = 1
+        mob["hound"]["jam"] = self.s["clock"] + 1
+        await self.advance(0.1)
+        self.assertGreater(mantis["velocity"], normal[0])
+        self.assertGreater(mob["oracle"]["velocity"], normal[1])
+        self.assertEqual(mob["hound"]["velocity"], 0)
+        for k in ("oracle", "manta"):
+            z = mob[k]
+            self.assertGreater(z["y"] - df.sample(z["d"], z["lane"])[0][1], .5)
 
     async def test_full_game(self):
         placements = [
@@ -727,6 +755,10 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
             (1, [(0, 4), (0, 7), (0, 20)], {1: "scout"}, [0, 1]),
             (2, [(0, 8), (0, 13), (0, 15)], {}, [0, 1]),
             (3, [(0, 5), (0, 35)], {1: "scout"}, [1]),
+            (3, [(0, 5), (0, 35)], {1: "manta"}, [1]),
+            (3, [(0, 5), (0, 35)], {1: "oracle"}, [1]),
+            (14, [(0, 1), (0, 2), (0, 3)], {0: "manta", 1: "oracle"}, [2]),
+            (12, [(0, 4), (0, 9)], {1: "bastion"}, [1]),
             (4, [(0, 5), (0, 45), (0, 25)], {}, [1]),
             (5, [(0, 6), (2, 8), (7, 1), (0, -8), (0, 16)], {}, [0, 1]),
             (6, [(0, 2), (0, 16), (0, 9), (0, 20)], {}, [0, 1, 2]),

@@ -91,7 +91,15 @@
   // Mono excerpts of shoot_01, shoot_02, explosion_01, rocket_01 and explosion_02.
   let bank, loading, distantAt = 0;
   const voices = new Set();
+  // One preload for both stems. A failed tower download must never mute the player's gun.
+  let turretBank, loadingTurrets;
   function loadGuns() {
+    loadingTurrets ||= load("/audio/turrets-8b56f71667e17bcd.wav", 7.349)
+      .then(decoded => { turretBank = decoded; })
+      .catch(() => { loadingTurrets = null; console.warn("塔防音效未载入，使用备用音效"); });
+    return Promise.all([loadShots(), loadingTurrets]);
+  }
+  function loadShots() {
     return loading ||= load("/audio/defense-545d98d8544faca7.wav", 2.009)
       .then(decoded => { bank = decoded; })
       .catch(() => { loading = null; console.warn("未能预载枪械音效"); });
@@ -124,24 +132,24 @@
       [1.585,.16,.69,.54,.007]] // 电磁轨道
   ];
 
-  // Tower IDs overlap gun effect IDs. Use a separate cue sheet. The first two
-  // layers carry the identifying sound even when distant details are culled.
+  // Offline edits of defense-545d98d8544faca7 and action-c93247f6d3a11eb3.
+  // [offset, duration, trim, fallback shot]. Keep the complete volley on one voice.
   const towers = [
-    [[0,.095,.87,.61], [.321,.148,1.48,.52,.004], [.181,.09,.81,.42,.064]], // 双联
-    [[.18,.138,.68,.52], [1.57,.174,.54,.63,.018], [.256,.055,1.18,.33,.146]], // 冰冻
-    [[1.29,.44,1.06,.66], [.32,.31,.81,.52,.021], [.253,.059,.55,.34]], // 高爆
-    [[.85,.424,.99,.48], [.18,.085,.77,.59], [1.56,.176,.83,.52,.024]], // 防空导弹
-    [[.18,.135,1.19,.56], [.32,.412,1.11,.61,.006], [1.29,.32,.81,.48,.042]], // 轨道炮
-    [[1.29,.293,.92,.55], [1.577,.155,.62,.73], [.88,.292,1.08,.32,.018]], // 喷火
-    [[.181,.104,1.06,.72], [.253,.06,.78,.52,.067], [0,.084,1.26,.43,.13]], // 连锁电弧
-    [[.32,.34,.67,.58], [2.401,.047,.57,.51], [.854,.247,1.53,.30,.049]], // 迫击炮
-    [[0,.067,1.16,.56], [.32,.109,1.64,.50,.003], [0,.073,.98,.47,.071]], // 加特林
-    [[.18,.137,1.35,.68], [.873,.199,1.85,.36,.012]], // 激光
-    [[.85,.425,.79,.47], [.181,.129,.55,.49], [1.56,.181,.49,.46,.04]], // 干扰脉冲
-    [[1.59,.146,.42,.76], [.254,.06,.64,.48], [.85,.387,1.19,.34,.017]], // 气雾
-    [[1.29,.483,.89,.65], [.32,.383,.72,.51,.023], [0,.099,.59,.52]], // 重炮
-    [[.85,.38,1.28,.47], [.18,.117,.93,.59], [.18,.117,1.11,.49,.143]], // 齐射
-    [[2.401,.087,.82,.71], [.253,.059,.63,.52,.011], [0,.078,.69,.47,.123]] // 地刺
+    [0,       .238792, .92, 0],  // 双联 · 错峰双响
+    [.258792, .389833, .72, 18], // 低温 · 气流和脆裂
+    [.668625, .570667, .96, 3],  // 爆破
+    [1.259292,.552125, .88, 2],  // 导弹 · 推进尾焰
+    [1.831417,.489,    .98, 19], // 磁轨 · 放电后击发
+    [2.340417,.375,    .69, 3],  // 喷火
+    [2.735417,.296458, .74, 18], // 跳弧
+    [3.051875,.633917, .97, 2],  // 迫击炮
+    [3.705792,.16675,  .81, 0],  // 加特林
+    [3.892542,.2445,   .66, 18], // 激光
+    [4.157042,.664,    .85, 19], // 脉冲
+    [4.841042,.6345,   .65, 8],  // 释压阀
+    [5.495542,.933083, 1,   3],  // 重炮 · 炮闩回位
+    [6.448625,.52675,  .91, 2],  // 三连发
+    [6.995375,.353083, .83, 7]   // 地刺 · 弹出、复位
   ];
 
   // One shared mix per device. The distant low-pass is shared by all towers and teammates.
@@ -168,23 +176,40 @@
   }
 
   const maxVoices = 16;
-  function tower(kind, distance) {
-    if (!bank || document.hidden || !towers[kind] || !Number.isFinite(distance) || distance < 0 || distance >= 68) return;
+  function tower(kind, distance, pan = 0) {
+    if ((!bank && !turretBank) || document.hidden || !towers[kind] ||
+        !Number.isFinite(distance) || distance < 0 || distance >= 68) return;
     const ctx = getContext();
     if (!ctx) return;
-    const bus = gunMix(ctx), now = ctx.currentTime;
-    const far = distance > 18;
+    const bus = gunMix(ctx), now = ctx.currentTime, far = distance > 21;
     if (far && now < bus.farTowerAt) return;
-    // Leave space for a close volley even if a distant tower fires first.
-    const count = Math.min((far ? 3 : 6) - bus.towerVoices, maxVoices - 5 - voices.size);
-    // A distant shot must not suppress the same type right beside the player.
+    // Leave five voices free for player weapons. Cull distant repeats first.
     const key = kind + (far ? towers.length : 0);
-    if (count < 2 || now - bus.towerLast[key] < .115) return;
-    if (far) bus.farTowerAt = now + .105;
+    if (voices.size >= maxVoices - 5 || bus.towerVoices >= (far ? 3 : 7) ||
+        now - bus.towerLast[key] < (far ? .17 : .082)) return;
+    if (far) bus.farTowerAt = now + .085;
     bus.towerLast[key] = now;
-    // Up to 5 m use full weapon level. Roll off gently, then fade to silence.
-    const gain = Math.min(1, (68 - distance) / 16) / (1 + Math.max(0, distance - 5) / 11);
-    layers(bus, towers[kind], gain, Math.min(count, far ? 2 : 3), far ? bus.distant : bus.field, true);
+    const [offset,length,trim,fallback] = towers[kind];
+    const volume = trim * Math.min(1,(68-distance)/16) / (1+Math.max(0,distance-5)/15);
+    const output = far ? bus.distant : bus.field;
+    if (!turretBank) return layers(bus, shots[fallback], volume, 1, output, true);
+    const source = ctx.createBufferSource(), gain = ctx.createGain();
+    const stereo = ctx.createStereoPanner?.();
+    source.buffer = turretBank;
+    source.playbackRate.value = .955 + Math.random() * .09;
+    gain.gain.value = volume;
+    source.connect(gain);
+    if (stereo) {
+      stereo.pan.value = Number.isFinite(pan) ? Math.max(-.82,Math.min(.82,pan)) : 0;
+      gain.connect(stereo).connect(output);
+    } else gain.connect(output);
+    voices.add(source);
+    bus.towerVoices++;
+    source.onended = () => {
+      if (voices.delete(source)) bus.towerVoices--;
+      source.disconnect(); gain.disconnect(); stereo?.disconnect();
+    };
+    source.start(now, offset, length);
   }
 
   function gun(kind, volume = 1) {
@@ -213,8 +238,8 @@
       const current = gain.value;
       gain.cancelScheduledValues(now);
       gain.setValueAtTime(current, now);
-      gain.linearRampToValueAtTime(.56, now + .004);
-      gain.setValueAtTime(.56, now + .058);
+      gain.linearRampToValueAtTime(.72, now + .004);
+      gain.setValueAtTime(.72, now + .058);
       gain.linearRampToValueAtTime(1, now + .16);
     }
     layers(bus, shots[kind], volume, limit, remote ? bus.distant : bus.local, false, kind < 4 || kind >= 15);

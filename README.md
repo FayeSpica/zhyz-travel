@@ -122,6 +122,9 @@ python3 -m venv .venv
 - [Kenney RPG Sounds](https://github.com/iwenzhou/kenney/tree/master/Audio%20%28295%20files%29/RPG%20sounds%20%2850%20sounds%29) 的 cloth1–3、knifeSlice、knifeSlice2、chop 和 drawKnife2
 - PyranoStudios 的 [Air Whoosh](https://opengameart.org/content/air-whoosh)
 - SketchMan3 的 [Wind Whoosh Loop](https://opengameart.org/content/wind-whoosh-loop)
+- rubberduck 的 [50 CC0 Sci-Fi SFX](https://opengameart.org/content/50-cc0-sci-fi-sfx)
+
+守护高三楼的 15 种工事音效由现有动作与枪械录音重新剪辑、均衡和混音而成。进房时预载单声道音效文件 `site/audio/turrets-8b56f71667e17bcd.wav`，每次开火只使用一个音源。播放器按镜头方向调整左右声像，优先保留近处工事与玩家自己的枪声。
 
 ## 武侠近战与二段跳
 

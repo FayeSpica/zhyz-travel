@@ -873,118 +873,8 @@ window.createDefenseArt = function (kit, config) {
     });
   }
   // Different silhouettes and gaits remain readable even with nameplates hidden.
-  function monster(type,id){
-    const flying=type==="scout", caller=type==="herald", boss=type==="brood";
-    const crawler=type==="stalker"||type==="leaper"||boss;
-    const brute=type==="brute", runner=type==="sprinter";
-    const shell=caller?0x673451:boss?0x603742:0x304358;
-    const skin=brute?0x9a806e:0x9ca899, bone=0xc4cdb6;
-    const light=flying?0x81fdff:caller?0xff4fc3:boss?0xff932b:red;
-    const group=new Group(),body=new Group(),limbs=[];
-    const scale=config.unit*(boss?2.32:brute?1.44:runner?.89:1);
-    group.add(body);body.scale.setScalar(scale);
-    group.userData.barHeight=scale*(flying?1.32:crawler?1.45:2.06);
-    const core=model("mob"+type,(part,box,oval,face,ring)=>{
-      if(flying||caller){
-        // Suspended optic and arched carapace, with an exposed signal core.
-        oval(0,.68,0,.39,.46,.39,shell);
-        oval(0,.72,.275,.345,.291,.2,black);
-        oval(0,.719,.443,.181,.152,.082,light);
-        oval(0,.719,.516,.053,.104,.019,white);
-        ring(.49,.415,.033,light,.129,20);
-        for(let i=-1;i<=1;i++){
-          const x=i*.173;
-          part(x,.24,0,.025,.58,.025,bone,6,5);
-        }
-        if(caller){
-          ring(.099,1.63,.017,light);
-          for(let i=-1;i<=1;i++)part(i*.194,1.14,0,.149,i?.75:1.02,.149,bone,5,0);
-        }
-      }else if(crawler){
-        oval(0,.614,-.21,.427,.328,.735,shell);
-        oval(0,.559,.382,.349,.301,.412,black);
-        for(let i=0;i<4;i++){
-          oval(0,.827-i*.041,.09-i*.231,.432-i*.036,.151,.168,steel);
-          part(0,1.012-i*.041,.09-i*.231,.107,.337,.101,light,5,0);
-        }
-        for(const s of [-1,1]){
-          for(let i=0;i<3;i++)oval(s*(.102+i*.073),.615+i*.027,.774-i*.048,.059,.046,.043,light);
-          face([s*.238,.523,.659],[s*.27,.287,.99],[s*.081,.454,.772],bone);
-          face([s*.238,.523,.659],[s*.27,.287,.99],[s*.375,.517,.647],0x87968b);
-          if(boss)for(let j=0;j<3;j++) {
-            const a=[s*.24,.81,.17-j*.24],b=[s*.64,.68,.14-j*.24],t=[s*(1.08-j*.18),1.56,-.24-j*.33];
-            face(a,b,t,[black,shell,bone]);face(a,t,[s*.33,.55,-j*.24],[steel,bone,black]);
-          }
-        }
-      }else{
-        // Infected patrol. Torn collar, canted skull, a broken jaw and ember eyes.
-        part(0,1.06,0,.37,.58,.273,runner?0x8d3c2b:0x465046,8,1.35);
-        oval(0,1.31,.044,.32,.192,.202,brute?steel:0x565e53);
-        box(0,.893,0,.45,.113,.319,black);
-        oval(-.035,1.561,.147,.173,.23,.182,skin,.15,12);
-        oval(-.035,1.404,.194,.131,.102,.131,0x4b3739,-.24);
-        for(let j=-2;j<=2;j++)box(j*.039-.028,1.453,.319,.032,.039,.027,bone);
-        for(const s of [-1,1]){
-          oval(-.028+s*.076,1.592,.301,.065,.057,.039,black,.22*s);
-          oval(-.028+s*.076,1.592,.337,.043,.017,.01,light,.22*s);
-          for(let j=0;j<3;j++)oval(s*.087,1.111+j*.073,.168,.081,.017,.042,0x9a5041,s*.33);
-          if(brute)part(s*.299,1.476,0,.192,.462,.192,bone,5,0);
-        }
-      }
-    });
-    body.add(core);
-    for(const sign of [-1,1]){
-      const limb=model("limb"+type,(part,box,oval,face)=>{
-        if(flying||caller){
-          const a=[.06,0,0],b=[.48,.449,-.16],c=[.93,.28,-.44],d=[.5,-.32,-.12];
-          face(a,b,c,[black,steel,shell]);face(a,c,d,[light,black,shell]);
-          face(b,c,[.39,.319,-.13],light);
-          face(a,d,[.74,-.58,-.22],[black,shell,bone]);
-        }else if(crawler){
-          for(let i=-1;i<=1;i++){
-            const z=i*.42;
-            oval(.336,.059,z,.379,.099,.103,shell,.51,7);
-            oval(.674,-.155,z*1.26,.092,.484,.092,steel,.22,7);
-            part(.789,-.502,z*1.26,.012,.297,.012,bone,5,11);
-            oval(.576,.217,z,.088,.07,.07,light,0,6);
-          }
-        }else{
-          oval(.036,-.173,0,.099,.245,.12,brute?gunmetal:0x596052,-.22,8);
-          oval(.069,-.469,.055,.076,.236,.093,skin,.08,8);
-          for(let i=-1;i<=1;i++)part(.06+i*.041,-.723,.082,.014,.19,.017,bone,5,2.2);
-        }
-      });
-      limb.scale.x=sign;
-      limb.position.set(sign*(crawler?.17:.258),crawler?.611:flying||caller?.746:1.31,0);
-      body.add(limb);
-      const leg=crawler||flying||caller?null:model("boot",(part,box,oval)=>{
-        oval(0,-.21,.025,.093,.267,.116,0x373c42,0,8);
-        part(0,-.551,0,.108,.377,.153,gunmetal,7,1.51);
-        box(0,-.778,.052,.177,.16,.307,black);
-      });
-      if(leg){leg.position.set(sign*.117,.847,0);body.add(leg)}
-      limbs.push({limb,leg,sign});
-    }
-    const actor={root:body,tint(){},light(){},pose(){
-      const t=performance.now()*.001,phase=t*(runner?13:brute?6:9)+id;
-      const swing=Math.sin(phase);
-      body.rotation.x=crawler?0:flying||caller?-.11:runner?.28:.139;
-      body.rotation.z=.071*swing;
-      const impact=performance.now()-(group.userData.hit||-500);
-      if(impact<190)body.rotation.x-=Math.sin(impact*.0165)*.25;
-      body.position.y=scale*(flying||caller?.126*Math.sin(t*4+id):.064*Math.abs(swing));
-      for(const {limb,leg,sign} of limbs){
-        if(leg){
-          leg.rotation.x=sign*swing*.581;
-          limb.rotation.x=-.95-sign*swing*.483;
-        }else if(crawler){
-          limb.rotation.x=sign*.312*swing;
-          limb.rotation.z=sign*.19*Math.cos(phase);
-        }else limb.rotation.z=sign*swing*.364;
-      }
-    }};
-    return {group,actor};
-  }
+  const creatures=window.createDefenseCreatures(kit,config,grain);
+  const monster=creatures.monster;
   function place(object,pos) {object.position.set(...pos);base.add(object);return object}
   const home=config.roads[0].at(-1);
   const aqua=0x6bfff2, jade=0x008caa, gilt=0xffde80, pearl=0xfff9cf;
@@ -1778,6 +1668,7 @@ window.createDefenseArt = function (kit, config) {
     for(const g of models.values())g.dispose();
     gasMat.dispose();plasmaMat.dispose();
     ghostMat.dispose();rangeMat.dispose();deadZone.material.dispose();bloom.dispose();
+    creatures.dispose();
     finish.dispose();grain.dispose();material.dispose();blastMat.dispose();glowTex.dispose();glowMat.dispose();
   }
   return {pose,update,preview,focus,reload,frame,burst,shot,dispose,monster,freeze};

@@ -414,7 +414,10 @@
       const distance=local?Math.hypot(local[0]-c[0],local[2]-c[2])/config.unit:Infinity;
       if(distance*config.unit>95&&a!==self)return;
       if(a<0){
-        window.__campusActionAudio?.tower?.(b-3,distance);
+        // Project onto the camera's right axis so panning follows free look and ADS.
+        const right=window.__campusMobKit.camera.matrixWorld.elements;
+        const pan=local?((c[0]-local[0])*right[0]+(c[2]-local[2])*right[2])/Math.max(2,distance*config.unit):0;
+        window.__campusActionAudio?.tower?.(b-3,distance,pan);
         art.shot(a,b,c,d,null,points);
         if(b===4)art.freeze(c);
         return;
