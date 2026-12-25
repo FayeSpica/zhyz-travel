@@ -289,6 +289,25 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(before, df.status(self.r))
         self.h.broadcast_fun.assert_not_awaited()
 
+    async def test_multi_storey_sites(self):
+        # Library, measured from the actual campus mesh at the same horizontal position.
+        indoor = [-145, 6.32, -225]
+        roof = [-145, 15.31, -225]
+        landing = [-109, 14.03, -196]
+        await self.cmd("df_build", indoor, 0, 0)
+        await self.cmd("df_build", roof, 0, 0)
+        self.assertEqual(df.status(self.r)["towers"], [[0, 0, 1, indoor], [1, 0, 1, roof]])
+        self.assertTrue(self.s["towers"][0]["structural"])
+        self.assertFalse(df.geometry.visible(roof, indoor, 1.78))
+        self.assertTrue(df.geometry.visible(roof, [-140, 15.31, -225], 1.78))
+        self.assertFalse(df.geometry.supports(indoor, df.TOWER_HEIGHTS[6] * df.UNIT))
+        await self.cmd("df_relocate", 1, 1, roof, [-145, 14, -225])
+        self.assertEqual(self.s["towers"][1]["pos"], roof)
+        await self.cmd("df_relocate", 1, 1, roof, landing)
+        self.assertEqual(self.s["towers"][1]["pos"], landing)
+        await self.cmd("df_remove", 0, 1, indoor)
+        self.assertNotIn(0, self.s["towers"])
+
     async def test_free_placement(self):
         self.h._send_text = AsyncMock()
         outdoor = [-106.4, 0.08, -183.6]

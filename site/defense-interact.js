@@ -41,9 +41,6 @@
   hud.insertBefore(panel, document.getElementById("dfNotice"));
 
   let target, world, state, config, actions, nextCheck = 0, confirmUntil = 0;
-  // Tops in model metres. A retracted spike bed is much lower than a turret head.
-  const heights = [1.9, 2.5, 2, 2.1, 1.9, 2, 2.8, 2.7, 1.9, 2.1, 2.8, 2.4, 2, 2.1, .34];
-
   function entry(ray, tower, unit, limit) {
     const [,kind,,p] = tower;
     const half = (kind === 14 ? 1 : .86) * unit;
@@ -51,7 +48,7 @@
     for (let axis = 0; axis < 3; axis++) {
       const offset = p[axis] - ray.origin[axis], direction = ray.direction[axis];
       const low = offset - (axis === 1 ? 0 : half);
-      const high = offset + (axis === 1 ? heights[kind] * unit : half);
+      const high = offset + (axis === 1 ? config.towerHeights[kind] * unit : half);
       if (Math.abs(direction) < 1e-7) {
         if (low > 0 || high < 0) return Infinity;
         continue;

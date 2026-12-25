@@ -181,23 +181,18 @@
   }
   function preview(w,pos){
     const ray=w.aimRay(innerWidth*.5,innerHeight*sight());
-    if(!ray)return;
+    if(!ray){site=null;return}
     const limit=28,dist=w.sightDistance(ray,limit);
     const p=ray.origin.map((v,i)=>v+ray.direction[i]*dist);
     const [x,y,z]=p,home=config.roads[0].at(-1);
     let error="";
-    if(dist>=limit || Math.hypot(pos[0]-x,pos[2]-z)>24)error="请向下瞄准附近地面";
-    else if(Math.abs(y)>.55&&!(x>=-122&&x<=-90&&z>=-226&&z<=-197&&Math.abs(y-2.18)<.35))error="请选择室外平地";
-    else if(Math.hypot(x-home[0],z-home[2])<4.2||state.towers.some(t=>t[0]!==moving?.[0]&&Math.hypot(x-t[3][0],z-t[3][2])<3.1))error="与水晶或其他塔太近";
+    if(dist>=limit||Math.hypot(pos[0]-x,pos[1]-y,pos[2]-z)>24)error="请瞄准附近的地面、楼板或屋顶";
+    else if(Math.hypot(x-home[0],y-home[1],z-home[2])<4.2||state.towers.some(t=>t[0]!==moving?.[0]&&Math.hypot(x-t[3][0],y-t[3][1],z-t[3][2])<3.1))error="与水晶或其他塔太近";
     else if(state.crates?.some(([,c])=>Math.hypot(x-c[0],y-c[1],z-c[2])<2.7))error="请避开补给宝箱";
     else if(!moving&&state.towers.length>=config.maxTowers)error="已达房间布防上限";
     else if(!moving&&!state.unlimited&&state.cash<config.towers[placing][0])error="补给不足";
-    else {
-      for(const [a,b] of [[1,1],[-1,1],[1,-1],[-1,-1]]){
-        const depth=w.sightDistance({origin:[x+a,y+2.6,z+b],direction:[0,-1,0]},3);
-        if(Math.abs(depth-2.6)>.3){error="需要平坦且无遮挡的地面";break}
-      }
-    }
+    else if(!window.__defensePlatforms.clearSite(w,p,config.towerHeights[placing]*config.unit))
+      error="需要平整的落点和足够的净空";
     site=error?null:p;
     art.preview(placing,dist<limit?p:null,!error,moving?.[0]);
     $("dfPlace").textContent=towers[placing]+"　·　"+(error||(moving?"左键移动":"左键建造"))+"　/　右键取消";
@@ -226,7 +221,10 @@
       if(count)el.lastElementChild.animate?.([{transform:"scale(1.24)"},{transform:"scale(1)"}],{duration:240});
       window.__dfBrief?.count(count);
     }
-    if(s.towers)art?.update(s.towers);
+    if(s.towers){
+      if(s.towers!==state?.towers)window.__defensePlatforms.update(s.towers,config);
+      art?.update(s.towers);
+    }
     else s.towers=state?.towers||[];
     if(s.phase==="lost"||s.phase==="ready"){
       if(reward)setSupply(null);
@@ -360,6 +358,9 @@
   function press(){
     if(!playing()||blocked())return;
     if(placing!=null){
+      const w=world(), pos=w?.getPlayer()?.position;
+      if(!pos)return;
+      preview(w,pos);
       if(site){
         if(moving)send("df_relocate",moving[0],moving[2],moving[3],site);
         else send("df_build",site,placing,0);
@@ -506,6 +507,7 @@
     const fog=window.__campusMobKit?.scene.fog;
     if(fog)fog.color.setHex(0xdde9ef);
     window.defenseIntel.clear();
+    window.__defensePlatforms.update([]);
     art?.dispose();art=state=config=pending=null;aimUntil=nextFire=travelAt=0;shop.close();
   }
   function message(e){

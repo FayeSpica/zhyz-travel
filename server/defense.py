@@ -10,8 +10,10 @@ from bisect import bisect_right
 from functools import lru_cache
 
 if __package__:
+    from . import defense_geometry as geometry
     from .defense_routes import ROADS, active_routes, choose_lane
 else:
+    import defense_geometry as geometry
     from defense_routes import ROADS, active_routes, choose_lane
 
 ROAD, EAST, WEST = ROADS[:3]
@@ -73,6 +75,8 @@ TOWERS = (
     (160, 39, 2.25, 54),
     (45, 4, 1.18, 70),
 )
+# Fixed collision envelopes in model metres, independent of the rotating barrel.
+TOWER_HEIGHTS = (1.9, 2.5, 2, 2.1, 1.9, 2, 2.8, 2.7, 1.9, 2.1, 2.8, 2.4, 2, 2.1, .34)
 MAX_TOWERS = 36
 WAVES = (9, 13, 17, 21, 26)
 MAX_LIVE = 28
@@ -139,6 +143,7 @@ CONFIG = {
     "armorPower": ARMOR_POWER,
     "blastRadius": BLAST_RADIUS,
     "effectRange": EFFECT_RANGE,
+    "towerHeights": TOWER_HEIGHTS,
     "towerPower": TOWER_POWER,
     "towerRange": TOWER_RANGE,
     "maxTowers": MAX_TOWERS,
@@ -680,8 +685,16 @@ async def fire_towers(hub, room, s):
             if m.get("dead") or k == 3 and m["type"] not in AIR or k == 14 and m["type"] in AIR:
                 continue
             dist = math.dist(pos, position(m))
-            if dist <= distance_limit and (k != 7 or dist >= 9 * UNIT):
-                candidates.append(m)
+            if dist > distance_limit or (k == 7 and dist < 9 * UNIT):
+                continue
+            if k == 14 and abs(m["y"] - pos[1]) > .65:
+                continue
+            if t.get("structural") and not geometry.visible(pos, position(m), (.2 if k == 14 else 1.37) * UNIT):
+                continue
+            candidates.append(m)
+            # These weapons only use the leading visible target.
+            if k in (0, 3, 8, 9):
+                break
         if not candidates:
             t.update(ready=now + 0.16, lock=None, streak=0)
             continue
@@ -975,11 +988,14 @@ class Defense:
             await hub.broadcast_fun(["df_state", status(room)], room_id=room.id)
         return True
 
-    def site_error(self, s, pos, moving=None):
+    def structural_site(self, pos):
         x, y, z = pos
         court = -122 <= x <= -90 and -226 <= z <= -197 and abs(y - 2.18) < 0.35
-        if not court and (abs(y) > 0.55 or not self.walkable(x, z)):
-            return "请选择室外平地或三拱内院"
+        return not court and (abs(y) > 0.55 or not self.walkable(x, z))
+
+    def site_error(self, s, pos, moving=None, *, kind=0):
+        if self.structural_site(pos) and not geometry.supports(pos, TOWER_HEIGHTS[kind] * UNIT):
+            return "请选择平整、有足够空间的地面、楼板或屋顶"
         if any(math.dist(pos, c["pos"]) < 2.7 for c in s["crates"].values()):
             return "请避开补给宝箱"
         if math.dist(pos, ROAD[-1]) < 4.2 or any(
@@ -1007,10 +1023,14 @@ class Defense:
             if not valid_point(data[4]):
                 return "无效坐标"
             pos = [round(v, 2) for v in data[4]]
-            error = self.site_error(s, pos, moving=site)
+            error = self.site_error(s, pos, moving=site, kind=tower["kind"])
             if error:
                 return error
             tower["pos"] = pos
+            if self.structural_site(pos):
+                tower["structural"] = True
+            else:
+                tower.pop("structural", None)
         return None
 
     def build(self, s, data):
@@ -1031,7 +1051,7 @@ class Defense:
             pos = old["pos"]
         elif valid_point(site) and level == 0:
             pos = [round(v, 2) for v in site]
-            error = self.site_error(s, pos)
+            error = self.site_error(s, pos, kind=k)
             if error:
                 return error
             if len(towers) >= MAX_TOWERS:
@@ -1047,6 +1067,8 @@ class Defense:
         if level == 0:
             s["next_tower"] += 1
             towers[site] = {"pos": pos, "kind": k, "level": 1, "ready": 0}
+            if self.structural_site(pos):
+                towers[site]["structural"] = True
         else:
             # Preserve firing cooldown, lock and ramp-up across upgrades.
             towers[site]["level"] += 1

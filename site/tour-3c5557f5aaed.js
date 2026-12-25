@@ -3921,8 +3921,14 @@ return(s.fov!==q7||s.aspect!==i7)&&(s.aspect=i7,s.fov=q7,s.updateProjectionMatri
       next.x = p.x+dx/count;
       next.y = p.y;
       next.z = p.z+dz/count;
-      if (dx || dz) world.slide(p,next,s.air,r,s.air ? contact : null);
-      const floor = world.ground(next,s.air ? 0.025 : r.stepUp);
+      const platforms = window.__defense?.active && window.__defensePlatforms;
+      if (dx || dz) {
+        if (platforms) platforms.slide(p,next,s.air,r,s.air ? contact : null);
+        world.slide(p,next,s.air,r,s.air ? contact : null);
+      }
+      const inset = s.air ? 0.025 : r.stepUp;
+      let floor = world.ground(next,inset);
+      if (platforms) floor = platforms.ground(next,p.y+inset,floor);
       if (!s.air && floor >= p.y-r.stepDown) {
         next.y = floor;
       } else {
@@ -4156,6 +4162,14 @@ try{window.__campusWorld={syncMovement,get firstPerson(){return t()?.first},clea
 window.__campusWorld.sightDistance=(ray,reach)=>{
   const world=t()?.world;
   return world?world.distance(new C(...ray.origin),new C(...ray.direction),reach):0;
+};
+// Idle characters normally stop simulating. Wake the motor when a support moves.
+window.__campusWorld.recheckFooting=()=>{
+  const v=t();
+  if(!e()||!v||v.m.air)return;
+  v.motor.step({x:0,z:0},0);
+  if(v.m.air)Re();
+  n();
 };
 window.__campusWorld.getActorRoot=()=>t()?.root||null;window.__campusWorld.getRemotePlayers=()=>{const out=[];try{for(const[id,U]of l){if(id===T||!U||!U.target)continue;const q=U.target;out.push([q.x,q.y,q.z,Number.isInteger(U.color)?U.color:0,id,U.name||"",U.kind]);}}catch(e){}return out;};window.__campusWorld.getRemoteGroup=(id)=>{try{const X=h.get(id);return X&&X.group?X.group:null}catch(e){return null}};window.__campusWorld.teleportPlayer=(x,z,height,heading)=>{try{const v=t&&t();if(!v||!v.motor||!v.motor.position)return false;const p=v.motor.position;const g=v.world;let y=p.y;try{if(g&&g.ground){const yy=g.ground({x:x,y:p.y,z:z},.23);if(Number.isFinite(yy))y=yy;}}catch(e){}p.x=x;p.z=z;p.y=Number.isFinite(height)?height:y;if(Number.isFinite(heading)){v.root.rotation.y=heading;window.__campusMobKit.camera.rotation.set(window.__defense?.active ? .13 : .08,heading-Math.PI,0,"YXZ")}v.motor.reset();showWallJump(false);return true;}catch(e){return false}};
 window.__campusWorld.loadCarTemplate=async()=>{
