@@ -428,6 +428,15 @@ window.createDefenseCreatures=function(kit,config,grain){
       body.rotation.x=(type==="sprinter"?.184:type==="hound"?.066*flap:0)-.19*Math.sin(impact*Math.PI);
       body.rotation.z=(hover?.074:.032)*swing;
       body.position.y=scale*(hover?.064*flap:.043*Math.abs(swing));
+      const strike=group.userData.strike;
+      if(strike){
+        const t=now-strike.at;
+        const wind=Math.max(0,Math.min(1,1+t/strike.delay));
+        const lunge=t<0?0:Math.sin(Math.PI*Math.min(1,t/250));
+        body.rotation.x+=t<0?-.24*wind:.36*lunge;
+        body.position.z=scale*(t<0?-.12*wind:.32*lunge);
+        if(t>=250){body.position.z=0;delete group.userData.strike}
+      }
     }};
     return {group,actor};
   }

@@ -809,7 +809,7 @@ class Room:
         self.system = system
         self.owner_id = owner_id
         self.owner_name = owner_name
-        self.visibility = "private" if mode_id == "defense" else "public"
+        self.visibility = "public"
         self.owner_guest = ""
         self.owner_deadline: float | None = None
         self.kicked_until: dict[str, float] = {}
@@ -5066,8 +5066,8 @@ class CampusHub:
                         owner_id=player.id, owner_name=player.name)
             room.owner_guest = player.guest
             room.owner_deadline = now + DEFENSE_SEAT_S
-            if len(data) == 4 and data[3]:
-                room.visibility = "public"
+            if len(data) == 4 and not data[3]:
+                room.visibility = "private"
             room.max_players = DEFENSE_CAPACITY
             room.unlimited = True  # Playtest economy for newly created defense rooms.
             room.empty_since = now

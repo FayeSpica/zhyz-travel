@@ -15,7 +15,19 @@
   panel.id="dfIntel";panel.hidden=true;panel.setAttribute("aria-label","下一波敌情");
   const style=document.createElement("style");
   style.textContent=`
-    #dfIntel{top:110px;left:20px;width:clamp(286px,23vw,342px);border-radius:9px;color:#e4f2fa;
+    /* The chat feed and the forecast live in different HUD roots. Keep a shared
+       lower boundary above the shop controls, including on short windows. */
+    body.mode-defense{--dfFeedBottom:86px;--dfFeedHeight:74px;--dfFeedReserve:0px}
+    body.mode-defense:has(:is(#chatOverlay,#liveToast):not([hidden])){--dfFeedReserve:calc(var(--dfFeedHeight) + 10px)}
+    body.mode-defense #campusLive :is(#chatOverlay,#liveToast){
+      position:fixed;top:auto;left:20px;bottom:var(--dfFeedBottom);margin:0;max-width:min(31vw,380px);
+      padding:5px 10px;line-height:20px;border-radius:6px;background:linear-gradient(100deg,#081825df,#0a1d30ad);
+      border-left:2px solid #84f7e1aa;pointer-events:none}
+    body.mode-defense #chatOverlay{gap:2px}
+    body.mode-defense #chatOverlay p,body.mode-defense #liveToast{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    body.mode-defense #chatOverlay p:not(:nth-last-child(-n+3)),
+    body.mode-defense #chatOverlay:has(~ #liveToast:not([hidden])){display:none}
+    #dfIntel{--intelTop:110px;--intelScale:1;top:var(--intelTop);left:20px;width:clamp(286px,23vw,342px);border-radius:9px;color:#e4f2fa;
       background:linear-gradient(125deg,#071823ee,#102739d6 82%,#142635b3);
       border:1px solid #b8e6fa38;box-shadow:0 8px 26px #06152134;overflow:hidden;
       font:500 12px/1.38 system-ui,sans-serif;pointer-events:none}
@@ -39,15 +51,22 @@
     #dfIntel footer i{flex:none;width:17px;height:16px;background:repeating-linear-gradient(90deg,#75edeb 0 2px,transparent 2px 4px);
       clip-path:polygon(0 40%,18% 40%,29% 19%,43% 41%,54% 0,72% 32%,100% 41%,100% 60%,72% 69%,54% 100%,43% 62%,29% 80%,18% 60%,0 60%)}
     #df:has(#dfPlace:not([hidden])) #dfIntel ul,#df.ads #dfIntel{display:none}
-    @media(max-height:640px){
-      #dfIntel{top:103px} #dfIntel li{padding:2px 0} #dfIntel ul{row-gap:0}
+    @media(max-height:730px){
+      body.mode-defense{--dfFeedHeight:52px}
+      body.mode-defense #chatOverlay p:not(:nth-last-child(-n+2)){display:none}
+    }
+    @media(max-height:660px){
+      #dfIntel{--intelTop:103px} #dfIntel li{padding:2px 0} #dfIntel ul{row-gap:0}
       #dfIntel header,#dfIntel footer{padding:5px 10px}
     }
-    @media(max-height:535px),(max-width:860px){
-      #dfIntel{transform-origin:top left;transform:scale(.82)}
+    @media(max-height:600px),(max-width:860px){
+      body.mode-defense{--dfFeedHeight:30px}
+      body.mode-defense #chatOverlay p:not(:last-child){display:none}
+      #dfIntel{--intelScale:.82;transform-origin:top left;transform:scale(var(--intelScale))}
     }
-    @media(max-height:450px){
-      #dfIntel{max-height:calc((100vh - 194px)*1.21);overflow-y:auto;pointer-events:auto;scrollbar-width:thin}
+    @media(max-height:730px){
+      #dfIntel{max-height:calc((100dvh - var(--intelTop) - var(--dfFeedBottom) - var(--dfFeedReserve)) / var(--intelScale));
+        overflow-y:auto;pointer-events:auto;scrollbar-width:thin;overscroll-behavior:contain}
     }
     body.walking.mode-defense:not(.touchMode) #tourBox.map-only:not(.map-expanded){top:78px!important;right:20px!important}
     body.walking.mode-defense:not(.touchMode) #tourBox.map-only:not(.map-expanded) #tourMap{

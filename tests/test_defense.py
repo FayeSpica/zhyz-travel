@@ -588,6 +588,61 @@ class DefenseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.r.mode_state["phase"], "ready")
         self.assertFalse(self.r.zombies)
 
+    def test_late_wave_speed_caps(self):
+        for left, cap in [(155, 14), (75, 7), (20, 4.4)]:
+            self.assertLess(df.march_speed(15, left, 1, False), df.march_speed(5, left, 1, False))
+            self.assertAlmostEqual(df.march_speed(999, left, 2.5, False), cap * df.UNIT)
+        self.assertAlmostEqual(df.march_speed(15, 155, 2.5, True), 5.4 * df.UNIT)
+
+    async def test_passing_attack_telegraphs_hits_once_and_moves_on(self):
+        await self.start_fight()
+        df.spawn(self.r)
+        z = self.r.zombies[0]
+        z["d"] = df.ENDS[0] - 22 * df.UNIT
+        z["lane"] = 0
+        z["x"], z["y"], z["z"] = df.sample(z["d"])[0]
+        put(self.p, (z["x"] + 1, z["y"], z["z"]))
+        self.h.broadcast_fun = AsyncMock()
+        self.s["spawn"] = 5
+        await self.advance(0.1)
+        self.assertEqual(z["velocity"], 0)
+        await self.advance(0.4)
+        self.assertIn("strike", z)
+        await self.advance(0.11)
+        self.assertGreater(z["velocity"], 0)
+        await self.advance(0.1)
+        events = [a.args[0][1][0] for a in self.h.broadcast_fun.call_args_list if a.args[0][0] == "df_attacks"]
+        self.assertEqual([e[:3] for e in events], [["warn", z["id"], self.p.id], ["hit", z["id"], self.p.id]])
+        self.assertEqual(events[1][3], 11)
+
+    async def test_attack_dodge_stun_cover_and_crowd_cooldown(self):
+        await self.start_fight()
+        df.spawn(self.r)
+        z = self.r.zombies[0]
+        pos = list(df.position(z))
+        pos[0] += 1
+        targets = {self.p.id: (self.p, pos)}
+        events = []
+        def check(t, clear=True, mob=z):
+            return df.passing_attack(mob, targets, t, lambda x, depth: clear, events)[0]
+        self.assertFalse(check(1, False))
+        pos[1] += 4
+        self.assertFalse(check(2))
+        pos[1] -= 4
+        other = dict(z, id=z["id"] + 1)
+        self.assertTrue(check(3))
+        self.assertFalse(check(3, mob=other))
+        pos[0] += 4
+        self.assertFalse(check(3.6))
+        pos[0] -= 4
+        self.assertTrue(check(7))
+        z["jam"] = 8
+        self.assertFalse(check(7.2))
+        self.assertFalse(check(8.1))
+        self.assertTrue(check(12))
+        self.assertFalse(check(12.6, False))
+        self.assertEqual([event[0] for event in events], ["warn"] * 3)
+
     async def test_enemy_roles(self):
         await self.start_fight()
         for _ in range(9):

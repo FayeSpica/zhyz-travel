@@ -63,7 +63,8 @@
   const hud=document.createElement("div");
   hud.id="df";
   hud.innerHTML=`
-    <div id="dfLocator"><svg viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 1116 0c0 5-8 13-8 13Z"/><circle cx="12" cy="9" r="2.5"/></svg><b id="dfArea"></b><span id="dfRoom"></span></div>
+    <div id="dfLocator"><svg viewBox="0 0 24 24"><path d="M12 22S4 14 4 9a8 8 0 1116 0c0 5-8 13-8 13Z"/><circle cx="12" cy="9" r="2.5"/></svg><b id="dfArea"></b><span id="dfRoom"></span><b id="dfHealth" title="个人生命值">100</b></div>
+    <div id="dfThreat" hidden role="status"></div>
     <div id="dfScore">
       <b id="dfLife"></b><b id="dfWave"></b><b id="dfCash"></b><i></i>
     </div>
@@ -112,7 +113,7 @@
   body.mode-defense.walking #credit{right:50%!important;transform:translateX(50%);bottom:5px!important;white-space:nowrap}
   body.mode-defense.walking #walkExit{padding:0!important;right:20px!important;top:18px!important;background:none;box-shadow:none}
   body.mode-defense #walkExit #warp{background-color:#10202df2;color:white;border-radius:7px;min-height:38px;padding-left:12px;max-width:148px}
-  body.mode-defense.walking #campusLive{left:20px!important;top:62px!important;z-index:18}
+  body.mode-defense.walking #campusLive{left:20px!important;top:62px!important;z-index:18;scale:none}
   body.mode-defense #campusLive .bar{background:#0e1a26ed;border-radius:7px;border:1px solid #e1edff22}
   body.mode-defense #campusLive .bar button{font-size:12px;min-height:27px;padding:4px 8px}
   body.mode-defense #tourBox.map-only:not(.map-expanded){top:70px!important;right:20px!important}
@@ -137,6 +138,14 @@
   #dfLocator{left:20px;top:18px;gap:8px;padding:8px 13px;min-height:20px}
   #dfLocator svg,#dfLife{color:var(--dfMint)}
   #dfRoom{padding-left:9px;margin-left:4px;border-left:1px solid #ffffff36;color:#b4ccdc;font:600 12px monospace}
+  #dfHealth{display:flex;align-items:center;gap:5px;color:#90f9d3;font-variant-numeric:tabular-nums}
+  #dfHealth:before{content:"";width:11px;height:11px;background:currentColor;clip-path:polygon(33% 0,67% 0,67% 33%,100% 33%,100% 67%,67% 67%,67% 100%,33% 100%,33% 67%,0 67%,0 33%,33% 33%)}
+  #dfHealth.low{color:#ff9177}
+  #dfThreat{left:50%;transform:translateX(-50%);top:calc(var(--dfSight,43%) + 54px);white-space:nowrap;
+    padding:6px 22px;background:linear-gradient(90deg,transparent,#481709e0 20% 80%,transparent);
+    color:#ffde97;text-shadow:0 1px 3px #280800;border-top:2px solid #ff9b53}
+  #dfThreat.hurt{color:#fff;border-color:#ff6040}
+  @media(max-width:900px){#dfRoom{display:none}}
   #dfScore,#dfPrompt,#dfNotice,#dfDanger,#dfPlace{left:50%;transform:translateX(-50%);white-space:nowrap}
   #dfScore{top:18px;gap:17px;padding:10px 21px 13px;font-variant-numeric:tabular-nums}
   #dfScore i,#dfProgress{height:3px;position:absolute;bottom:0;left:0;background:#68efdf;transition:width .2s}

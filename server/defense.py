@@ -263,7 +263,7 @@ def spawn(room):
             "lane": lane,
             "yaw": yaw,
             "jump_start": 0,
-            "speed": speed * (1 + min(0.25, extra * 0.008)),
+            "speed": speed,
             "damage": damage,
             "slow": 0,
             "boss": boss,
@@ -271,6 +271,82 @@ def spawn(room):
     )
     s["left"] -= 1
     s["spawn"] = max(0.52, 1.55 - min(w, 5) * 0.14 - extra * 0.022)
+
+
+def march_speed(wave, left, pace, nearby):
+    # Late waves already add health and density. Limit stacked sprint and aura
+    # bonuses before applying tower slows. Fast travel is for empty roads only.
+    late = min(1.0, max(0, wave - 5) / 10)
+    if left <= 52:
+        base, cap = 3.6 - 0.6 * late, 5.6 - 1.2 * late
+    elif left <= 110:
+        base, cap = 7 - 1.6 * late, 10 - 3 * late
+    else:
+        base, cap = 16 - 5 * late, 20 - 6 * late
+    if nearby:
+        base, cap = min(base, 4.2), min(cap, 5.4)
+    return min(cap, base * pace) * UNIT
+
+
+def close_enough(z, pos, distance, walkable):
+    # Compare feet to the route surface, even for hovering monsters. The
+    # outdoor ground grid excludes the raised landing and the arch steps.
+    x, y, depth = pos
+    ground = sample(z["d"], z["lane"])[0][1]
+    if abs(y - ground) > 1.25 or abs(y - z["y"]) > 2.05:
+        return False
+    if ground > 0.4 and -226 <= depth <= -192 and -122 <= x <= -90:
+        return True
+    steps = max(1, math.ceil(distance / 0.5))
+    return all(walkable(z["x"] + (x - z["x"]) * i / steps,
+                        z["z"] + (depth - z["z"]) * i / steps) for i in range(1, steps + 1))
+
+
+def passing_attack(z, targets, clock, walkable, events):
+    """Briefly face one nearby player. Never chase or stop the column indefinitely."""
+    active = z.get("strike")
+    if z.get("jam", 0) > clock:
+        z.pop("strike", None)
+        return False, False
+    reach = (2.35 if z["boss"] else 1.7) * UNIT
+    if active:
+        target, due = active
+        if clock < due:
+            return True, True
+        del z["strike"]
+        # Recheck only the original target. A dodge must not hit a teammate.
+        if target in targets:
+            player, pos = targets[target]
+            distance = math.hypot(pos[0] - z["x"], pos[2] - z["z"])
+            if distance <= reach + 0.3 and close_enough(z, pos, distance, walkable):
+                damage = 26 if z["boss"] else 17 if z["type"] in ARMORED else 11
+                events.append(["hit", z["id"], target, damage, z["name"], position(z)])
+        return False, True
+
+    nearby = False
+    candidate = None
+    best = reach
+    for player, pos in targets.values():
+        dx, dz = pos[0] - z["x"], pos[2] - z["z"]
+        d2 = dx * dx + dz * dz
+        if d2 > (12 * UNIT) ** 2 or abs(pos[1] - z["y"]) > 2.05:
+            continue
+        nearby = True
+        if (d2 > best * best or clock < z.get("strike_after", 0)
+                or clock < player.mode_stats.get("threat_after", 0)):
+            continue
+        distance = math.sqrt(d2)
+        if close_enough(z, pos, distance, walkable):
+            candidate, best = (player, math.atan2(dx, dz)), distance
+    if candidate is None:
+        return False, nearby
+    player, z["yaw"] = candidate
+    delay = 0.7 if z["boss"] else 0.5
+    z["strike"] = (player.id, clock + delay)
+    z["strike_after"] = clock + delay + 2.5
+    player.mode_stats["threat_after"] = clock + delay + 0.85
+    events.append(["warn", z["id"], player.id, delay, z["name"]])
+    return True, True
 
 
 def damage_mob(s, z, damage):
@@ -778,6 +854,7 @@ class Defense:
             elif cmd == "df_reset" and s["phase"] == "lost":
                 fresh(room)
                 for p in hub._joined_players(hub, room.id):
+                    p.mode_stats.pop("threat_after", None)
                     await stop_spin(hub, p)
                     if any(level > 1 for level in p.mode_stats["levels"]):
                         p.mode_stats["levels"] = [1] * len(GUNS)
@@ -923,11 +1000,16 @@ class Defense:
                 for m in room.zombies
                 if m["type"] == "herald" and not m.get("dead") and clock >= m.get("jam", 0)
             ]
+            targets = {p.id: (p, pos) for p in players if p.hp > 0 and not p.car_mode and (pos := p.position())}
+            attacks = []
             for z in room.zombies:
                 if z.get("dead"):
                     continue
                 left = remaining(z) / UNIT
-                base = 16 if left > 110 else 7 if left > 52 else 3.6
+                waiting, nearby = passing_attack(z, targets, clock, self.walkable, attacks)
+                if waiting:
+                    z["velocity"] = 0
+                    continue
                 slow = 0.55 if z["slow"] > clock else 1
                 boost = z["type"] != "herald" and any(math.dist(d, position(z)) <= 13 * UNIT for d in heralds)
                 if z.get("jam", 0) > clock:
@@ -941,7 +1023,7 @@ class Defense:
                     pace *= 1.42 if (clock + z["id"] * 0.31) % 2 < 0.55 else 0.9
                 elif z["type"] == "oracle" and z["hp"] < z["max_hp"] / 2:
                     pace *= 1.35
-                z["velocity"] = base * UNIT * pace * slow * (1.22 if boost else 1)
+                z["velocity"] = march_speed(s["wave"], left, pace * (1.22 if boost else 1), nearby) * slow
                 z["d"] += dt * z["velocity"]
                 if remaining(z) <= UNIT:
                     s["hp"] = max(0, s["hp"] - z["damage"])
@@ -959,6 +1041,8 @@ class Defense:
                     z["y"] += 0.76 + 0.16 * math.sin(clock * 2)
                 elif z["type"] == "stalker":
                     z["y"] += 0.079 * abs(math.sin(clock * 6 + z["id"]))
+            if attacks:
+                await hub.broadcast_fun(["df_attacks", attacks], room_id=room.id)
             await fire_towers(hub, room, s)
             if any(z.get("dead") for z in room.zombies):
                 room.zombies[:] = [z for z in room.zombies if not z.get("dead")]

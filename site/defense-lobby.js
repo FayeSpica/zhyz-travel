@@ -3,13 +3,15 @@
   "use strict";
   const $ = id => document.getElementById(id);
   const modal = $("modeSelectModal"), modes = modal.querySelector(".mode-card");
+  const promo = $("dfPromo"), promoGo = $("promoGo"), promoLink = $("promoLink"), promoResult = $("promoResult");
   const lobby = $("defenseLobby"), list = $("roomList"), message = $("roomMessage");
   const enter = $("modeEnter"), name = $("roomName"), create = $("roomCreate");
   const defense = modes.querySelector('[data-room="2"]'), description = defense.querySelector(".mode-desc");
   const summary = description.textContent;
   const deploy = window.__DEPLOY_CONFIG__ || {};
   $("modeVersion").textContent = (deploy.env === "test" ? "测试服 · " : "") + "版本 " + (deploy.version || "开发版");
-  const query = Number(new URLSearchParams(location.search).get("room"));
+  const roomParam = new URLSearchParams(location.search).get("room");
+  const query = Number(roomParam);
   const invite = Number.isInteger(query) && query >= 100000 && query <= 999999 ? query : null;
   const coarse = matchMedia("(pointer:coarse)");
   const supported = () => innerWidth > innerHeight && !coarse.matches &&
@@ -18,7 +20,7 @@
     !(navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const restricted = "守护高三楼仅支持电脑横屏，请在电脑横屏下进入。";
   const access=$("roomPublic");
-  access.checked=false;
+  access.checked=true;
   let limit=5;
   const errors = {
     private:"这是私有房间，房主公开后才可加入。",kicked:"房主已将你移出房间，请选择其他房间。",
@@ -36,6 +38,13 @@
   };
   function paint() {
     const allowed = supported();
+    if (!promo.hidden) {
+      promoGo.textContent = allowed ? "选择行动房间" : "复制电脑端链接";
+      if (allowed) {
+        promoLink.hidden = true;
+        promoResult.textContent = "";
+      }
+    }
     defense.disabled = !allowed;
     description.textContent = allowed ? summary : restricted;
     modes.querySelectorAll(".mode-opt").forEach(b => b.classList.toggle("selected", +b.dataset.room === selected));
@@ -104,6 +113,7 @@
     }
   }
   function open(showRooms = false, error = "") {
+    promo.hidden = true;
     modal.hidden = false;
     window.__campusModeOpen = true;
     modes.hidden = showRooms;
@@ -232,9 +242,57 @@
       done();start(value);
     }
   });
+  function showPromo() {
+    window.__campusModeOpen = true;
+    modal.hidden = promo.hidden = false;
+    lobby.hidden = modes.hidden = true;
+    modal.setAttribute("aria-labelledby", "dfPromoTitle");
+    paint();
+    promoGo.focus({preventScroll:true});
+  }
+  function dismissPromo() {
+    if (!supported()) selected = 0;
+    open();
+    modes.querySelector(".selected").focus({preventScroll:true});
+  }
+  $("promoClose").onclick = $("promoSkip").onclick = dismissPromo;
+  promoGo.onclick = async () => {
+    if (supported()) {
+      selected = 2;
+      open(true);
+      $("roomBack").focus({preventScroll:true});
+      return;
+    }
+    // Share only the mode, never an invitation or other page parameters.
+    const url = new URL("?room=2", location.href).href;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(url);
+      copied = true;
+    } catch {
+      if (promo.hidden || supported()) return;
+      promoLink.value = url;
+      promoLink.hidden = false;
+      promoLink.focus();
+      promoLink.select();
+      try { copied = document.execCommand("copy"); } catch {}
+      if (copied) {
+        promoLink.hidden = true;
+        promoGo.focus({preventScroll:true});
+      }
+    }
+    if (promo.hidden || supported()) return;
+    promoResult.textContent = copied ? "链接已复制，发到电脑上打开即可。" : "请长按下方链接复制，发到电脑上打开。";
+    (copied ? promoResult : promoLink).scrollIntoView({block:"nearest"});
+  };
+  let firstVisit = true;
   window.__campusModeShow = () => {
     let kicked=false;
     try { kicked=sessionStorage.getItem("dfRemoved")==="1";sessionStorage.removeItem("dfRemoved"); } catch {}
+    const promote = firstVisit && !kicked && !invite &&
+      (roomParam === null || (query === 2 && !supported()));
+    firstVisit = false;
+    if (promote) return showPromo();
     open((kicked || !!invite) && supported(), kicked ? errors.kicked : "");
   };
   window.__campusModeRefresh = refresh;
@@ -255,7 +313,8 @@
     if (e.type === "keyup" && started) return;
     e.stopImmediatePropagation();
     if (e.type === "keydown" && e.key === "Escape" && !pending && !modal.hidden && !e.repeat) {
-      if (!$("dfBrief").hidden) window.__dfBrief.back();
+      if (!promo.hidden) dismissPromo();
+      else if (!$("dfBrief").hidden) window.__dfBrief.back();
       else if (!lobby.hidden) open();
     }
   }

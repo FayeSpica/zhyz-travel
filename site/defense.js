@@ -2,6 +2,8 @@
   "use strict";
   const $=id=>document.getElementById(id),world=()=>window.__campusWorld;
   const hud=$("df"),shop=$("dfShop"),prompt=$("dfPrompt"),aim=$("dfAim");
+  const health=$("dfHealth"),threat=$("dfThreat");
+  let lastHealth,threatUntil=0;
   const names=["水瓶加特林","墨水霰弹枪","汽水榴弹炮","青霜剑","手雷","突击步枪","狙击步枪","冲锋枪","电浆步枪","磁轨步枪"];
   const store=window.__defenseStore,towers=store.names,gates=["南门","东门","西门"];
   let loadout=[0,1,2,3,4],owned=[0,1,2];
@@ -329,6 +331,33 @@
     else travel(e.code==="KeyF");
   },true);
   window.addEventListener("keyup",e=>{if(active&&e.code==="KeyJ")release()});
+  function attacks(events){
+    const w=world(),pos=w?.getPlayer()?.position,now=performance.now();
+    if(!pos||!config||$("cover"))return;
+    for(const [kind,id,target,value,name,point] of events){
+      const warning=kind==="warn";
+      if(warning){
+        const group=w.getRemoteGroup(id);
+        if(group)group.userData.strike={at:now+value*1000,delay:value*1000};
+      }
+      if(target!==self||window.__campusDead)continue;
+      let damage=0;
+      if(!warning){
+        // Check the actual mesh at chest height for pillars and raised walkways
+        // missing from the outdoor navigation grid. Only the victim casts a ray.
+        const origin=[pos[0],pos[1]+1,pos[2]];
+        const delta=[point[0]-origin[0],point[1]+.9-origin[1],point[2]-origin[2]];
+        const length=Math.hypot(...delta);
+        if(length>.1 && w.sightDistance({origin,direction:delta.map(x=>x/length)},length)<length-.08)continue;
+        damage=window.__campusHealth?.damage(value,"defense",name);
+        if(!damage)continue;
+      }
+      threatUntil=now+(warning?value*1000:650);
+      threat.textContent=name.split("·")[0]+(warning?" 近袭 · 快闪避":"  −"+damage+" 生命");
+      threat.classList.toggle("hurt",!warning);
+      threat.hidden=false;
+    }
+  }
   function frame(now){
     if(!active)return;
     raf=requestAnimationFrame(frame);
@@ -336,6 +365,11 @@
     if(!config||!kit||!w?.isWalking()||document.hidden){if(holding)release(true);return}
     const pos=w.getPlayer()?.position;
     if(!pos)return;
+    const hp=Math.round(window.__campusHealth?.get()??100);
+    if(lastHealth!==hp){
+      lastHealth=hp;health.textContent=hp;health.classList.toggle("low",hp<=35);
+    }
+    if(!threat.hidden&&now>=threatUntil)threat.hidden=true;
     if(!art){art=window.createDefenseArt(kit,config);art.update(state.towers)}
     if(pending&&!$("cover")){
       if(w.teleportPlayer(pending[0][0],pending[0][2],pending[0][1]+.12,pending[1])){
@@ -387,6 +421,7 @@
     window.__dfBrief?.stop();
     decals?.dispose();decals=null;
     lastCount=0;$("dfCount").hidden=true;
+    threat.hidden=true;
     moving=placing=site=loading=selected=null;grenadeAt=0;levels={};
     $("dfPlace").hidden=true;window.__defenseDial?.hide();
     document.body.classList.remove("mode-defense");
@@ -417,6 +452,7 @@
       raf=requestAnimationFrame(frame);
     }
     if(!active)return;
+    if(cmd==="df_attacks")attacks(a);
     if(cmd==="df_init"){
       const legend=document.querySelector("#mapLegend .mob-key");
       if(legend)legend.lastChild.textContent="敌人";
@@ -429,6 +465,7 @@
     }
     if(cmd==="df_state"){
       if(a.phase==="ready" && state?.phase!=="ready"){
+        window.__campusHealth?.reset();
         stopMotor(true);motors.clear();
         const home=config.roads[0].at(-1);
         pending=[[home[0]-3.22,home[1],home[2]-5.65],.38];

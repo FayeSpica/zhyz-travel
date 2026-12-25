@@ -832,6 +832,26 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 </script>
 <div id="roomOrientation" hidden>守护高三楼仅支持电脑横屏，请将窗口调整为横向。</div>
 <div id="modeSelectModal" role="dialog" aria-modal="true" aria-labelledby="modeTitle" hidden>
+  <section id="dfPromo" hidden aria-labelledby="dfPromoTitle">
+    <div class="promo-scene" aria-hidden="true"></div>
+    <div class="promo-copy">
+      <div class="promo-kicker"><b>热门推荐</b>珠海一中　/　2126</div>
+      <h2 id="dfPromoTitle">守护高三楼</h2>
+      <div class="promo-features">1–6 人合作　/　三路布防　/　无尽波次</div>
+      <p>异种已突破校门！集结同学，架起炮塔，<br>守住三拱内院最后的水晶。</p>
+      <div class="promo-device">
+        <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-6 0h12"/></svg>
+        <span>建议使用<strong>电脑横屏</strong>打开，畅玩 3D 校园塔防大作</span>
+      </div>
+      <div class="promo-actions">
+        <button type="button" id="promoGo">选择行动房间</button>
+        <button type="button" id="promoSkip">查看其他模式</button>
+      </div>
+      <div id="promoResult" role="status"></div>
+      <input type="text" id="promoLink" readonly hidden aria-label="电脑端链接">
+    </div>
+    <button type="button" id="promoClose" aria-label="关闭推荐">×</button>
+  </section>
   <div class="mode-card">
     <header>
       <div class="mode-heading"><h2 id="modeTitle">选择模式</h2><span id="modeVersion"></span></div>
@@ -861,12 +881,12 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
     <header><button id="roomBack" type="button">‹ 返回</button><h2 id="lobbyTitle">守护高三楼</h2><button id="roomRefresh" type="button">刷新</button></header>
     <form id="roomCreate">
       <input id="roomName" type="text" maxlength="14" autocomplete="off" aria-label="房间名称" placeholder="房间名称（可选）">
-      <label class="access"><input id="roomPublic" type="checkbox" autocomplete="off">允许他人加入</label>
+      <label class="access"><input id="roomPublic" type="checkbox" autocomplete="off" checked>允许他人加入</label>
       <button type="submit">创建并进入</button>
     </form>
     <p id="roomMessage" role="status" aria-live="polite"></p>
     <div id="roomList" aria-label="行动房间"></div>
-    <footer>默认私有 · 每房最多 6 人 · 双按 Esc 管理房间 · 空房保留 10 分钟</footer>
+    <footer>默认公开 · 每房最多 6 人 · 双按 Esc 管理房间 · 空房保留 10 分钟</footer>
   </section>
 </div>
 <style>
@@ -897,6 +917,51 @@ body.touchMode #tourBox.map-only.map-expanded{display:flex!important;flex-direct
 #modeSelectModal button:disabled{opacity:.55;cursor:not-allowed}
 #modeSelectModal .mode-opt:disabled{border-color:#bfc9c9;background:#edf1f1}
 #modeSelectModal [hidden]{display:none!important}
+#dfPromo{position:relative;isolation:isolate;overflow:auto;overscroll-behavior:contain;width:min(100%,960px);max-height:calc(100dvh - 32px);
+ background:linear-gradient(120deg,#102b40,#061322 55%);color:#effaff;border:1px solid #82d8fc69;border-radius:18px;box-shadow:0 28px 95px #02091188}
+#dfPromo .promo-scene{position:absolute;inset:0 0 0 36%;z-index:-1;mask-image:linear-gradient(90deg,transparent,#000 36%);background:
+ linear-gradient(0deg,#06132288,transparent 24%),url("defense-promo.webp") center/cover no-repeat}
+#dfPromo .promo-copy{position:relative;width:55%;padding:clamp(32px,6vw,64px) 0 clamp(32px,6vw,64px) 6%}
+#dfPromo .promo-kicker{display:flex;align-items:center;gap:14px;color:#b0cbdf;letter-spacing:2px;font-weight:700;font-size:13px}
+#dfPromo .promo-kicker b{background:#ffb655;color:#321c05;padding:4px 10px;transform:skew(-8deg);border-radius:2px}
+#modeSelectModal #dfPromoTitle{font-size:clamp(42px,7vw,76px);line-height:1.16;font-weight:1000;margin:19px 0 12px;color:white;
+ transform:skew(-7deg);text-shadow:0 3px #5d91ad,0 8px 20px #58c5ff33;letter-spacing:-.04em}
+#dfPromo .promo-features{font-size:clamp(13px,1.55vw,16px);font-weight:700;color:#7eebe9;letter-spacing:1px}
+#dfPromo p{margin:24px 0 36px;color:#c8dce9;font-size:clamp(14px,1.65vw,17px);line-height:1.8}
+#dfPromo .promo-device{display:flex;align-items:center;gap:8px;font-size:clamp(12px,1.4vw,14px);font-weight:600;line-height:1.6;text-shadow:0 1px 4px #021327}
+#dfPromo .promo-device svg{flex:none}
+#dfPromo .promo-device :is(svg,strong),#promoResult{color:#ffca7f}
+#dfPromo .promo-actions{display:flex;gap:12px;margin-top:14px}
+#dfPromo button{font-weight:700;border:1px solid #aac7de66;background:#0a203699;color:#ecf8ff;font-size:15px;border-radius:7px;padding:14px 20px}
+#dfPromo #promoGo{background:linear-gradient(105deg,#ffd489,#ffa743);color:#2b1909;font-size:17px;border-color:#ffd99a;box-shadow:0 5px 22px #ff9c1921}
+#promoGo:after{content:"";display:inline-block;margin:0 2px 1px 13px;width:8px;height:8px;border-top:2px solid;border-right:2px solid;transform:rotate(45deg)}
+#dfPromo #promoClose{position:absolute;top:12px;right:12px;width:42px;height:42px;padding:0;font:26px/1 Arial;border-radius:50%}
+#dfPromo button:hover{filter:brightness(1.15);border-color:white}
+#dfPromo button:focus-visible{outline:3px solid #80faff;outline-offset:3px}
+#promoResult:not(:empty){margin-top:10px;font-size:13px}
+#promoLink{width:100%;margin-top:6px;padding:8px;border:0;border-radius:4px;font-size:16px;user-select:text}
+@media(max-width:800px),(max-height:520px){
+ #dfPromo .promo-actions{gap:8px}
+ #dfPromo button,#dfPromo #promoGo{padding:12px 13px;font-size:14px}
+}
+@media(max-height:520px) and (min-width:641px){
+ #dfPromo{width:min(100%,820px)}
+ #dfPromo .promo-copy{padding:20px 0 20px 4%;width:58%}
+ #modeSelectModal #dfPromoTitle{font-size:clamp(39px,11vh,54px);margin:10px 0 8px}
+ #dfPromo p{margin:12px 0 16px;font-size:14px;line-height:1.6}
+ #dfPromo .promo-actions{margin-top:8px}
+}
+@media(max-width:640px){
+ #dfPromo{width:min(100%,440px)}
+ #dfPromo .promo-scene{position:relative;height:clamp(120px,32dvh,288px);mask-image:none;background:linear-gradient(0deg,#091b2c,transparent 30%),url("defense-promo.webp") center 41%/cover;inset:auto}
+ #dfPromo .promo-copy{width:100%;padding:0 6% 24px;background:linear-gradient(#091b2c,#061322)}
+ #modeSelectModal #dfPromoTitle{font-size:clamp(38px,12.8vw,56px);margin:12px 0}
+ #dfPromo .promo-features{letter-spacing:0;font-size:clamp(12px,3.45vw,14px)}
+ #dfPromo p{margin:16px 0;font-size:clamp(13px,3.6vw,15px);line-height:1.65}
+ #dfPromo .promo-device{font-size:14px;align-items:flex-start;text-wrap:balance}
+ #dfPromo button,#dfPromo #promoGo{padding:12px 4px;flex:1}
+ #promoGo:after{display:none}
+}
 #defenseLobby{display:flex;flex-direction:column;gap:12px;width:min(94vw,510px);max-height:92dvh;border-radius:16px;padding:20px;color:#163b43;background:#f8fbfb;box-shadow:0 18px 60px #02182355}
 #defenseLobby :is(header,form,.roomRow),#campusLive #roomActions{display:flex;align-items:center;justify-content:space-between;gap:10px}
 #defenseLobby button{background:#e4f2f0;border:0;color:#00665d;font-size:14px;font-weight:700;padding:10px 13px;white-space:nowrap;border-radius:9px;cursor:pointer}

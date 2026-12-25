@@ -107,7 +107,8 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_loading_reserves_seats(self):
         sockets = [await self.connect() for _ in range(7)]
-        rid = await self.create(sockets[0], public=True)
+        rid = await self.create(sockets[0])
+        self.assertEqual((await self.rooms())[rid]["visibility"], "public")
         for ws in sockets[1:6]:
             await ws.send_json(["room_join", rid])
             self.assertEqual(await ws.receive_json(timeout=2), ["room_hint", rid])
@@ -223,7 +224,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         host, guest = await self.connect(same_browser=True), await self.connect()
         await host.send_json(["room_create", "", "defense", "false"])
         self.assertEqual(await host.receive_json(), ["room_error", "invalid_visibility"])
-        rid = await self.create(host)
+        rid = await self.create(host, public=False)
         listing = (await self.rooms())[rid]
         self.assertEqual(listing["visibility"], "private")
         self.assertTrue(listing["isOwner"])
